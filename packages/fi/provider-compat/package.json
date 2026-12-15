@@ -1,6 +1,6 @@
 {
   "name": "@fi/provider-compat",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "private": true,
   "description": "Canonical provider metadata and subscription-only HTTP and WebSocket transport compatibility for FI",
   "type": "module",
