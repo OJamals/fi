@@ -75,3 +75,5 @@ Enabling the tool or changing the input policy changes the tool schema and instr
 ### Dev Note
 
 Run `swift test --package-path packages/computer-use/cua/native` for native macOS fixtures. The TypeScript transport tests use scripted streams.
+
+The Windows build embeds the [request schema](windows/protocol.schema.json) in the protocol assembly. Keep it in sync with the [host operations](src/protocol.ts) when updating the native helper.

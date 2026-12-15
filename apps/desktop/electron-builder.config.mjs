@@ -5,7 +5,7 @@ import desktopPackage from './package.json' with { type: 'json' }
 /**
  * Create electron-builder configuration for an ordinary release of the fi Desktop application.
  * Delegates target resolution, signing, runtime verification, and packaging structure to the shared
- * factory, then applies the fi product identity and, for production, the GitHub Releases channel.
+ * factory, then applies fi branding, Linux feed filenames and the production GitHub Releases channel.
  * @param {NodeJS.ProcessEnv} env - Packaging environment.
  * @param {NodeJS.Platform} hostPlatform - Build-host platform used when no explicit target is present.
  * @param {string} hostArch - Build-host architecture used when no explicit target is present.
@@ -27,6 +27,8 @@ export function createElectronBuilderConfig(
     && env.DSH_DESKTOP_AUTO_UPDATE_ENV === 'production'
   const update = env.DSH_DESKTOP_UNSIGNED === '1' && !unsignedProductionWindows
     ? undefined : resolveDesktopAutoUpdateConfig(env, resolvedPlatform, resolvedArch)
+  // AppImage expands the arch macro to x86_64. The release feed uses Node's architecture name.
+  const artifactName = base.artifactName.replace(/^deepseek-harness-/, 'fi-')
   const version = preparedRuntimeVersion ?? base.extraMetadata.version ?? desktopPackage.version
   return {
     ...base,
@@ -49,7 +51,7 @@ export function createElectronBuilderConfig(
         ? {}
         : { dshAntigravityOAuthClientSecret: env.ANTIGRAVITY_OAUTH_CLIENT_SECRET },
     },
-    artifactName: base.artifactName.replace(/^deepseek-harness-/, 'fi-'),
+    artifactName: resolvedPlatform === 'linux' ? artifactName.replace('${arch}', resolvedArch) : artifactName,
     ...update?.publish?.provider === 'github'
       ? { publish: [{ ...update.publish, channel: desktopUpdateChannel(version) }] }
       : {},

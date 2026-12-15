@@ -27,6 +27,9 @@ jobs:
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v6
+      - name: Check Windows Computer Use before packaging
+        if: runner.os == 'Windows'
+        run: dotnet build packages/computer-use/cua/windows/entry/CuaWindows.csproj -c Release -r win-x64 --self-contained true -p:EnableWindowsTargeting=true
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v6
         with:

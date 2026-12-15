@@ -75,3 +75,5 @@ Web 组合包挂载 `dsh-computer-use` 和 `cua` 条目。可在该条目上设�
 ### 开发备注
 
 运行 `swift test --package-path packages/computer-use/cua/native` 检查 macOS 原生测试。TypeScript 传输测试使用模拟数据流。
+
+Windows 构建会将[请求架构](windows/protocol.schema.json)嵌入协议程序集。更新原生辅助程序时，请确保该架构与[宿主操作](src/protocol.ts)保持一致。

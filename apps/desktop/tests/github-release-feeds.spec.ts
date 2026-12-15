@@ -28,6 +28,16 @@ async function fixture(version = '1.2.3', targets = ['mac-arm64.zip', 'mac-x64.z
 }
 
 describe('GitHub Desktop update feeds', () => {
+  it('pins the AppImage architecture to the filename consumed by the release feed', async () => {
+    const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e',
+      "import config from './electron-builder.config.mjs'; console.log(config.artifactName)"], {
+      cwd: join(import.meta.dirname, '..'),
+      env: { ...process.env, DSH_DESKTOP_APP_ID: 'com.fi.app', DSH_DESKTOP_AUTO_UPDATE_ENV: 'production',
+        DSH_DESKTOP_TARGET_PLATFORM: 'linux', DSH_DESKTOP_TARGET_ARCH: 'x64' },
+    })
+    expect(stdout.trim()).toBe('fi-${version}-${os}-x64.${ext}')
+  })
+
   it('publishes v1 feeds for the explicitly unsigned Windows installer and Linux AppImage', async () => {
     const f = await fixture('1.0.0', ['win-x64-unsigned.exe', 'linux-x64.AppImage'])
     expect(await prepareGitHubReleaseFeeds(f.release, f.directory, f.output))

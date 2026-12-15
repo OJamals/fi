@@ -411,7 +411,7 @@ macOS 打包在组装 App 时、代码签名前写入 `Contents/Resources/app-up
 
 生产 GitHub release 在同时省略 `DSH_DESKTOP_MANDATORY_UPDATE_PROD_ORIGIN` 和 `FI_DESKTOP_MANDATORY_UPDATE_CONFIG` 时不使用独立强制更新服务。已配置的服务仍要求有效设置；测试部署仍要求策略配置。
 
-显式未签名的 Windows 生产打包保留 `-unsigned.exe` 后缀，并嵌入 GitHub updater；发布者签名验证关闭，SHA-512 校验仍启用。未签名测试构建不包含更新来源。Linux 提供 AppImage 和 `latest-linux.yml`。手动[发布构建工作流](../../.github/workflows/fi-desktop-build.yml)在原生主机构建 Windows 和 Linux，并保存制品，供显式发布。
+显式未签名的 Windows 生产打包保留 `-unsigned.exe` 后缀，并嵌入 GitHub updater；发布者签名验证关闭，SHA-512 校验仍启用。未签名测试构建不包含更新来源。Linux 安装包文件名和 `latest-linux.yml` 中的下载地址都使用 `linux-x64.AppImage` 后缀。手动[发布构建工作流](../../.github/workflows/fi-desktop-build.yml)在原生主机构建 Windows 和 Linux，并保存制品，供显式发布。
 
 Windows 下载完成后的更新确认说明应用会在安装期间关闭、完成后自动打开，并提示期间不要重复启动。安装器携带 `--updated` 重启应用时，壳会在启动时将主窗口前置并聚焦一次，不启用永久置顶。普通启动和其他平台不执行此前置步骤。
 

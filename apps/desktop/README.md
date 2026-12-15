@@ -409,7 +409,7 @@ An unpacked artifact contains Electron, the materialized fi production tree, pnp
 
 Production GitHub releases omit the separate mandatory-update service when both `DSH_DESKTOP_MANDATORY_UPDATE_PROD_ORIGIN` and `FI_DESKTOP_MANDATORY_UPDATE_CONFIG` are unset. Configured services still require valid settings; test deployments retain their required policy configuration.
 
-Explicit unsigned Windows production packaging keeps the `-unsigned.exe` suffix and embeds the GitHub updater with publisher-signature validation disabled; SHA-512 validation remains enabled. Unsigned test builds omit the update source. Linux provides an AppImage and `latest-linux.yml`. The manual [release build workflow](../../.github/workflows/fi-desktop-build.yml) builds Windows and Linux on native hosts and saves artifacts for explicit publication.
+Explicit unsigned Windows production packaging keeps the `-unsigned.exe` suffix and embeds the GitHub updater with publisher-signature validation disabled; SHA-512 validation remains enabled. Unsigned test builds omit the update source. Linux uses the `linux-x64.AppImage` suffix in both the installer filename and `latest-linux.yml`. The manual [release build workflow](../../.github/workflows/fi-desktop-build.yml) builds Windows and Linux on native hosts and saves artifacts for explicit publication.
 
 On Windows, the downloaded-update confirmation explains that the application closes during installation, reopens automatically, and should not be launched again while updating. An installer restart carrying `--updated` raises and focuses the main window once at startup, without enabling always-on-top. Ordinary launches and other platforms do not use this foregrounding step.
 

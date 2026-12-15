@@ -1,10 +1,19 @@
 /** Native compilation resolves the platform executable only after successful process cleanup. */
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { SubprocessHandle } from '@deepseek-ai/dsh-subprocess'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { buildNativeExecutable } from '../src/native-build.ts'
+import { NativeOnlyOperations, SystemInputRequest } from '../src/protocol.ts'
+
+it('embeds every host operation in the Windows helper request schema', async () => {
+  const schema = JSON.parse(await readFile(new URL('../windows/protocol.schema.json', import.meta.url), 'utf8')) as {
+    oneOf: { properties: { method: { const: string } } }[]
+  }
+  const operations = [...SystemInputRequest.options, ...NativeOnlyOperations].map(op => op.shape.method.value)
+  expect(schema.oneOf.map(op => op.properties.method.const).sort()).toEqual([...operations, 'takeWindowActivity'].sort())
+})
 
 async function fixture(exitCode = 0, exited = true) {
   const root = await mkdtemp(join(tmpdir(), 'cua-build-'))
