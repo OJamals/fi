@@ -110,7 +110,7 @@ A profile's `models` list replaces the route's installed catalog rather than ext
 
 Omitting `models` or setting `models: []` lets the picker show new subscription models alongside the installed catalog. A nonempty list limits the picker to that selection. Explicit discovery still lists other models for adoption.
 
-Without `apiKeyEnv`, the adapter checks the subscription grant with pi-ai’s `Models.getAuth`. For an `OAuth` grant it asks the optional `llm-pi-ai/live-models` listener for IDs and names. fi’s [provider compatibility plugin](../../fi/provider-compat/README.md) supports Claude Code, Codex and Grok. A new model inherits the protocol, endpoint and capabilities of the catalog ID with the longest matching prefix, or the first entry if none match. A prepared call retains that descriptor through dispatch, so a change to the listing cannot interrupt it.
+Without `apiKeyEnv`, the adapter checks the subscription grant with pi-ai’s `Models.getAuth`. For an `OAuth` grant it asks the optional `llm-pi-ai/live-models` listener for IDs, names and available reasoning levels. fi’s [provider compatibility plugin](../../fi/provider-compat/README.md) supports Claude Code, Codex and Grok. A new model inherits the protocol, endpoint and capabilities of the catalog ID with the longest matching prefix, or the first entry if none match. For full-catalog Codex subscriptions, the account’s reasoning levels and default apply to both installed and new models. Dispatch sends the selected level’s exact ID. A prepared call retains that descriptor through dispatch, so a change to the listing cannot interrupt it.
 
 ### Run with reasoning and wire compatibility
 

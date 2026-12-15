@@ -60,7 +60,6 @@ import type {
   LlmProviderInfo,
   LlmResolvedModelInfo,
   PreparedAdapterCall,
-  ReasoningEffortId as ReasoningEffortIdType,
   ResolvedRetryPolicy,
   StreamChunk,
 } from '@deepseek-ai/dsh-llm'
@@ -132,13 +131,18 @@ export interface PiAiLiveModelsContext {
   signal?: AbortSignal
 }
 
-/** One live-discovered model id, with its optional upstream display name. */
+/** One entry from a subscription model directory. */
 export interface PiAiLiveModel {
   /** Model id accepted by the provider's own request endpoint. */
   id: string
   /** Upstream display name, when the live listing disclosed one. */
   name?: string
+  /** Exact native effort ids in display order. An empty list disables reasoning. */
+  reasoning?: { levels: readonly string[]; defaultLevel?: string }
 }
+
+/** The selected model keeps its account's offer through prepared calls. */
+type SelectedModel = Model<Api> & { nativeReasoning?: PiAiLiveModel['reasoning'] }
 
 /** Constructor options for {@link PiAiAdapter}: the two resolution hooks the plugin owns. */
 export interface PiAiAdapterOptions {
@@ -222,71 +226,46 @@ function profileOptions(
 }
 
 /**
- * The profile default this exact model can actually take, for DESCRIBING it.
- * A configured level the model does not support yields none rather than
- * throwing: `resolveModel` builds the model catalog, and a catalog that fails
- * takes its whole provider out of every picker — so one mis-set profile field
- * would hide every model on the route, including the ones that support the
- * level. The request path still refuses, which is where a bad configuration
- * belongs: describing what a model can do must not fail because a deployment
- * asked it for something it cannot.
- * @param model - the resolved model descriptor.
- * @param effort - the profile's configured level, if any.
- * @returns the level when this model supports it, otherwise undefined.
+ * pi-ai accepts a fixed set of UI levels but a provider-defined wire value.
+ * Bind an advertised Codex effort to one request-local slot so newer ids
+ * survive both initial requests and mid-conversation configuration updates.
  */
-function describableReasoningLevel(
-  model: Model<Api>,
-  effort: ReasoningEffortIdType | ModelThinkingLevel | undefined,
-): ModelThinkingLevel | undefined {
-  if (effort === undefined) return undefined
-  return getSupportedThinkingLevels(model).some(level => level === effort)
-    ? effort as ModelThinkingLevel
-    : undefined
-}
-
-/** Validate an explicit Harness/profile effort without invoking pi-ai's clamp. */
-function resolveReasoningLevel(
-  model: Model<Api>,
-  effort: ReasoningEffortIdType | ModelThinkingLevel | undefined,
-): ModelThinkingLevel | undefined {
-  if (effort === undefined) return undefined
-  const supported = getSupportedThinkingLevels(model)
-  if (supported.some(level => level === effort)) return effort as ModelThinkingLevel
+function requestReasoning(
+  model: SelectedModel,
+  effort: string | undefined,
+): { model: Model<Api>; reasoning: ModelThinkingLevel | undefined } {
+  if (model.nativeReasoning !== undefined) {
+    if (effort === undefined) {
+      return { model: { ...model, thinkingLevelMap: { off: null } }, reasoning: undefined }
+    }
+    if (model.nativeReasoning.levels.includes(effort)) {
+      return { model: { ...model, thinkingLevelMap: { high: effort } }, reasoning: 'high' }
+    }
+  } else {
+    const reasoning = effort === undefined ? undefined : getSupportedThinkingLevels(model).find(level => level === effort)
+    if (effort === undefined || reasoning !== undefined) return { model, reasoning }
+  }
   throw new LlmError(
     `pi-ai provider "${model.provider}" model "${model.id}" does not support reasoning effort "${effort}"`,
     'UNSUPPORTED_REASONING_EFFORT',
   )
 }
 
-/**
- * Selectable reasoning efforts for one model, or nothing at all.
- *
- * A model that carries no reasoning metadata — every hand-declared one, and
- * every catalog model pi-ai marks as non-reasoning — is reported by pi-ai as
- * supporting the single level `off`. Passing that through would offer a control
- * that cannot do what it says: `off` is translated to *omitting* the reasoning
- * option, which for such a model is byte-for-byte the same request as naming no
- * effort — so a provider whose own default is to think would keep thinking with
- * `off` selected. Omitting `reasoning` entirely is the seam's way of saying the
- * capability is unavailable, which leaves the surface offering only the
- * provider's default.
- * @param model - the resolved model descriptor.
- * @param defaultLevel - the profile's configured effort, already validated.
- * @returns the `reasoning` field, or an empty object when none can be offered.
- */
+/** Only advertise supported defaults. An invalid configured level still fails at dispatch. */
 function reasoningInfo(
-  model: Model<Api>,
+  model: SelectedModel,
   defaultLevel: ModelThinkingLevel | undefined,
 ): Pick<LlmResolvedModelInfo, 'reasoning'> | Record<string, never> {
   if (!model.reasoning) return {}
-  const levels = getSupportedThinkingLevels(model)
+  const levels = model.nativeReasoning?.levels ?? getSupportedThinkingLevels(model)
+  const selected = levels.find(level => level === defaultLevel) ?? model.nativeReasoning?.defaultLevel
   return {
     reasoning: {
       efforts: levels.map(level => ({
         id: ReasoningEffortId(level),
         name: `${level.charAt(0).toUpperCase()}${level.slice(1)}`,
       })),
-      ...defaultLevel === undefined ? {} : { defaultEffort: ReasoningEffortId(defaultLevel) },
+      ...selected === undefined ? {} : { defaultEffort: ReasoningEffortId(selected) },
     },
   }
 }
@@ -420,35 +399,34 @@ export class PiAiAdapter extends LlmAdapter {
     provider: string,
     model: string,
     signal?: AbortSignal,
-  ): Promise<Model<Api>> {
+  ): Promise<SelectedModel> {
     const profile = this.profileOf(snapshot, provider)
     const failure = profile.modelErrors.get(model)
       ?? (profile.piProvider === undefined ? profile.catalogError : undefined)
     if (failure !== undefined) throw new LlmError(failure, 'INVALID_CONFIG')
     const resolved = snapshot.models.getModel(provider, model) ?? snapshot.discovered.get(provider)?.get(model)
+    if (resolved !== undefined && resolved.api !== 'openai-codex-responses') return resolved
+    const live = await this.liveCandidates(snapshot, provider, signal)
+    const entry = live.find(candidate => candidate.id === model)
+    if (entry !== undefined) {
+      const descriptor = resolved ?? cloneLiveModel(entry.id, entry.name, snapshot.models.getModels(provider))
+      if (entry.reasoning === undefined || descriptor.api !== 'openai-codex-responses') return descriptor
+      return { ...descriptor, reasoning: entry.reasoning.levels.length > 0, nativeReasoning: entry.reasoning }
+    }
     if (resolved !== undefined) return resolved
-    const live = await this.liveModelsFor(snapshot, provider, signal)
-    const liveMatch = live.find(candidate => candidate.id === model)
-    if (liveMatch !== undefined) return liveMatch
     throw new LlmError(`pi-ai provider "${provider}" has no configured model "${model}"`, 'UNKNOWN_MODEL')
   }
 
   /**
-   * Live-discovered models beyond the installed catalog for one route within
-   * one snapshot, cloned from their closest catalog template. Empty for a
-   * route with no live-models hook, no `piProvider`, a curated `models` list outside discovery,
-   * or auth that does not resolve to a stored OAuth subscription grant — the
-   * one case {@link PiAiAdapterOptions.resolveLiveModels} may be called for.
-   * Failures from the hook itself are swallowed: a live listing that cannot
-   * be reached must never take down request-path model resolution or the
-   * picker, only leave the catalog as the whole truth.
+   * The account's cached manifest may refine installed Codex models as well
+   * as add new models. A missing grant or failed listing leaves catalog data intact.
    */
-  private async liveModelsFor(
+  private async liveCandidates(
     snapshot: PiAiSnapshot,
     provider: string,
     signal?: AbortSignal,
     includeUnselected = false,
-  ): Promise<readonly Model<Api>[]> {
+  ): Promise<readonly PiAiLiveModel[]> {
     if (this.config.resolveLiveModels === undefined) return []
     const profile = snapshot.profiles.get(provider)
     if (profile?.piProvider === undefined || profile.apiKeyEnv !== undefined) return []
@@ -459,11 +437,23 @@ export class PiAiAdapter extends LlmAdapter {
     const resolution = await snapshot.models.getAuth(provider, signal === undefined ? {} : { signal })
       .catch(() => undefined)
     if (resolution?.source !== 'OAuth' || typeof resolution.auth.apiKey !== 'string') return []
-    const live = await this.config.resolveLiveModels({
+    return this.config.resolveLiveModels({
       provider,
       apiKey: resolution.auth.apiKey,
       ...signal === undefined ? {} : { signal },
     }).catch(() => [] as readonly PiAiLiveModel[])
+  }
+
+  /** Only additional ids belong in picker and discovery results. */
+  private async liveModelsFor(
+    snapshot: PiAiSnapshot,
+    provider: string,
+    signal?: AbortSignal,
+    includeUnselected = false,
+  ): Promise<readonly Model<Api>[]> {
+    const live = await this.liveCandidates(snapshot, provider, signal, includeUnselected)
+    if (!live.length) return []
+    const templates = snapshot.models.getModels(provider)
     const existing = new Set(templates.map(template => template.id))
     for (const id of snapshot.discovered.get(provider)?.keys() ?? []) existing.add(id)
     const clones: Model<Api>[] = []
@@ -581,10 +571,9 @@ export class PiAiAdapter extends LlmAdapter {
     return this.modelInfo(snapshot, await this.modelOf(snapshot, provider, model, signal))
   }
 
-  private modelInfo(snapshot: PiAiSnapshot, resolvedModel: Model<Api>): LlmResolvedModelInfo {
+  private modelInfo(snapshot: PiAiSnapshot, resolvedModel: SelectedModel): LlmResolvedModelInfo {
     const { provider, id } = resolvedModel
     const profile = this.profileOf(snapshot, provider)
-    const defaultLevel = describableReasoningLevel(resolvedModel, profile.reasoning)
     // Only a cap the deployment configured is a request default; the
     // catalog's `maxTokens` sizes the model and stops there.
     const configuredMaxTokens = profile.configuredMaxTokens.get(id)
@@ -595,7 +584,7 @@ export class PiAiAdapter extends LlmAdapter {
       inputModalities: [...resolvedModel.input],
       context: { contextWindow: resolvedModel.contextWindow },
       ...configuredMaxTokens === undefined ? {} : { defaultMaxTokens: configuredMaxTokens },
-      ...reasoningInfo(resolvedModel, defaultLevel),
+      ...reasoningInfo(resolvedModel, profile.reasoning),
     }
   }
 
@@ -615,18 +604,16 @@ export class PiAiAdapter extends LlmAdapter {
   private async * streamWithSnapshot(
     options: GenerateOptions,
     snapshot: PiAiSnapshot,
-    prepared?: Model<Api>,
+    prepared?: SelectedModel,
   ): AsyncIterable<StreamChunk> {
     if (options.stop !== undefined) {
       throw new LlmError('llm-pi-ai does not support GenerateOptions.stop', 'UNSUPPORTED_OPTION')
     }
     // Prepared calls retain their descriptor even if the subscription listing changes before dispatch.
     const profile = this.profileOf(snapshot, options.provider)
-    const model = prepared ?? await this.modelOf(snapshot, options.provider, options.model, options.signal)
-    const reasoning = resolveReasoningLevel(
-      model,
-      options.reasoningEffort ?? profile.reasoning,
-    )
+    const selected = prepared ?? await this.modelOf(snapshot, options.provider, options.model, options.signal)
+    const effort = options.reasoningEffort ?? profile.reasoning ?? selected.nativeReasoning?.defaultLevel
+    const { model, reasoning } = requestReasoning(selected, effort)
     const apiKey = await this.config.resolveApiKey(options.provider, profile)
 
     const consumer = new AbortController()

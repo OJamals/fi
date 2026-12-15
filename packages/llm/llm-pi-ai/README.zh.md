@@ -110,7 +110,7 @@ profile 的 `models` 列表会替换而非扩展路由的已安装目录；每�
 
 省略 `models` 或设置 `models: []` 时，选择器会在已安装目录中补充新发布的订阅模型。非空列表将选择范围限定在指定模型内。手动发现仍会列出其他可添加的模型。
 
-未设置 `apiKeyEnv` 时，适配器通过 pi-ai 的 `Models.getAuth` 检查订阅凭据。凭据为 `OAuth` 时，适配器向可选的 `llm-pi-ai/live-models` 监听器请求模型 ID 和名称。fi 的[提供方兼容插件](../../fi/provider-compat/README.zh.md)支持 Claude Code、Codex 和 Grok。新模型沿用目录中 ID 共同前缀最长的模型的协议、端点和能力。若没有共同前缀，则使用首项。已准备的调用在分派时沿用同一份模型信息，列表变化不会中断调用。
+未设置 `apiKeyEnv` 时，适配器通过 pi-ai 的 `Models.getAuth` 检查订阅凭据。凭据为 `OAuth` 时，适配器向可选的 `llm-pi-ai/live-models` 监听器请求模型 ID、名称和可用的推理等级。fi 的[提供方兼容插件](../../fi/provider-compat/README.zh.md)支持 Claude Code、Codex 和 Grok。新模型沿用目录中 ID 共同前缀最长的模型的协议、端点和能力。若没有共同前缀，则使用首项。在使用完整目录的 Codex 订阅中，账户公布的推理等级和默认值适用于已安装模型和新模型。请求发送所选等级的原始 ID。已准备的调用在分派时沿用同一份模型信息，列表变化不会中断调用。
 
 ### 带推理（reasoning）与协议兼容运行
 

@@ -175,6 +175,8 @@ interface CodexModelEntry {
   slug?: unknown
   display_name?: unknown
   visibility?: unknown
+  supported_reasoning_levels?: unknown
+  default_reasoning_level?: unknown
 }
 
 /** Codex's model catalog plus the ETag it was served with, cached together so a 304 keeps both. */
@@ -186,8 +188,24 @@ interface CodexModelCatalog {
 /** One live model entry from a Codex catalog row, or nothing for a hidden or malformed one. */
 function codexLiveModel(entry: CodexModelEntry): PiAiLiveModel[] {
   if (typeof entry.slug !== 'string' || entry.slug.length === 0 || entry.visibility === 'hide') return []
+  const advertised = entry.supported_reasoning_levels
+  const levels = new Set<string>()
+  if (Array.isArray(advertised)) {
+    const rows: unknown[] = advertised
+    for (const row of rows) {
+      if (typeof row !== 'object' || row === null || !('effort' in row)) continue
+      if (typeof row.effort === 'string' && /^[a-z][a-z0-9_-]*$/.test(row.effort)) levels.add(row.effort)
+    }
+  }
+  const defaultLevel = entry.default_reasoning_level
   return [{
     id: entry.slug,
+    ...levels.size > 0 || (Array.isArray(advertised) && advertised.length === 0) ? {
+      reasoning: {
+        levels: [...levels],
+        ...typeof defaultLevel === 'string' && levels.has(defaultLevel) ? { defaultLevel } : {},
+      },
+    } : {},
     ...typeof entry.display_name === 'string' && entry.display_name.length > 0 ? { name: entry.display_name } : {},
   }]
 }

@@ -487,7 +487,15 @@ describe('live subscription model discovery', () => {
     const settings = providerSettingsFor('codexCli')
     const requests = stubFetch([() => new Response(JSON.stringify({
       models: [
-        { slug: 'gpt-5.6-sol', display_name: 'GPT-5.6 Sol' },
+        {
+          slug: 'gpt-5.6-sol', display_name: 'GPT-5.6 Sol', default_reasoning_level: 'high',
+          supported_reasoning_levels: [
+            { effort: 'high' }, null, { effort: 'ultra' }, { effort: 'high' }, { effort: 3 }, { effort: ' ' },
+          ],
+        },
+        { slug: 'plain', supported_reasoning_levels: [] },
+        { slug: 'malformed', supported_reasoning_levels: [{ effort: 'bad id' }] },
+        { slug: 'limited', default_reasoning_level: 'max', supported_reasoning_levels: [{ effort: 'low' }] },
         { slug: 'gpt-5.6-hidden', display_name: 'Hidden', visibility: 'hide' },
         { display_name: 'no slug' },
       ],
@@ -505,7 +513,12 @@ describe('live subscription model discovery', () => {
     expect(headers?.get('originator')).toBe(settings.originator)
     expect(headers?.get('accept')).toBe('application/json')
     expect(headers?.has('if-none-match')).toBe(false)
-    expect(models).toEqual([{ id: 'gpt-5.6-sol', name: 'GPT-5.6 Sol' }])
+    expect(models).toEqual([
+      { id: 'gpt-5.6-sol', name: 'GPT-5.6 Sol', reasoning: { levels: ['high', 'ultra'], defaultLevel: 'high' } },
+      { id: 'plain', reasoning: { levels: [] } },
+      { id: 'malformed' },
+      { id: 'limited', reasoning: { levels: ['low'] } },
+    ])
   })
 
   it('revalidates Codex\'s manifest with the prior ETag and reuses its model list on a 304', async () => {

@@ -120,7 +120,7 @@ declare module '@deepseek-ai/cordis' {
       next: () => Promise<PiAiRequestTransport | undefined>,
     ): Promise<PiAiRequestTransport | undefined>
     /**
-     * Supply live model ids/names for a full-catalog OAuth-subscription
+     * Supply model ids, names and native reasoning levels for a full-catalog OAuth-subscription
      * provider route, merged into (never replacing) that route's installed
      * catalog. Called only after this package's own `Models.getAuth` has
      * resolved the route to a stored `OAuth` grant, so a listener needs no

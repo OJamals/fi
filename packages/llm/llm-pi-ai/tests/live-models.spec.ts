@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Credential } from '@earendil-works/pi-ai'
 import { getBuiltinModels } from '@earendil-works/pi-ai/providers/all'
-import type { StreamChunk } from '@deepseek-ai/dsh-llm'
+import { ReasoningEffortId, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { PiAiAdapter } from '../src/adapter.ts'
 import type { PiAiLiveModelsContext } from '../src/adapter.ts'
 import { resolveProfiles } from '../src/config.ts'
@@ -15,12 +15,15 @@ const OAUTH_GRANT: Credential = {
   expires: Date.now() + 60 * 60_000,
 }
 
-async function drainRequest(adapter: Pick<PiAiAdapter, 'stream'>, provider: string, model: string): Promise<StreamChunk[]> {
+async function drainRequest(
+  adapter: Pick<PiAiAdapter, 'stream'>, provider: string, model: string, effort?: string,
+): Promise<StreamChunk[]> {
   const chunks: StreamChunk[] = []
   for await (const chunk of adapter.stream({
     provider,
     model,
     messages: [],
+    ...effort === undefined ? {} : { reasoningEffort: ReasoningEffortId(effort) },
     sessionId: 'test-session' as never,
   })) chunks.push(chunk)
   return chunks
@@ -281,6 +284,49 @@ describe('live model discovery', () => {
       expect(server.paths).toHaveLength(1)
       const finish = chunks.find(chunk => chunk.type === 'finish')
       expect(finish?.type === 'finish' && finish.reason.kind).toBe('stop')
+    } finally {
+      await closeMockServers()
+    }
+  })
+
+  it('uses the account’s advertised levels for installed and new Codex models and sends the frozen choice', async () => {
+    const provider = 'openai-codex'
+    const installed = getBuiltinModels(provider)[0]!.id
+    const model = 'gpt-live'
+    const response = { events: [
+      '{"type":"response.completed","response":{"id":"resp_1","status":"completed","output":[],"usage":{"input_tokens":3,"output_tokens":1,"total_tokens":4}}}',
+    ] }
+    const server = await mockServer([response, response, response])
+    try {
+      const claims = btoa(JSON.stringify({ 'https://api.openai.com/auth': { chatgpt_account_id: 'test-account' } }))
+      const reasoning = { levels: ['low', 'ultra', 'persistent'], defaultLevel: 'low' }
+      const adapter = new PiAiAdapter({
+        profiles: () => resolveProfiles({ [provider]: { baseURL: server.url, transport: 'sse' } }),
+        resolveApiKey: () => Promise.resolve(undefined),
+        auth: memoryAuth({ [provider]: { ...OAUTH_GRANT, access: 'header.' + claims + '.signature' } }),
+        resolveLiveModels: async () => [
+          { id: installed, reasoning }, { id: model, reasoning }, { id: 'plain', reasoning: { levels: [] } },
+          { id: 'auto', reasoning: { levels: ['high'] } },
+        ],
+      })
+      const expected = {
+        defaultEffort: 'low',
+        efforts: [{ id: 'low', name: 'Low' }, { id: 'ultra', name: 'Ultra' }, { id: 'persistent', name: 'Persistent' }],
+      }
+      expect((await adapter.listModels(provider)).filter(item => item.id === installed)).toHaveLength(1)
+      expect((await adapter.resolveModel(provider, installed)).reasoning).toEqual(expected)
+      expect((await adapter.resolveModel(provider, 'plain')).reasoning).toBeUndefined()
+      const call = await adapter.prepareCall(provider, model)
+      expect(call.model.reasoning).toEqual(expected)
+      await expect(drainRequest(call, provider, model, 'high')).rejects.toMatchObject({ code: 'UNSUPPORTED_REASONING_EFFORT' })
+      expect(server.requests).toHaveLength(0)
+      await drainRequest(call, provider, model, 'ultra')
+      await drainRequest(call, provider, model)
+      await drainRequest(adapter, provider, 'auto')
+      expect(server.requests).toMatchObject([
+        { model, reasoning: { effort: 'ultra' } }, { model, reasoning: { effort: 'low' } }, { model: 'auto' },
+      ])
+      expect(server.requests[2]).not.toHaveProperty('reasoning')
     } finally {
       await closeMockServers()
     }

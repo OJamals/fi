@@ -118,8 +118,8 @@ None, as request content and model parameters are unchanged. Grok's `x-grok-conv
 - Release automation updates public release fields and release evidence. Capture-gated runtime headers remain at their recorded version until a separate fingerprint capture is reviewed and recorded canonically.
 - Live model discovery only ever lists what `llm-pi-ai` already gates it to: a full-catalog route (no `models` list) whose stored credential resolves to `OAuth`. An ambient or API-key-authenticated route, and a curated `models` list, never reach this plugin's fetchers at all — that gate lives entirely in `@deepseek-ai/dsh-llm-pi-ai`, not here.
 - This package edits headers, endpoints, WebSocket handshakes, and xAI failures; pi-ai builds every request body. Claude Code's `x-anthropic-billing-header` system block with its fingerprint, the Claude Agent SDK system prefix that the `sdk-cli` entrypoint sends, one-hour `cache_control` breakpoints on the system prompt and last message, and `metadata.user_id` are therefore not produced here: pi-ai sends its own Claude Code prefix and a five-minute breakpoint unless the caller selects long cache retention.
-- Codex model metadata (reasoning levels, verbosity, context window) is not carried by live discovery, because `PiAiLiveModel` holds only an id and a display name.
-- A live listing is cached per provider for the whole plugin instance, not per account; a deployment routing more than one account through the same provider route sees whichever account's listing last refreshed until the next TTL boundary.
+- Codex levels follow the account’s advertised order. Only a listed level can be the default. An empty list hides the controls. Live discovery leaves verbosity and context size unchanged.
+- Each provider caches live listings separately for each credential.
 
 <a id="dev-note"></a>
 ### Dev Note

@@ -118,8 +118,8 @@ node scripts/fi-provider-settings-update.mjs --check
 - 发布自动化更新公开发布字段和来源。需要捕获的运行时请求头会保留其记录版本，直到单独的指纹捕获通过评审并写入规范记录。
 - 实时模型发现只会列出 `llm-pi-ai` 已经限定的范围：已存凭据解析为 `OAuth` 的完整目录路由（没有 `models` 列表）。环境或 API 密钥鉴权的路由，以及经过筛选的 `models` 列表，根本不会触达本插件的抓取逻辑——那道限制完全在 `@deepseek-ai/dsh-llm-pi-ai` 中，不在这里。
 - 本包只编辑请求头、端点、WebSocket 握手和 xAI 失败响应；每个请求体都由 pi-ai 构建。因此 Claude Code 带指纹的 `x-anthropic-billing-header` system 块、`sdk-cli` 入口点发送的 Claude Agent SDK system 前缀、system 提示与最后一条消息上的一小时 `cache_control` 断点以及 `metadata.user_id` 都不会在这里生成：除非调用方选择长缓存保留，pi-ai 会发送自己的 Claude Code 前缀和五分钟断点。
-- 实时发现不携带 Codex 模型元数据（推理级别、verbosity、上下文窗口），因为 `PiAiLiveModel` 只包含 id 和显示名称。
-- 实时列表按提供方为整个插件实例缓存，而非按账户缓存；若某部署让多个账户共用同一提供方路由，看到的会是最近一次刷新的那个账户的列表，直到下一个 TTL 边界。
+- Codex 提供的推理等级按账户公布的顺序显示。仅在默认等级属于该列表时采用它。空列表会隐藏等级控件。实时发现不更改详细程度和上下文窗口。
+- 实时模型列表按提供方和凭据分别缓存。
 
 <a id="dev-note"></a>
 ### 开发备注
