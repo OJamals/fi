@@ -82,9 +82,9 @@ describe.skipIf(webSnapshotMode() === 'record')('web e2e: DeepSeek Messages sett
     await compareOrRefreshGolden(join(EXPECTED, 'picker.expected.md'),
       await captureStableAria(page, '[role="dialog"][aria-label="模型与推理等级"]', scaffold.workspaceCwd), webSnapshotMode())
     await page.keyboard.press('Escape')
-    await page.getByRole('menuitem', { name: /推理等级/ }).click()
+    await page.getByRole('group', { name: '推理等级' }).waitFor()
     const effortWeights = await page.getByRole('menuitemradio').evaluateAll(rows => rows.map(row =>
-      getComputedStyle(row.querySelector('span span')!).fontWeight,
+      getComputedStyle(row.querySelector('span:last-child')!).fontWeight,
     ))
     expect(new Set(effortWeights)).toEqual(new Set(['400']))
     expect(tripwire.pageErrors).toEqual([])

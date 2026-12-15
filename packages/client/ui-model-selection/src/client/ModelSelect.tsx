@@ -1,20 +1,9 @@
 /**
- * ModelSelect: the composer's named model seat (`conversation.input.model`).
- * Two-level selection per figma 496:26454's MenuDropdown: the root menu is
- * the Model / Effort row pair (label + current value + a right chevron),
- * each drilling into its own pane — the searchable provider-grouped model
- * list over the shared directory, and the effort levels. The trigger (313:14108's
- * ToggleButton) shows both: model name + effort in the caption tone.
- * While open, ↑/↓ move focus across the rows of the shown pane (wrapping; a
- * step taken while the trigger still holds focus enters at the near end),
- * Home/End jump to the first/last row, Tab settles like Enter, and Escape and
- * Shift+Tab leave a drilled pane first and otherwise close back to the
- * trigger. A drilled pane hands focus to the row of the value in use (the
- * model pane instead opens on its search field), and returning to the root
- * pane hands it back to the cell that opened it. Data and submission ride the
- * SAME per-session ModelDirectory as the /model popup; exact-model reasoning
- * metadata and the selected effort come from the Host rather than a
- * client-owned vocabulary. A rejected selection announces through the shared
+ * The composer shows the current model and its supported reasoning levels.
+ * Selecting a level updates the same per-session directory as model selection.
+ * The model list opens on its search field. Returning to the root menu
+ * restores focus to the model row. Tab enters at the selected effort.
+ * A rejected selection announces through the shared
  * transient Toast anchored to the composer card; the in-menu strip with Retry
  * remains the catalog-load surface. While the directory's pending selection
  * is unsettled, the trigger shows a spinner in place of its chevron, and each
@@ -40,8 +29,7 @@ import css from './ModelSelect.module.css'
 import { ChatSettings } from './ChatSettings.tsx'
 import { orderModelProviders } from './provider-order.ts'
 
-/** Which pane the dropdown shows: the two-row root or one drilled-in list. */
-type Pane = 'root' | 'model' | 'effort'
+type Pane = 'root' | 'model'
 
 /** Normalize catalog identities for case- and whitespace-insensitive search. */
 function normalizeSearch(value: string): string {
@@ -69,7 +57,7 @@ const EMPTY_SUBSCRIPTIONS = {
 const NAV_SELECTOR = '[data-model-menu-nav="true"]:not(:disabled)'
 
 /** Which focus target the next open/pane-switch render should land on. */
-type FocusIntent = 'model-search' | 'effort-drill' | 'root-model' | 'root-effort'
+type FocusIntent = 'model-search' | 'root-model'
 
 /**
  * Render the composer model seat.
@@ -109,7 +97,6 @@ export function ModelSelect(
   const menuRef = useRef<HTMLDivElement | null>(null)
   const groupsRef = useRef<HTMLDivElement | null>(null)
   const modelRootRowRef = useRef<HTMLButtonElement | null>(null)
-  const effortRootRowRef = useRef<HTMLButtonElement | null>(null)
   const [menuPos, setMenuPos] = useState<CSSProperties | null>(null)
   const id = useId()
 
@@ -184,29 +171,14 @@ export function ModelSelect(
     return observeStickyMenuGroups(viewport)
   }, [available, expandedProviders, open, pane, visibleGroups])
 
-  // A pane switch unmounts the row that had focus, which drops focus onto the
-  // page body — outside the card's subtree, where its key handling no longer
-  // sees a keystroke. Every switch therefore names where the keyboard lands:
-  // drilling into the model pane opens on its search field, drilling into the
-  // effort pane opens on the value in use, and coming back to the root pane
-  // hands focus to the cell that opened the pane left.
+  // A pane switch unmounts the focused row. Restore focus before paint.
   const paneFocus = useRef<FocusIntent | null>(null)
   useLayoutEffect(() => {
     if (!open) return
     const target = paneFocus.current
     if (target === null) return
     if (target === 'model-search' && pane === 'model') searchRef.current?.focus()
-    else if (target === 'effort-drill' && pane === 'effort') {
-      const items = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>(NAV_SELECTOR) ?? [])]
-      const checked = menuRef.current?.querySelector<HTMLButtonElement>(
-        '[role="menuitemradio"][aria-checked="true"]:not(:disabled)',
-      )
-      // Every choice disabled by a pending selection leaves no row to focus;
-      // the dialog itself (tabIndex -1) keeps the keyboard instead of the trigger.
-      ;(checked ?? items[0] ?? menuRef.current)?.focus()
-    }
     else if (target === 'root-model' && pane === 'root') modelRootRowRef.current?.focus()
-    else if (target === 'root-effort' && pane === 'root') effortRootRowRef.current?.focus()
     else return
     paneFocus.current = null
   }, [open, pane])
@@ -273,15 +245,9 @@ export function ModelSelect(
     close(true)
   }
 
-  const drill = (next: Exclude<Pane, 'root'>): void => {
-    paneFocus.current = next === 'model' ? 'model-search' : 'effort-drill'
+  const showPane = (next: Pane): void => {
+    paneFocus.current = next === 'model' ? 'model-search' : 'root-model'
     setPane(next)
-  }
-
-  /** Leave a drilled pane for the root one, handing the keyboard back to its cell. */
-  const back = (from: Exclude<Pane, 'root'>): void => {
-    paneFocus.current = from === 'model' ? 'root-model' : 'root-effort'
-    setPane('root')
   }
 
   const navItems = (): HTMLButtonElement[] =>
@@ -319,7 +285,7 @@ export function ModelSelect(
       // Escape backs out of a drilled pane first, then closes. Without a
       // current selection the model pane was entered directly (no root to
       // return to), so Escape closes straight through.
-      if (pane !== 'root' && currentChoice !== undefined) back(pane)
+      if (pane !== 'root' && currentChoice !== undefined) showPane('root')
       else close(true)
       return
     }
@@ -331,7 +297,7 @@ export function ModelSelect(
     if (event.key === 'Tab') {
       if (event.shiftKey) {
         event.preventDefault()
-        if (pane !== 'root' && currentChoice !== undefined) back(pane)
+        if (pane !== 'root' && currentChoice !== undefined) showPane('root')
         else close(true)
         return
       }
@@ -350,6 +316,14 @@ export function ModelSelect(
       event.preventDefault()
       const checked = menuRef.current?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]:not([disabled])')
       ;(checked ?? rows[0])?.focus()
+      return
+    }
+    if (pane === 'root' && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+      const levels = navItems().filter(item => item.getAttribute('role') === 'menuitemradio')
+      const current = levels.findIndex(level => level === event.target)
+      if (current < 0) return
+      event.preventDefault()
+      levels[(current + (event.key === 'ArrowRight' ? 1 : -1) + levels.length) % levels.length]?.focus()
       return
     }
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -542,7 +516,7 @@ export function ModelSelect(
         <MenuSurface
           ref={menuRef}
           id={`${id}-menu`}
-          className={css.menu}
+          className={clsx(css.menu, pane === 'root' && css.rootMenu)}
           style={menuPos ?? MEASURE_STYLE}
           role={pane === 'model' ? 'dialog' : 'menu'}
           tabIndex={-1}
@@ -557,25 +531,36 @@ export function ModelSelect(
                 role="menuitem"
                 data-model-menu-nav="true"
                 className={css.cell}
-                onClick={() => { drill('model') }}
+                onClick={() => { showPane('model') }}
               >
                 <span className={css.cellLabel}>{t('menu.model')}</span>
                 <span className={css.cellValue}>{modelLabel}</span>
                 <IconChevronRightOutlineRegular className={css.cellChevron} />
               </button>
-              {reasoning !== undefined && (
-                <button
-                  ref={effortRootRowRef}
-                  type="button"
-                  role="menuitem"
-                  data-model-menu-nav="true"
-                  className={css.cell}
-                  onClick={() => { drill('effort') }}
-                >
-                  <span className={css.cellLabel}>{t('menu.effort')}</span>
-                  <span className={css.cellValue}>{effortLabel}</span>
-                  <IconChevronRightOutlineRegular className={css.cellChevron} />
-                </button>
+              {effortChoices.length > 0 && (
+                <div role="group" aria-label={t('menu.effort')} className={css.efforts}>
+                  <div className={css.subscriptionHeading}>{t('menu.effort')}</div>
+                  <div className={css.levels}>
+                    {effortChoices.map(level => (
+                      <button
+                        type="button"
+                        role="menuitemradio"
+                        data-model-menu-nav="true"
+                        aria-checked={effectiveEffort === level.effort}
+                        className={css.level}
+                        key={level.key}
+                        disabled={busy}
+                        onClick={() => { chooseEffort(level.effort) }}
+                      >
+                        {pending !== null && pending.provider === state.current?.provider
+                          && pending.model === state.current.model && pending.reasoningEffort === level.effort
+                          ? <StateDot state="ongoing" />
+                          : effectiveEffort === level.effort ? <IconCheckOutlineRegular size={14} /> : null}
+                        <span className={css.modelName}>{level.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
               )}
               {setChatOptions !== undefined && (
                 <button type="button" role="menuitem" data-model-menu-nav="true" className={css.cell}
@@ -643,40 +628,6 @@ export function ModelSelect(
             </>
           )}
 
-          {pane === 'effort' && (
-            <>
-              {state.error !== null && lastActionRef.current === 'load' && (
-                <div className={css.error}>
-                  <span>{t('error.action', { message: state.error })}</span>
-                  <button type="button" className={css.retry} onClick={reload}>{t('action.reload')}</button>
-                </div>
-              )}
-              {effortChoices.length === 0
-                ? <div className={css.empty}>{t('empty.efforts')}</div>
-                : effortChoices.map(level => (
-                  <button
-                    type="button"
-                    role="menuitemradio"
-                    data-model-menu-nav="true"
-                    aria-checked={effectiveEffort === level.effort}
-                    className={css.option}
-                    key={level.key}
-                    disabled={busy}
-                    onClick={() => { chooseEffort(level.effort) }}
-                  >
-                    <span className={css.optionCopy}>
-                      <span className={css.modelName}>{level.label}</span>
-                    </span>
-                    <span className={css.check}>
-                      {pending !== null && pending.provider === state.current?.provider
-                        && pending.model === state.current.model && pending.reasoningEffort === level.effort
-                        ? <StateDot state="ongoing" />
-                        : effectiveEffort === level.effort ? <IconCheckOutlineRegular /> : null}
-                    </span>
-                  </button>
-                ))}
-            </>
-          )}
         </MenuSurface>,
         document.body,
       )}

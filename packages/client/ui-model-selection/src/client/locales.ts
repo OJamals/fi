@@ -47,7 +47,6 @@ export const zh = {
   'search.empty': '没有匹配的模型。',
   'empty.models': '没有可用的模型。',
   'empty.search': '没有匹配的模型。',
-  'empty.efforts': '当前模型未提供推理等级。',
 } satisfies Record<string, string>
 
 /** The model namespace key union. */
@@ -78,7 +77,7 @@ export const en = {
   'trigger.ariaEffort': 'Select model, current {model}, reasoning effort {effort}',
   'menu.aria': 'Model and reasoning effort',
   'menu.model': 'Model',
-  'menu.effort': 'Effort',
+  'menu.effort': 'Reasoning level',
   'search.models': 'Search models',
   'group.subscriptions': 'Subscriptions',
   'effort.providerDefault': 'Default',
@@ -92,5 +91,4 @@ export const en = {
   'search.empty': 'No matching models.',
   'empty.models': 'No models available.',
   'empty.search': 'No matching models.',
-  'empty.efforts': 'This model provides no reasoning effort levels.',
 } satisfies Record<ModelKey, string>

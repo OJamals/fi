@@ -1,5 +1,5 @@
 // Web e2e scenario: a hand-declared model's `reasoningEfforts` reaches the
-// composer's effort pane — the levels a settings profile declares are exactly
+// composer's model menu — the levels a settings profile declares are exactly
 // what the picker offers, and picking one records it with the Agent default.
 // Zero model calls: declaring, describing, and switching are settings/llm
 // traffic only, so there is no fixture and a stray stream would fail loud.
@@ -58,7 +58,7 @@ describe.skipIf(MODE === 'record').each([
     // The whole reasoning offer is the profile: key = selectable level, value
     // = the wire spelling dispatch would send (`max: ultra` renames; the
     // valueless `off` means "supported, send nothing"). The route sets no
-    // deployment default, so the pane leads with the provider-default entry.
+    // deployment default, so the group leads with the provider-default entry.
     await scaffold.ctx.settings.update('llm-pi-ai', {
       providers: {
         'acme-gateway': {
@@ -109,6 +109,14 @@ describe.skipIf(MODE === 'record').each([
         await targetPage.getByRole('button', { name: /^选择模型/ }).click()
         const heights = await targetPage.getByRole('menuitem').evaluateAll(rows => rows.map(row => row.getBoundingClientRect().height))
         expect(heights).toHaveLength(2)
+        const group = targetPage.getByRole('group', { name: '推理等级' })
+        const sizes = await group.getByRole('menuitemradio').evaluateAll(rows => rows.map((row) => {
+          const { width, height } = row.getBoundingClientRect()
+          return { width, height }
+        }))
+        expect(sizes).toHaveLength(4)
+        expect(sizes.every(size => size.width >= minimum && size.height >= minimum)).toBe(true)
+        expect(await group.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
         for (const height of heights) expect(height).toBeGreaterThanOrEqual(minimum)
         const menu = await targetPage.getByRole('menu').boundingBox()
         expect(menu).not.toBeNull()
@@ -125,7 +133,6 @@ describe.skipIf(MODE === 'record').each([
     const trigger = page.getByRole('button', { name: /^选择模型/ })
     await trigger.waitFor({ timeout: 15_000 })
     await trigger.click()
-    await page.getByRole('menuitem', { name: /推理等级/ }).click()
 
     // Declared levels, nothing else: the provider-default entry (the route
     // configures no `reasoning`), then Off/High/Max — minimal, low, medium,
@@ -136,9 +143,7 @@ describe.skipIf(MODE === 'record').each([
     const snapshot = await captureStableAria(page, '[role="menu"]', scaffold.workspaceCwd)
     await compareOrRefreshGolden(UI_EXPECTED, snapshot, MODE)
 
-    // Keyboard: the clicked cell unmounts with its pane, so the drilled pane's
-    // checked row takes the focus it left behind. ↑↓ walk the rows from there
-    // and Tab settles the focused one exactly as Enter would.
+    await page.keyboard.press('Tab')
     await expect.poll(
       () => levels.nth(0).evaluate(element => element === document.activeElement),
       { timeout: 10_000 },
@@ -165,19 +170,11 @@ describe.skipIf(MODE === 'record').each([
     await expect.poll(() => trigger.getAttribute('aria-label'), { timeout: 10_000 })
       .toBe('选择模型，当前 Acme Think，推理等级 High')
 
-    // Reopening the drilled pane parks the keyboard on the level in use, and
-    // Shift+Tab walks back out like Escape: to the drilled cell, then closed.
     await trigger.click()
-    await page.getByRole('menuitem', { name: /推理等级/ }).click()
+    await page.keyboard.press('Tab')
     const high = page.getByRole('menuitemradio', { name: 'High' })
     await expect.poll(
       () => high.evaluate(element => element === document.activeElement),
-      { timeout: 10_000 },
-    ).toBe(true)
-    await page.keyboard.press('Shift+Tab')
-    await expect.poll(
-      () => page.getByRole('menuitem', { name: /推理等级/ })
-        .evaluate(element => element === document.activeElement),
       { timeout: 10_000 },
     ).toBe(true)
     await page.keyboard.press('Shift+Tab')
@@ -185,7 +182,7 @@ describe.skipIf(MODE === 'record').each([
     expect(tripwire.pageErrors).toEqual([])
   }, 60_000)
 
-  it('opens from the pointer with keyboard focus and closes from the trigger in every pane', async () => {
+  it('opens from the pointer and closes from the trigger while navigating models or levels', async () => {
     onTestFailed(() => saveFailureShot(page, `web-e2e-model-trigger-${engine.name()}`))
     const trigger = page.getByRole('button', { name: /^选择模型/ })
     const menu = page.getByRole('menu')
@@ -198,7 +195,8 @@ describe.skipIf(MODE === 'record').each([
         await expect.poll(() => page.getByRole('menuitem', { name: /^模型/ })
           .evaluate(element => element === document.activeElement)).toBe(true)
       } else {
-        await page.getByRole('menuitem', { name: pane === 'model' ? /^模型/ : /推理等级/ }).click()
+        if (pane === 'model') await page.getByRole('menuitem', { name: /^模型/ }).click()
+        else await page.keyboard.press('Tab')
         const focused = pane === 'model'
           ? page.getByRole('searchbox', { name: '搜索模型' })
           : page.locator('[role="menuitemradio"][aria-checked="true"]')
@@ -264,7 +262,6 @@ describe.skipIf(MODE === 'record').each([
       .toBe('acme-swift')
 
     await trigger.click()
-    await page.getByRole('menuitem', { name: /推理等级/ }).click()
     await page.getByRole('menuitemradio', { name: 'Max', exact: true }).click()
     await menu.waitFor({ state: 'detached' })
     expect(selections).toBe(2)

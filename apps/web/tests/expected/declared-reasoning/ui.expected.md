@@ -1,5 +1,9 @@
 - menu "模型与推理等级":
-  - menuitemradio "Default" [checked]
-  - menuitemradio "Off"
-  - menuitemradio "High"
-  - menuitemradio "Max"
+  - menuitem "模型 Acme Think"
+  - group "推理等级":
+    - text: 推理等级
+    - menuitemradio "Default" [checked]
+    - menuitemradio "Off"
+    - menuitemradio "High"
+    - menuitemradio "Max"
+  - menuitem "对话设置 Default"
