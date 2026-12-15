@@ -4,9 +4,15 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { presetDisplayText, type BuiltInPresetCopyKey } from '../src/display.ts'
+import { presetDisplayName, presetDisplayText, type BuiltInPresetCopyKey } from '../src/display.ts'
 
 const t = (key: BuiltInPresetCopyKey): string => `t:${key}`
+
+it('uses localized inventory labels while preserving authored names and unnamed ids', () => {
+  expect(presetDisplayName({ id: 'ptc' }, t)).toBe('t:presetPtcName')
+  expect(presetDisplayName({ id: 'ptc', name: 'My project' }, t)).toBe('My project')
+  expect(presetDisplayName({ id: 'third-party' }, t)).toBe('third-party')
+})
 
 describe('presetDisplayText', () => {
   it('resolves a shipped preset through its dictionary keys', () => {

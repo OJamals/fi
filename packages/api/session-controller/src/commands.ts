@@ -24,6 +24,7 @@ import { SessionTitleInvalidError } from '@deepseek-ai/dsh-session-title'
 import { canonicalClientTimeZone } from '@deepseek-ai/dsh-util-time'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { RemoteError, remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
+import type {} from '@deepseek-ai/dsh-workspace-changes'
 import type { Workspace } from '@deepseek-ai/dsh-workspace'
 import {
   ApiSessionAgentController,
@@ -43,6 +44,7 @@ import type {
   SessionCreateRequest,
   SessionCreateValue,
   SessionForkRequest,
+  SessionRewindPreview,
   SessionForkValue,
   SessionPromptRequest,
   SessionPromptValue,
@@ -84,6 +86,46 @@ function latestCompletedPrefixBoundary(events: readonly SessionEvent[]): Session
     boundary = next.seq
   }
   return boundary
+}
+
+/** A turn opener excludes its entire turn. A steering edit retains the preceding work in that turn. */
+function revisionPoint(source: SessionObservation, messageSeq: number) {
+  const { events, header } = source
+  const event = events[messageSeq]
+  if (header.origin === 'subagent' || event?.type !== 'user/message' || event.surfaceOp !== 'append'
+    || event.data.source.kind !== 'user' || event.data.content.length === 0) {
+    throw new RemoteError('gateway/bad-request', 'Select a user message in an ordinary chat.', {})
+  }
+  const start = events.slice(0, messageSeq).findLast(item => item.type === 'turn/start')
+  if (!start) throw new RemoteError('gateway/bad-request', 'This message has no turn.', {})
+  const midTurn = events.slice(start.seq, messageSeq).some(item =>
+    item.type === 'user/message' && item.surfaceOp === 'append' && item.data.source.kind === 'user'
+    || item.type === 'tool/call' || item.type === 'assistant/message')
+  let length = midTurn ? messageSeq : start.seq
+  while (events[length - 1]?.type === 'agent/inbox/spliced') length--
+  const turns = new Set<number>()
+  if (!midTurn) {
+    for (const item of events.slice(start.seq)) {
+      if (item.type === 'tool/call' || item.type === 'tool/result') turns.add(item.data.turn)
+    }
+  }
+  return { length, message: event.data, turns: [...turns] }
+}
+
+/** Only references already admitted on this exact input can accompany the replacement. */
+function replacementMessage(message: UserMessage, text: string): UserMessage {
+  const attachments = message.content.filter(part => part.type === 'file' || part.type === 'image')
+  if (!text.trim() && !attachments.length) throw new RemoteError('gateway/bad-request', 'Enter a message.', {})
+  const original = message.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('')
+  const content = text === original ? message.content
+    : text === '' ? attachments : [...attachments, { type: 'text' as const, text }]
+  return createUserMessage({
+    content,
+    source: {
+      kind: 'user', rpcId: brandString<SessionRequestId>(randomUUID()),
+      ...'clientTimeZone' in message.source ? { clientTimeZone: message.source.clientTimeZone } : {},
+    },
+  })
 }
 
 /** Implements Session business commands delegated by the Session Controller Remote service. */
@@ -232,6 +274,36 @@ export class SessionCommandController {
   }
 
   /**
+   * Check a message's Git interval against the live checkout without writing.
+   * @param sessionId - source chat.
+   * @param messageSeq - selected user input.
+   * @param signal - caller cancellation.
+   * @returns reviewable files, or null without a complete matching interval.
+   */
+  async rewindPreview(sessionId: SessionId, messageSeq: number, signal: AbortSignal): Promise<SessionRewindPreview | null> {
+    const changes = this.ctx.get('workspaceChanges')
+    if (!changes || this.ctx.agents.get(sessionId)?.status !== 'idle') return null
+    using source = await this.ctx.sessionQuery.observeSession(sessionId, { signal })
+    const { turns } = revisionPoint(source, messageSeq)
+    const plan = await changes.rewind(sessionId, turns, signal)
+    return plan ? { ...plan, token: String(source.cursor) + ':' + plan.token } : null
+  }
+
+  private async restore(source: SessionObservation, turns: number[], token: string): Promise<void> {
+    const id = source.header.id
+    const agent = this.ctx.agents.get(id)
+    const changes = this.ctx.get('workspaceChanges')
+    const prefix = String(source.cursor) + ':'
+    const stale = new RemoteError('session/fork-unavailable', 'The chat or checkout changed. Review it again.', { sessionId: id })
+    if (!agent || !changes || !token.startsWith(prefix) || agent.status !== 'idle') throw stale
+    await agent.runMaintenance(async (signal) => {
+      if (agent.session.seq !== source.cursor + 1 || this.ctx.workspaceRegistry.deletedSessionIds?.has(id)) throw stale
+      const plan = await changes.rewind(id, turns, signal, token.slice(prefix.length))
+      if (!plan) throw stale
+    })
+  }
+
+  /**
    * Create a new ordinary Session from an exact event prefix. An explicit
    * `atSeq` is the inclusive cut; an omitted value selects the latest
    * completed-turn prefix. An open cut receives synthetic fork closers.
@@ -262,8 +334,17 @@ export class SessionCommandController {
       )
     }
     using source = observed
-    const boundary = atSeq ?? latestCompletedPrefixBoundary(source.events)
-    if (boundary === undefined || source.events[boundary]?.seq !== boundary) {
+    const revision = request.revision
+    if (revision && atSeq !== undefined) throw new RemoteError('gateway/bad-request', 'Choose one branch point.', {})
+    const live = this.ctx.agents.get(request.sessionId)
+    if (revision && live && live.status !== 'idle') {
+      throw new RemoteError('session/agent-busy', 'Wait for the current turn to finish.', { reason: live.status })
+    }
+    const point = revision && revisionPoint(source, revision.messageSeq)
+    const replacement = point ? replacementMessage(point.message, revision.text) : undefined
+    const boundary = point ? (point.length === 0 ? undefined : SessionSeq(point.length - 1))
+      : atSeq ?? latestCompletedPrefixBoundary(source.events)
+    if (!point && (boundary === undefined || source.events[boundary]?.seq !== boundary)) {
       throw new RemoteError(
         'session/fork-unavailable',
         request.atSeq === undefined
@@ -272,7 +353,7 @@ export class SessionCommandController {
         { sessionId: request.sessionId },
       )
     }
-    const seed = buildForkSeed(source.events, boundary)
+    const seed = boundary === undefined ? [] : buildForkSeed(source.events, boundary)
     let workspace: Workspace | undefined
     try {
       workspace = await this.forkWorkspace(source.header)
@@ -285,12 +366,13 @@ export class SessionCommandController {
     }
     const childId = brandString<SessionId>(`session-${randomUUID()}`)
     const composition = await this.agents.composeAgent(this.agents.presetForObservation(source))
+    let child: Agent
     try {
       const selected = await this.ctx.agentDefaultModel.resolveSelection()
-      await this.ctx.agents.create({
+      const handle = await this.ctx.agents.create({
         sessionId: childId,
         seed,
-        inheritedEventCount: SessionLogOffset(boundary + 1),
+        inheritedEventCount: SessionLogOffset(boundary === undefined ? 0 : boundary + 1),
         meta: {
           ...(source.header.cwd === undefined ? {} : { cwd: source.header.cwd }),
           parentSession: source.header.id,
@@ -300,9 +382,20 @@ export class SessionCommandController {
             : { agentPreset: composition.agentPreset }),
         },
         agentOptions: selected === undefined ? {} : { provider: selected.provider, model: selected.model },
-        setup: composition.setup,
+        setup: !point ? composition.setup : async (ctx, agent) => {
+          const commit = await composition.setup(ctx, agent)
+          agent.inbox.clear()
+          if (replacement) {
+            const selection = this.agents.selectionFor(agent).current
+            await this.requireModel(selection, replacement.content.some(part => part.type === 'image'))
+          }
+          if (revision.restoreToken !== undefined) await this.restore(source, point.turns, revision.restoreToken)
+          return commit
+        },
       })
+      child = handle.agent
     } catch (error) {
+      if (remoteErrorOf(error) !== undefined) throw error
       throw new RemoteError(
         'gateway/internal',
         `failed to fork session "${request.sessionId}": ${String(error)}`,
@@ -320,6 +413,7 @@ export class SessionCommandController {
         )
       }
     }
+    if (replacement) child.followup(replacement)
     return { sessionId: childId }
   }
 
@@ -359,7 +453,7 @@ export class SessionCommandController {
     const admit = async (): Promise<SessionPromptValue> => {
       try {
         if (this.hasPromptRequest(agent.session, request.requestId)) return { accepted: true }
-        await this.requireModel(this.agents.selectionFor(agent).current)
+        await this.requireModel(this.agents.selectionFor(agent).current, hasImage)
         if (request.continueFrom !== undefined) {
           if (this.hasPromptRequest(agent.session, request.requestId)) return { accepted: true }
           return await agent.runMaintenance(() => {
@@ -372,17 +466,6 @@ export class SessionCommandController {
             agent.followup(createUserMessage({ content: [], source }))
             return Promise.resolve({ accepted: true as const })
           })
-        }
-        if (hasImage) {
-          const current = this.agents.selectionFor(agent).current
-          const model = await this.ctx.llm.resolveModelInfo(current.provider, current.model)
-          if (model.inputModalities !== undefined && !model.inputModalities.includes('image')) {
-            throw new RemoteError(
-              'session/attachment-invalid',
-              `Model "${current.model}" does not support image input.`,
-              { reason: 'MODEL_DOES_NOT_SUPPORT_IMAGES' },
-            )
-          }
         }
         const admission = resolvePromptFileReceipts(
           request.content,
@@ -441,10 +524,19 @@ export class SessionCommandController {
     return receipts.requests.has(requestId)
   }
 
-  private async requireModel(selection: Pick<AgentModelSelection, 'provider' | 'model'>): Promise<void> {
+  private async requireModel(selection: Pick<AgentModelSelection, 'provider' | 'model'>, hasImage = false): Promise<void> {
     if (!await modelAvailable(this.ctx, selection)) {
       throw new RemoteError('session/model-unavailable', 'Select an available model before sending a message.',
         { provider: selection.provider, model: selection.model })
+    }
+    if (!hasImage) return
+    const model = await this.ctx.llm.resolveModelInfo(selection.provider, selection.model)
+    if (model.inputModalities !== undefined && !model.inputModalities.includes('image')) {
+      throw new RemoteError(
+        'session/attachment-invalid',
+        `Model "${selection.model}" does not support image input.`,
+        { reason: 'MODEL_DOES_NOT_SUPPORT_IMAGES' },
+      )
     }
   }
 

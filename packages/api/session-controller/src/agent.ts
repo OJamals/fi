@@ -184,6 +184,9 @@ export class ApiSessionAgentController {
     sessionId: SessionId,
     observation?: SessionObservation,
   ): Promise<ApiSessionAgentResult> {
+    if (this.ctx.get('workspaceRegistry')?.deletedSessionIds?.has(sessionId)) {
+      return { error: new RemoteError('session/not-found', 'Chat was deleted', { sessionId }) }
+    }
     const live = this.liveAgent(sessionId)
     if (live !== undefined) return live
     const attached = this.ctx.sessions.get(sessionId)

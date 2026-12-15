@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Harbor Bikes · Weekly report</title>
+  <style>
+    * { box-sizing: border-box }
+    body { margin: 0; color: #152c30; font: 16px/1.5 system-ui, sans-serif; background: #f2f6f5 }
+    main, header div { max-width: 710px; margin: auto; padding: 0 5% }
+    header { background: #123c3c; color: white; padding: 18px 0 }
+    header div, section, article { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px }
+    strong { font-size: 21px; letter-spacing: -.7px }
+    small { font-size: 14px }
+    h1 { font-size: 30px; letter-spacing: -1px; margin: 35px 0 0 }
+    p { color: #486866; margin: 5px 0 25px }
+    article { background: white; padding: 22px; border: 1px solid #d3e2df; border-radius: 14px; align-items: stretch }
+    article div { flex: 1; min-width: 128px }
+    b { display: block; font-size: 32px; letter-spacing: -1.2px }
+    em { font-style: normal; color: #02704f; font-size: 14px }
+    section { margin: 24px 0 }
+    button, input { font: inherit; padding: 10px 15px; border-radius: 9px }
+    button { border: none; background: #096e5a; color: white; cursor: pointer }
+    input { width: 160px; border: 1px solid #abcdc8 }
+    table { width: 100%; border-collapse: collapse; text-align: left }
+    td, th { padding: 12px; border-bottom: 1px solid #ccddda }
+    td+td, th+th { text-align: right }
+  </style>
+</head>
+<body>
+  <header><div><strong>◉ &nbsp; Harbor Bikes</strong> Weekly report</div></header>
+  <main>
+    <h1>Bike rentals</h1>
+    <p>June 8–14 &nbsp; / &nbsp; All stations</p>
+    <article>
+      <div>Last week<b>800</b><small>rentals</small></div>
+      <div>This week<b>920</b><em>120 more rides</em></div>
+      <div>Active stations<b>3</b><small>citywide</small></div>
+    </article>
+    <section>
+      <button aria-controls="stations" aria-expanded="false">Show stations</button>
+      <input type="search" placeholder="Find a station" aria-label="Find a station">
+    </section>
+    <table id="stations" hidden>
+      <thead><tr><th>Station</th><th>Last week</th><th>This week</th></tr></thead>
+      <tbody>
+        <tr><td>Pier</td><td>360</td><td>400</td></tr>
+        <tr><td>Garden</td><td>240</td><td>310</td></tr>
+        <tr><td>Library</td><td>200</td><td>210</td></tr>
+      </tbody>
+    </table>
+  </main>
+  <script>
+    const button = document.querySelector('button')
+    const stations = document.querySelector('table')
+    button.onclick = () => {
+      stations.hidden = !stations.hidden
+      button.textContent = stations.hidden ? 'Show stations' : 'Hide stations'
+      button.setAttribute('aria-expanded', String(!stations.hidden))
+    }
+    document.querySelector('input').oninput = event => {
+      const query = event.target.value.trim().toLowerCase()
+      for (const row of stations.tBodies[0].rows) row.hidden = !row.cells[0].textContent.toLowerCase().includes(query)
+    }
+  </script>
+</body>
+</html>

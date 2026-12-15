@@ -31,6 +31,8 @@ kind: "package-library"
 
 ### 搭建功能测试
 
+`TestSessions.delete(id)` 从本地目录移除测试对话。要验证持久删除和分支创建，请使用生产版 Session Controller。
+
 `SlotTestRuntime.create()` 组装运行时，`declare(children)` 注册一个自动 frame，其逐 key 的 `<div data-slot>` 包裹层成为快照根，`mount(plugin)` 在真实 fiber 上运行功能，`renderSlot(key, owner, opts?)` 返回带限定查询与原位更新的 slot 局部视图：
 
 ```text

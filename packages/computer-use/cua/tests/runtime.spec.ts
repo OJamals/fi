@@ -12,7 +12,9 @@ import { CuaConfig, installCua } from '../src/runtime.ts'
 import { Config } from '../src/index.ts'
 import type { NativeChannel } from '../src/native-client.ts'
 
-const request = z.object({ method: z.string(), id: z.string(), params: z.object({ selector: z.string().optional() }) })
+const request = z.object({ method: z.string(), id: z.string(), params: z.object({
+  selector: z.string().optional(), windowId: z.string().optional(), showDiff: z.boolean().optional(),
+}) })
 
 async function setup(blockSystemInput: boolean, answers: string[]) {
   const ctx = new Context()
@@ -34,9 +36,17 @@ async function setup(blockSystemInput: boolean, answers: string[]) {
     const stdin = new Writable({ write(chunk, _encoding, callback) {
       const { method, id, params } = request.parse(JSON.parse(String(chunk)))
       calls.push(method)
+      if (method === 'getState') {
+        const result = { appHandle: 'fixture', windowId: params.windowId, snapshotId: 'fresh',
+          windows: [], tree: params.showDiff ? 'changes' : 'full', truncated: false }
+        const error = { code: 'STALE_WINDOW', message: 'Closed' }
+        callback()
+        stdout.write(JSON.stringify(params.windowId === 'closed' ? { id, error } : { id, result }) + '\n')
+        return
+      }
       const result = method === 'getApp'
         ? { running: true, name: params.selector, appHandle: 'fixture', authorization: { id: (params.selector === 'Other' ? 'b' : 'a').repeat(64), name: params.selector } }
-        : { dispatched: true }
+        : method === 'listWindows' ? [] : { dispatched: true }
       callback()
       stdout.write(JSON.stringify({ id, result }) + '\n')
     } })
@@ -45,12 +55,12 @@ async function setup(blockSystemInput: boolean, answers: string[]) {
   installCua(ctx, CuaConfig({ blockSystemInput }), {
     helperPath: '/fixture', createChannel: connect, permissionParameters: () => ({}),
     capabilities: { platform: 'macos', systemInput: true, keyboard: ['app'], appLevelAccessibility: true,
-      methods: ['getApp', 'pressKey'], browser: false, coordinateSpace: 'screenshot-pixels' },
+      methods: ['getApp', 'pressKey', 'listWindows', 'getState'], browser: false, coordinateSpace: 'screenshot-pixels' },
   })
   const agent = await agents.create(SessionId('fixture'))
   let serial = 0
-  const call = (method: string, params: Record<string, unknown>, caller = agent) => ctx.tools.execute({
-    signal: new AbortController().signal, callId: ToolCallId('call-' + String(++serial)), name: 'cua', arguments: { method, params }, agent: caller,
+  const call = (method: string, params: Record<string, unknown>, caller = agent, observe?: string) => ctx.tools.execute({
+    signal: new AbortController().signal, callId: ToolCallId('call-' + String(++serial)), name: 'cua', arguments: { method, params, ...observe ? { observe } : {} }, agent: caller,
   })
   return { ctx, agents, call, prompts, calls }
 }
@@ -62,6 +72,9 @@ it('starts disabled and withholds system input and unapproved handles from nativ
   expect(Config({})).toMatchObject({ enabled: false, blockSystemInput: true })
   const { ctx, call, prompts, calls } = await setup(true, ['Deny'])
   expect(JSON.stringify(ctx.tools.get('cua')?.parameters)).not.toContain('useSystemInput')
+  const prompt = (await ctx.systemPrompt.assemble()).sections.find(section => section.name === 'computer-use:cua')
+  expect(prompt?.text).toContain('New fi tab')
+  expect(prompt?.text).toContain('You may use existing tabs. Leave their groups unchanged unless asked.')
   expect((await call('pressKey', key)).isError).toBe(true)
   expect((await call('getApp', selection)).isError).toBe(true)
   expect((await call('pressKey', { ...key, useSystemInput: true })).isError).toBe(true)
@@ -92,4 +105,29 @@ it('rejects a handle rebound to a different application and retires its authorit
   expect((await call('getApp', other)).isError).toBe(true)
   expect(calls).toEqual(['getApp', 'getApp', 'getApp', 'getApp'])
   expect(prompts).toEqual(['cua-app-access', 'cua-app-access'])
+})
+
+it('returns a fresh read with the accepted action and keeps an observation failure separate', async () => {
+  const { call, calls } = await setup(true, ['Allow for this session'])
+  expect(await call('getApp', selection, undefined, 'windows')).toMatchObject({
+    isError: false, value: { result: { appHandle: 'fixture' }, observation: [] },
+  })
+  for (const [mode, tree] of [['state', 'full'], ['changes', 'changes']]) {
+    expect(await call('pressKey', { ...key, windowId: '7' }, undefined, mode)).toMatchObject({
+      isError: false, value: { result: { dispatched: true }, observation: { tree, windowId: '7', snapshotId: 'fresh' } },
+    })
+  }
+  expect(await call('pressKey', { ...key, windowId: 'closed' }, undefined, 'changes')).toMatchObject({
+    isError: false, value: { result: { dispatched: true }, observationError: 'STALE_WINDOW' },
+  })
+  expect(calls).toEqual(['getApp', 'listWindows', 'pressKey', 'getState', 'pressKey', 'getState', 'pressKey', 'getState'])
+})
+
+it('rejects invalid observation combinations before dispatch and never observes a denied app', async () => {
+  const { call, calls } = await setup(true, ['Deny'])
+  expect((await call('getApp', selection, undefined, 'changes')).isError).toBe(true)
+  expect((await call('pressKey', key, undefined, 'state')).isError).toBe(true)
+  expect((await call('pressKey', { ...key, windowId: '7' }, undefined, 'windows')).isError).toBe(true)
+  expect((await call('getApp', selection, undefined, 'windows')).isError).toBe(true)
+  expect(calls).toEqual(['getApp'])
 })

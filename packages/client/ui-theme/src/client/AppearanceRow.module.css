@@ -23,18 +23,18 @@
   flex-wrap: wrap;
 }
 
-/* Appearance cube (figma '.Selector Cube' 276x82, pad 20/32, centered
- * icon-over-label column, gap 4); flexed down from the figma width so all
- * three sit on one row in the 800 panel, wrapping when narrower. */
+/* Keep all three options together at phone widths. */
 .themeCube {
   box-sizing: border-box;
-  flex: 1 1 180px;
+  flex: 1 1 84px;
+  min-width: 0;
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 4px;
-  padding: 20px 32px;
+  padding: 20px 8px;
   border: 0.5px solid var(--dsw-alias-border-l4);
   border-radius: var(--dsw-radius-xl);
   background: transparent;
@@ -43,6 +43,13 @@
   line-height: 22px;
   color: var(--dsw-alias-label-primary);
   cursor: pointer;
+}
+
+@media (max-width: 640px) {
+  .themeCube {
+    padding: 12px 4px;
+    font-size: 13px;
+  }
 }
 
 .themeCube:hover:not(.selected) {

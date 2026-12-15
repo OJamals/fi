@@ -1,5 +1,6 @@
 
 .root {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -103,6 +104,11 @@
   pointer-events: none;
 }
 
+.card:not(.cardWorkspaceTrigger):focus-within {
+  --dsw-elevation-stroke-color: var(--dsw-alias-border-l4);
+}
+
+.cardWorkspaceTrigger:focus-within::after,
 .cardWorkspaceTrigger:hover::after {
   color: var(--dsw-alias-state-business-primary);
 }
@@ -191,14 +197,11 @@
   visibility: hidden;
 }
 
-/* figma 34:10434: #ADB2B8 light / #81858C dark — the caption pair exactly.
-   Insets mirror .input's pads (the other right 4px sits on .scroll). One
-   ellipsized line: a wrapped second line would clip against the docked
-   36px floor. */
+/* Match the editor's insets and reserve a single line in a wide dock. */
 .placeholder {
   position: absolute;
   inset: 4px 8px auto 14px;
-  color: var(--dsw-alias-label-caption);
+  color: var(--dsw-alias-label-tertiary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -229,6 +232,25 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   line-clamp: 2;
+}
+
+/* Reserve both lines even after typing so the toolbar stays put. */
+@container (max-width: 420px) {
+  .input {
+    min-height: calc(52px + 2 * var(--dsh-content-font-delta, 0px));
+  }
+
+  .placeholder {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+
+  .dock {
+    gap: 4px;
+  }
 }
 
 /* Toolbar: attach + Plan + Read-only on the left; model + send on the right

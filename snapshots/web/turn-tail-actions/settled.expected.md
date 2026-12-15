@@ -8,6 +8,7 @@
     - tab "Trajectory"
 - text: Begin your reply with the plain sentence "Reading the workspace now." as text, and in that same message call the bash tool with the command "echo alpha". After the tool result, reply with the single word DONE and stop. {{clock}}
 - button "Copy"
+- button "Edit message"
 - status: Stopped
 - button "Stopped" [disabled] [expanded]
 - button "Analysis completed"
@@ -25,6 +26,6 @@
 - 'button "Access mode, current: Workspace Write"': Workspace Write
 - button "Select model, current DeepSeek-V4-Flash": DeepSeek-V4-Flash
 - button "Send message" [disabled]
-- button "1 turns 2 steps · {{throughput}} tok/s": 1 turns 2 steps{{throughput}} tok/s
+- button "1 turn 2 steps · {{throughput}} tok/s": 1 turn 2 steps{{throughput}} tok/s
 - button "7.9K tok · Cache hit 0%": 7.9K tokCache hit 0%
 - button "6% of context used": 6%

@@ -886,7 +886,7 @@ final class AXAccess {
         var recipient: (ProcessIdentity, UInt32)?
         let children = try readChildren(node, budget: &budget)
         guard !children.incomplete else { throw Self.beforeInput("PANEL_NOT_READY", "File panel recipient discovery is incomplete.") }
-        let windows = NativePlatform.windows(allLayers: true)
+        let windows = NativePlatform.allWindows()
         for case let child? in children.entries {
             guard let id = try windowID(child) else {
                 // A local control without a window cannot be the panel service's input window.

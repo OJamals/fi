@@ -133,11 +133,31 @@ type WorkspaceRestoreResult =
   | { kind: 'diverged' }
 ```
 
+## `WorkspaceRewind` — a reviewed Git interval
+
+```ts type-equiv
+/** Git files, commit and snapshot pair reviewed together before a chat rewind. */
+interface WorkspaceRewind {
+  paths: string[]
+  head: string
+  token: string
+}
+```
+
 ## `WorkspaceChanges` — the Host service serving summaries and comparisons
 
 ```ts type-equiv
 /** Serves the summaries, file comparisons, and restores the recorder keeps for live Sessions. */
 interface WorkspaceChanges {
+  /**
+   * Preview or apply the reverse Git patch for a contiguous series of recorded turns.
+   * @param sessionId - live recorder owner.
+   * @param turns - tool-bearing turns in order, beginning at the selected input.
+   * @param signal - cancellation before writing.
+   * @param expected - token from a prior preview. Omit to review without writing.
+   * @returns the plan, or undefined when no complete, matching interval is available.
+   */
+  rewind(sessionId: SessionId, turns: readonly number[], signal: AbortSignal, expected?: string): Promise<WorkspaceRewind | undefined>
   /**
    * The summary announced by one `workspace/changes` event.
    * @param sessionId - the Session that appended the event.
@@ -191,6 +211,16 @@ Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnp
 Serves the summaries, file comparisons, and restores the recorder keeps for live Sessions.
 
 ```ts cordis-catalog
+/**
+ * Preview or apply the reverse Git patch for a contiguous series of recorded turns.
+ * @param sessionId - live recorder owner.
+ * @param turns - tool-bearing turns in order, beginning at the selected input.
+ * @param signal - cancellation before writing.
+ * @param expected - token from a prior preview. Omit to review without writing.
+ * @returns the plan, or undefined when no complete, matching interval is available.
+ */
+rewind(sessionId: SessionId, turns: readonly number[], signal: AbortSignal, expected?: string): Promise<WorkspaceRewind | undefined>
+
 /**
  * The summary announced by one `workspace/changes` event.
  * @param sessionId - the Session that appended the event.

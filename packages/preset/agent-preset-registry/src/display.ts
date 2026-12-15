@@ -33,7 +33,7 @@ export interface PresetDisplayText {
 }
 
 interface PresetLocaleKeys {
-  readonly name: BuiltInPresetCopyKey
+  readonly name: Extract<BuiltInPresetCopyKey, `${string}Name`>
   readonly description: BuiltInPresetCopyKey
 }
 
@@ -52,6 +52,17 @@ const BUILT_IN_PRESET_KEYS: Readonly<Partial<Record<string, PresetLocaleKeys>>> 
  */
 export function isBuiltInPreset(preset: PresetDisplaySource): boolean {
   return preset.name === undefined && BUILT_IN_PRESET_KEYS[preset.id] !== undefined
+}
+
+/**
+ * Resolve a label for readers that only display names, including the plugin inventory.
+ * @param preset - the declaration shown by the reader.
+ * @param t - localized built-in names.
+ * @returns the localized name, authored name or stable id.
+ */
+export function presetDisplayName(preset: PresetDisplaySource, t: (key: PresetLocaleKeys['name']) => string): string {
+  const keys = isBuiltInPreset(preset) ? BUILT_IN_PRESET_KEYS[preset.id] : undefined
+  return keys === undefined ? preset.name ?? preset.id : t(keys.name)
 }
 
 /**

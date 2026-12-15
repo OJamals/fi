@@ -113,3 +113,23 @@ it('keeps other windows mapped during scoped observations and only removes the s
   coordinates.observe(handle, [], '7')
   expect(() => coordinates.parameters(call('click', { x: 0, y: 0 }))).toThrow('STALE_SNAPSHOT')
 })
+
+it('suppresses only the last matching screenshot for the same live application window', () => {
+  const coordinates = new CuaCoordinates()
+  const size = { width: 480, height: 360 }
+  const other = 'another' as CuaAppHandle
+  coordinates.screenshot(handle, '7', window().bounds, size, 'same')
+  expect(coordinates.unchanged(handle, '7', 'same')).toEqual(size)
+  expect(coordinates.unchanged(handle, '7', 'changed')).toBeUndefined()
+  expect(coordinates.unchanged(other, '7', 'same')).toBeUndefined()
+  expect(coordinates.unchanged(handle, '8', 'same')).toBeUndefined()
+  coordinates.observe(handle, [window(800)])
+  expect(coordinates.unchanged(handle, '7', 'same')).toBeUndefined()
+  coordinates.screenshot(handle, '7', window().bounds, size, 'same')
+  coordinates.observe(handle, [])
+  coordinates.observe(handle, [window()])
+  expect(coordinates.unchanged(handle, '7', 'same')).toBeUndefined()
+  coordinates.screenshot(handle, '7', window().bounds, size, 'same')
+  coordinates.screenshot(other, '7', window().bounds, size, 'same')
+  expect(coordinates.unchanged(handle, '7', 'same')).toBeUndefined()
+})

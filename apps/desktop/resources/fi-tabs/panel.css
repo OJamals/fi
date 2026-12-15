@@ -1,0 +1,78 @@
+:root {
+  color-scheme: light dark;
+  --surface: light-dark(#fff, #1c1d20);
+  --subtle: light-dark(#f4f5f7, #292b30);
+  --line: light-dark(#dedfe3, #414348);
+  --muted: light-dark(#656971, #b5bac4);
+  --ink: light-dark(#191b1e, #f4f5f7);
+  --accent: light-dark(#255fc8, #98bfff);
+  font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--surface)
+}
+* { box-sizing: border-box }
+img { border-radius: 24% }
+#allow, #check { color: var(--accent); margin: 0 12px; font-size: 13px }
+[hidden] { display: none !important }
+body { margin: 0 auto; height: 100dvh; max-width: 760px; display: flex; flex-direction: column }
+button, input, textarea, select { font: inherit; color: inherit; background: transparent; border: 0; min-width: 0 }
+button, select { cursor: pointer; border-radius: 9px; padding: 7px 10px; font-weight: 500 }
+button:disabled { opacity: .46; cursor: default }
+button:hover:enabled, select:hover { background: var(--subtle) }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+header, .row, #history, #chip, #tools button { display: flex; align-items: center; gap: 6px }
+header { padding: 10px 12px; border-bottom: 1px solid var(--line) }
+#history { margin-right: auto; font-size: 14px }
+#title, #pageTitle, #chats span, select { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.icon, #remove { display: grid; place-content: center; flex: none; width: 34px; height: 34px; padding: 0; font-size: 22px; line-height: 1 }
+#menu, #stop { font-size: 14px }
+[popover] {
+  inset: 51px 10px auto auto; width: min(304px, 100% - 20px); max-height: calc(100dvh - 65px); margin: 0;
+  border: 1px solid var(--line); border-radius: 14px; padding: 6px; color: var(--ink); background: var(--surface);
+  box-shadow: 0 8px 30px #0002; font-size: 13px
+}
+#library { inset-inline: 10px auto; width: min(380px, 100% - 20px) }
+[popover] button { display: block; text-align: start; width: 100% }
+#tools button { justify-content: space-between }
+#chats span, #chats small { display: block }
+#chats small, kbd { font: 12px/1.6 system-ui; color: var(--muted) }
+#chats button[aria-current="true"], #chats button[data-live="true"] small, #standalone, #attach { color: var(--accent) }
+hr, #chats { margin: 5px 0 0; border: 0; border-top: 1px solid var(--line) }
+#groupStatus { font-size: 12px; margin: 4px 10px 10px; color: var(--muted) }
+input { width: 100%; background: var(--subtle); padding: 9px 10px; border-radius: 9px; margin: 0 0 6px }
+main { flex: 1; overflow: auto; padding: 16px; overflow-wrap: anywhere; scrollbar-width: thin }
+#empty { text-align: center; padding: clamp(10px, 9vh, 100px) 0 14px }
+h1 { font-size: 21px; letter-spacing: -.5px; font-weight: 500; margin: 8px 0 4px }
+h2 { margin: 0; font-size: 15px; font-weight: 500 }
+#intro, #pair p { margin: 4px auto 16px; font-size: 13px; color: var(--muted); max-width: 36ch }
+#pair, #review { border: 1px solid var(--line); border-radius: 16px; padding: 15px; margin: 6px auto; max-width: 420px }
+#pair p { max-width: none }
+#pair button { width: 100% }
+#suggestions { display: grid; gap: 7px; width: min(100%, 300px); margin: 22px auto 0 }
+#suggestions button { border: 1px solid var(--line); text-align: start; font-size: 13px; padding: 10px 13px; border-radius: 13px }
+#suggestions button::after { content: '↗'; float: right; color: var(--muted) }
+#messages article, #draft, #review p { font-size: 14px; white-space: pre-wrap; line-height: 1.65; margin: 0 0 18px }
+#messages .user { background: var(--subtle); padding: 9px 13px; border-radius: 16px; max-width: 90%; width: fit-content; margin-left: auto }
+#messages small { display: block; color: var(--muted); font-size: 11px; margin-top: 3px }
+#messages pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--subtle); padding: 10px; border-radius: 10px; font-size: 12px }
+#messages strong { font-weight: 500 }
+#draft:empty, #activity:empty { display: none }
+#activity, #privacy, #older { font-size: 12px; color: var(--muted) }
+#alert { margin: 4px 12px; padding: 9px 12px; font-size: 13px; border-radius: 12px; background: var(--subtle); overflow-wrap: anywhere }
+footer { padding: 6px 12px 9px }
+#composer { border: 1px solid var(--line); box-shadow: 0 2px 6px #00000009; border-radius: 20px; padding: 10px }
+#composer:focus-within { border-color: var(--muted) }
+#chip, #attach { background: var(--subtle); border-radius: 9px; padding: 1px 2px 1px 9px; font-size: 12px; width: fit-content; max-width: 100%; gap: 4px }
+#chip::before { content: ''; width: 7px; height: 7px; border-radius: 100%; background: var(--accent); flex-shrink: 0; margin-right: 3px }
+#remove { width: 26px; height: 26px; font-size: 17px; color: var(--muted) }
+#attach { padding: 5px 9px }
+#input { display: block; width: 100%; margin: 7px 0; padding: 3px; resize: none; max-height: min(170px, 26vh); outline: none }
+.row { gap: 3px }
+select { color: var(--muted); font-size: 12px; max-width: 55%; padding: 6px 2px }
+#workspace { max-width: 36% }
+#stop { margin-left: auto }
+#send { margin-left: auto; border-radius: 50% }
+#stop:not([hidden]) + #send { margin-left: 2px }
+.primary { color: var(--surface); background: var(--ink) }
+.primary:hover:enabled { background: var(--accent); color: var(--surface) }
+#privacy { display: block; text-align: center; margin-top: 6px; font-size: 11px }

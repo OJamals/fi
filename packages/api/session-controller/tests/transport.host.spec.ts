@@ -109,6 +109,76 @@ describe('SessionHistoryController', () => {
     expect(await iterator.next()).toMatchObject({ done: true })
   })
 
+  it.each(['page', 'snapshot', 'promotion'] as const)('releases a prepared read when deletion precedes %s', async (stage) => {
+    const ctx = new Context()
+    const sessionId = SessionId('deleted-during-read')
+    const registry = { deletedSessionIds: new Set<SessionId>() }
+    ctx.provide('workspaceRegistry', registry as never)
+    const observed = deferred<SessionObservation>()
+    const observeSession = vi.fn(() => observed.promise)
+    ctx.provide('sessionQuery', { observeSession } as never)
+    const promote = vi.fn()
+    const history = new SessionHistoryController(ctx, promote)
+    const address = { kind: 'session', sessionId } as const
+    const iterator = history.follow({ address }, signal())[Symbol.asyncIterator]()
+    const pending = stage === 'page' ? history.page({ address, throughSeq: -1 }, signal()) : iterator.next()
+    expect(observeSession).toHaveBeenCalledOnce()
+    const retain = vi.fn()
+    const dispose = vi.fn()
+    const observation: SessionObservation = {
+      source: 'prepared',
+      header: { version: SESSION_FORMAT_VERSION, id: sessionId, createdAt: 1, cwd: '/workspace', isSeeded: false },
+      inheritedEventCount: SessionLogOffset(0),
+      events: [], cursor: -1, retain, [Symbol.dispose]: dispose,
+    }
+    if (stage === 'promotion') {
+      observed.resolve(observation)
+      await expect(pending).resolves.toMatchObject({ value: { type: 'snapshot' } })
+    }
+    registry.deletedSessionIds = new Set([sessionId])
+    ctx.emit('api-session/removed', sessionId)
+    if (stage === 'promotion') {
+      await expect(iterator.next()).resolves.toMatchObject({ done: true })
+    } else {
+      observed.resolve(observation)
+      await expect(pending).rejects.toMatchObject({ code: 'session/not-found' })
+    }
+    expect(dispose).toHaveBeenCalledOnce()
+    expect(retain).not.toHaveBeenCalled()
+    expect(promote).not.toHaveBeenCalled()
+    await ctx.fiber.dispose()
+  })
+
+  it('ends a child follow only for removal of an excluded child or its direct parent', async () => {
+    const { ctx, transport } = await setup()
+    const parentSessionId = SessionId('parent')
+    const childSessionId = SessionId('child')
+    const child = ctx.sessions.create(childSessionId, {
+      meta: { cwd: '/workspace', origin: 'subagent', parentSession: parentSessionId },
+    })
+    child.append('subagent/descriptor', snapshotSubagentDescriptor({
+      mode: 'continuable', provider: 'test', label: 'child',
+    }))
+    const address = { kind: 'subagent', parentSessionId, childSessionId, mode: 'continuable' } as const
+    const unrelated = SessionId('unrelated')
+    const excluded = new Set([unrelated])
+    ctx.on('session-query/exclude', id => excluded.has(id) ? true : undefined)
+    const iterator = transport.follow({ address }, signal())[Symbol.asyncIterator]()
+    await expect(iterator.next()).resolves.toMatchObject({ value: { type: 'snapshot' } })
+    ctx.emit('api-session/removed', unrelated)
+    ctx.emit('api-session/removed', childSessionId)
+    child.append('turn/start', { turn: 1 })
+    await expect(iterator.next()).resolves.toMatchObject({ value: { type: 'event' } })
+    const waiting = iterator.next()
+    excluded.add(parentSessionId)
+    ctx.emit('api-session/removed', parentSessionId)
+    await expect(waiting).resolves.toMatchObject({ done: true })
+    await expect(transport.page({ address, throughSeq: 0 }, signal())).rejects.toMatchObject({
+      code: 'subagent/not-found',
+    })
+    await ctx.fiber.dispose()
+  })
+
   it('ends active followers when the owning Controller unloads', async () => {
     const ctx = new Context()
     await ctx.plugin(SessionStore)

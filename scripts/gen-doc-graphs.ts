@@ -1065,7 +1065,8 @@ type CallSiteIndex = Map<ts.SignatureDeclaration | ts.JSDocSignature, ts.CallExp
  * must appear here — the prefilter drops non-members before any branch runs,
  * so a branch for an unlisted name is silently dead.
  */
-const EVENT_API_METHODS = new Set(['on', 'once', 'emit', 'parallel', 'serial', 'waterfall', 'dispatch'])
+const EVENT_DISPATCH_METHODS = new Set(['emit', 'parallel', 'serial', 'waterfall', 'bail'])
+const EVENT_API_METHODS = new Set(['on', 'once', 'dispatch', ...EVENT_DISPATCH_METHODS])
 
 /**
  * Collect event dispatch/listener relations from real cross-file receiver types.
@@ -1223,7 +1224,7 @@ export class EventRelationCollector {
             const eventNames = this.eventNamesFromCall(node, receiverKind)
             if (method === 'on' || method === 'once') {
               for (const event of eventNames) this.ensure(event).listeners.add(source.pkg)
-            } else if (method === 'emit' || method === 'parallel' || method === 'serial' || method === 'waterfall') {
+            } else if (EVENT_DISPATCH_METHODS.has(method)) {
               for (const event of eventNames) this.addDispatcher(event, source.pkg, method)
             }
           }

@@ -324,7 +324,7 @@ function packageStatus(pkg: PackageView): 'running' | 'disabled' | 'problem' {
   return pkg.enabled ? 'running' : 'disabled'
 }
 
-/** The head every card shares: the artwork, the name that opens the page beside its tags, its one-liner, and what sits at the end. */
+/** The head every card shares: the artwork, the name that opens the page beside its tags, its summary, and the trailing controls. */
 function CardHead({ title, t, onOpen, icon, tags, description, end }: {
   readonly title: string
   readonly t: Translate

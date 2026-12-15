@@ -1,0 +1,16 @@
+- id: llm-deepseek
+  disabled: true
+- id: plugin-package-inventory-deepseek
+  disabled: true
+- id: llm-pi-ai
+  config:
+    providers:
+      relay:
+        api: openai-completions
+        apiKeyEnv: SNAPSHOT_GATEWAY_KEY
+        baseURL: https://urouter.net/gateway/v1
+        models:
+          - id: deepseek-v4.1-flash-1214
+- insert:
+    - id: urouter-fixture
+      name: './gateway.mjs'

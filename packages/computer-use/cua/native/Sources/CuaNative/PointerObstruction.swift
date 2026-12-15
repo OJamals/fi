@@ -86,7 +86,7 @@ struct PointerObstruction: Equatable {
 
     /// Hit-test probes use the same AppKit query as pointer admission, so transparent Dock regions are not reported as covered.
     @MainActor static func observe(hitWindowID: Int, route: WindowRoute, at screen: CGPoint, gesture: Gesture) -> PointerObstruction {
-        let hit = hitWindowID > 0 ? NativePlatform.windows(allLayers: true).first { Int($0.windowID) == hitWindowID } : nil
+        let hit = UInt32(exactly: hitWindowID).flatMap(NativePlatform.window)
         let bundleID = hit.flatMap { NSRunningApplication(processIdentifier: $0.pid)?.bundleIdentifier }
         let owner = owner(hitWindowID: hitWindowID, hit: hit, bundleID: bundleID, selectedPID: route.owner.pid)
         if case .unknown = owner { return PointerObstruction(owner: owner, covered: nil, gesture: gesture) }

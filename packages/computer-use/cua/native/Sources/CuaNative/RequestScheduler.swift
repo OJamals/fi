@@ -10,6 +10,7 @@ import Dispatch
         let expiry: Task<Void, Never>?
     }
     let heldInputs = HeldInputs()
+    lazy var feedback = ControlOverlay()
     lazy var systemPointer = SystemPointerInput(held: heldInputs)
     private var owner: UUID?
     private var waiting: [Waiting] = []

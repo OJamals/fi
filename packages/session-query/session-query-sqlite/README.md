@@ -25,6 +25,8 @@ Use this package to add ranked SQLite FTS5 search across session history, either
 <a id="use-this-package"></a>
 ## Use this package
 
+Search reconciliation excludes live and persisted ids rejected by `session-query/exclude`. The next query removes their previously indexed results before ranking matches.
+
 Mount this package when a composition needs ranked full-text search over session history — for example the Web content search or `/resume` prior-work retrieval. The common path is explicit: mount the plugin, give it a dedicated database path, and call `ctx.sessionQuery.searchSessions` or `searchEvents` from code.
 
 ### When to choose it

@@ -1,4 +1,5 @@
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { createServer, type ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context, type Fiber } from '@deepseek-ai/cordis'
@@ -579,6 +580,33 @@ describe('global integration settings', () => {
     await writeFile(join(plugin, '.claude-plugin', 'plugin.json'), '{"name":"other"}')
     await expect(service.integrations({ ...update, revision: 4 })).rejects.toThrow('identity changed')
     expect(await service.integrations({ action: 'list' })).toEqual(updated)
+  })
+
+  it('shares a pending MCP check and invalidates it when the reviewed server is deleted', async () => {
+    const { service } = await fixture()
+    const received = Promise.withResolvers<ServerResponse>()
+    const requests = vi.fn()
+    const host = createServer((_request, response) => {
+      requests()
+      received.resolve(response)
+    })
+    await new Promise<void>((resolve) => { host.listen(0, '127.0.0.1', resolve) })
+    try {
+      const address = host.address()
+      if (!address || typeof address === 'string') throw new Error('Expected an HTTP port')
+      const url = 'http://127.0.0.1:' + String(address.port) + '/mcp'
+      await service.integrations({ action: 'server', revision: 0, change: { action: 'save', server: { ...server, url }, replace: false } })
+      const test = { action: 'test', revision: 1, serverName: 'notes' } as const
+      const checks = Promise.allSettled([service.integrations(test), service.integrations(test)])
+      const response = await received.promise
+      await service.integrations({ action: 'server', revision: 1, change: { action: 'delete', serverName: 'notes' } })
+      response.writeHead(403).end()
+      expect((await checks).map(item => item.status)).toEqual(['rejected', 'rejected'])
+      expect(requests).toHaveBeenCalledOnce()
+    } finally {
+      host.closeAllConnections()
+      await new Promise<void>((resolve) => { host.close(() => { resolve() }) })
+    }
   })
 
   it('keeps header values write-only, fences stale clients and requires fresh consent after an edit', async () => {

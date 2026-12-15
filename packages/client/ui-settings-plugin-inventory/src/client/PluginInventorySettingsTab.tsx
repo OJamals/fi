@@ -31,7 +31,7 @@ export interface PluginInventorySettingsTabInjected {
   list: () => Promise<PluginInventorySnapshot>
   /**
    * Display name for one preset: shipped presets resolve through the
-   * agent-preset dictionaries, user-authored ones keep their own metadata.
+   * inventory dictionaries. User-authored presets retain their own names.
    */
   presetName: (preset: AgentPresetGroup) => string
 }

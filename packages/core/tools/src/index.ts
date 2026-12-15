@@ -672,6 +672,9 @@ function errorInfo(error: unknown): ToolErrorInfo | undefined {
 /** How the registry presents its tools to the model (see {@link Config.mode}). */
 export type ToolPresentationMode = 'native' | 'ptc' | 'both'
 
+/** Select full SDK declarations from the caller's visible bindings without changing dispatch authority. */
+export type SdkSelection = (agent: Agent | undefined, names: readonly string[]) => ReadonlySet<string>
+
 /** Plugin config: how the registered tools are presented to the model. */
 export interface Config {
   /**
@@ -898,7 +901,7 @@ export class ToolRuntime extends Service {
    * dropped from the rendered prompt.
    * @returns the section registration.
    */
-  private sdkSection(): PromptSection {
+  private sdkSection(select?: SdkSelection): PromptSection {
     return {
       name: 'tools:sdk',
       order: this.ctx.systemPrompt.getSectionOrder('TOOLS_SDK'),
@@ -913,7 +916,17 @@ export class ToolRuntime extends Service {
         const render = SDK_RENDERERS[runtime.language]
         /* v8 ignore next -- requirePtcRuntime rejects an unknown language before this runs. */
         if (render === undefined) throw new Error(`dsh-tools: no SDK renderer for ${runtime.language}`)
-        return render(this.sdkSchemas(context.scope))
+        const visible = this.view(context.scope).visible
+        const selected = select?.(context.agent, [...visible.keys()].filter(name => name !== RUN_CODE_NAME))
+        const expanded: ToolSdkSchema[] = []
+        const deferred: string[] = []
+        for (const [name, definition] of visible) {
+          if (name === RUN_CODE_NAME) continue
+          if (selected && !selected.has(name)) deferred.push(name)
+          else expanded.push(this.sdkSchema(definition))
+        }
+        const sdk = render(expanded)
+        return deferred.length === 0 ? sdk : sdk + '\n\nAdditional SDK bindings available by name: ' + JSON.stringify(deferred.sort())
       },
     }
   }
@@ -974,9 +987,10 @@ export class ToolRuntime extends Service {
    * composes PTC mode agents beside native ones in the same process, and a
    * process-global override would be the `mode` config field instead.
    * @param mode - the presentation the covered agents' models see.
+   * @param select - optional per-request SDK documentation selection. Other visible bindings stay listed by name.
    * @returns the exact disposer that restores the deployment default.
    */
-  presentAs(mode: ToolPresentationMode): () => void {
+  presentAs(mode: ToolPresentationMode, select?: SdkSelection): () => void {
     const ctx = this.ctx
     if (scopeOf(ctx) === undefined) {
       throw new Error('tools.presentAs() requires a scoped context (agent.ctx): a context-global presentation is the `mode` config field on the tools row')
@@ -999,7 +1013,7 @@ export class ToolRuntime extends Service {
       // nothing and keeps one rule instead of a case analysis.
       if (mode !== 'native') {
         yield ctx.systemPrompt.section(this.collapseSection())
-        yield ctx.systemPrompt.section(this.sdkSection())
+        yield ctx.systemPrompt.section(this.sdkSection(select))
       }
     }.bind(this), 'tools.presentAs()')
     // oxlint-disable-next-line typescript/no-misused-promises -- synchronous composite teardown
@@ -1011,26 +1025,17 @@ export class ToolRuntime extends Service {
    * Restrictions do not make known tools invalid, but a mode collapse does.
    */
   private wireSchemas(scope?: ScopeKey): ToolProviderResult {
-    const view = this.view(scope)
     const mode = this.modeFor(scope)
-    if (mode === 'native') {
-      const schemas = [...view.visible.values()].map(definition => this.schemaOf(definition, false))
-      return { schemas, knownNames: [...view.knownNames] }
-    }
-    // Validate the runtime language BEFORE projecting schemas: schemaOf reads
-    // run_code's language-aware description/parameters getters, whose own
-    // flavor-table guard would otherwise surface first. This keeps the
-    // renderer-table rejection the canonical assembly-time error for a
-    // language with no SDK renderer.
-    this.requirePtcRuntime(mode)
-    const schemas = [...view.visible.values()].map(definition => this.schemaOf(definition, false))
+    // Validate the renderer before invoking the transport's language-dependent getters.
+    if (mode !== 'native') this.requirePtcRuntime(mode)
     if (mode === 'ptc') {
-      return {
-        schemas: schemas.filter(schema => schema.name === RUN_CODE_NAME),
-        knownNames: [RUN_CODE_NAME],
-      }
+      return { schemas: [this.schemaOf(this.requirePtcTransport(), false)], knownNames: [RUN_CODE_NAME] }
     }
-    return { schemas, knownNames: [...view.knownNames, RUN_CODE_NAME] }
+    const view = this.view(scope)
+    const schemas = [...view.visible.values()].map(definition => this.schemaOf(definition, false))
+    const knownNames = [...view.knownNames]
+    if (mode === 'both') knownNames.push(RUN_CODE_NAME)
+    return { schemas, knownNames }
   }
 
   /**
@@ -1266,21 +1271,14 @@ export class ToolRuntime extends Service {
     return [...this.view(scope).visible.values()].map(definition => this.schemaOf(definition, true))
   }
 
-  /** Project visible callable tools onto the generated PTC mode SDK contract. */
-  private sdkSchemas(scope?: ScopeKey): ToolSdkSchema[] {
-    return [...this.view(scope).visible.values()]
-      .filter(definition => definition.name !== RUN_CODE_NAME)
-      .map((definition): ToolSdkSchema => {
-        const output = snapshotJsonValue(definition.output.schema)
-        /* v8 ignore next -- registration already validated and retained this schema as lossless JSON. */
-        if (output === undefined) {
-          throw new Error(`tool "${definition.name}" output schema must be lossless JSON before SDK projection`)
-        }
-        return {
-          ...this.schemaOf(definition, true),
-          output,
-        }
-      })
+  /** Detach only the schemas whose declarations appear in this prompt. */
+  private sdkSchema(definition: ToolDefinition): ToolSdkSchema {
+    const output = snapshotJsonValue(definition.output.schema)
+    /* v8 ignore next -- registration already validated this schema as lossless JSON. */
+    if (output === undefined) {
+      throw new Error(`tool "${definition.name}" output schema must be lossless JSON before SDK projection`)
+    }
+    return { ...this.schemaOf(definition, true), output }
   }
 
   /** Project one definition onto the model-facing schema fields. */

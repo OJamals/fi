@@ -38,6 +38,15 @@ Add this row to an agent preset to fix how every agent joined to that preset see
 | Field | Default | Meaning |
 |---|---|---|
 | `mode` | required | `native` — every schema; `ptc` — `run_code` plus generated SDK; `both` — both forms |
+| `adaptive` | off | Enables per-request documentation selection with `mode: ptc`. Requires session projections. |
+| `projectMarkers` | empty | File or directory names checked at agent startup in the working directory. |
+| `requestWindow` | 2 | Maximum number of human requests to check for a continuation, including the current input. |
+
+The current task determines which declarations appear in full. A short reply such as “keep going” reuses the latest substantive request within the window. An unrelated task replaces earlier guidance immediately. The selector considers claimed input first, then committed user messages. It ignores tool results, injected notices and other chats.
+
+Project markers add file inspection and local search instructions. The startup check uses entry metadata only. A missing filesystem or missing markers leave selection to the conversation. Local file searches omit web guidance unless the user asks for online research. Greetings, plain writing requests and explicit requests to avoid tools can use the small starting set. These choices affect documentation only.
+
+Adaptive PTC exposes one top-level tool, `run_code`. Its SDK includes `describe_tool` and the skill loader when available. Other visible bindings appear by name until relevant. Calling `tools.describe_tool({name})` within a program returns the binding’s description and input and output schemas. Returning that value from the program records it in the session. Restrictions and approvals apply to the underlying call.
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-agent-tool-presentation) is the exhaustive source for every accepted field. `mode` is required rather than defaulted because a preset without this row inherits the deployment default.
 
@@ -68,7 +77,9 @@ The tool registry cannot move into a preset: its consumers are all host-plane �
 | File | Role |
 |---|---|
 | [`src/index.ts`](src/index.ts) | Plugin entry: `mode` config, `apply` wiring `ctx.tools.presentAs` for the mounting scope |
-| — | No runtime invariant companion is published; this package makes exactly one scoped call into `ctx.tools` and owns no event or snapshot of its own; the relation it establishes — which presentation one agent's assembly uses — is the tool registry's to hold, and `dsh-tools` observes it there. |
+| [`src/adaptive.ts`](src/adaptive.ts) | Resolves the current task and provides on-demand documentation. |
+| [`src/selection.ts`](src/selection.ts) | Matches project and task signals to SDK declarations. |
+| — | No runtime invariant companion is published because the tools registry owns visibility and dispatch. This plugin derives its selection from the registry, the session and project markers without storing a separate tool list. |
 
 ### Behavior notes
 
@@ -94,11 +105,11 @@ The package-level contract is enough for most consumers; read these when you nee
 <a id="model-experience"></a>
 ## Model Experience
 
-Indirectly, through the tool presentation it selects in `dsh-tools` — the row only chooses between the two projections `dsh-tools` owns and registers no prompt, schema, or result of its own.
+Indirectly, through the tool runtime, the model receives the selected tool declarations and can look up the others by name.
 
 #### KV Cache effect
 
-No direct invalidation; the presentation is fixed when the agent is composed, so its request prefix is stable for the session's life.
+The wire tool stays fixed. A change in the selected declarations updates the logged system prompt and may reduce prefix reuse. The same selection and schemas produce stable SDK text.
 
 ## Known Limitations and Deferred Work
 

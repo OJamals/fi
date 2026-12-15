@@ -437,7 +437,8 @@ describe('dsh web keyless CLI smoke', () => {
     const tsxLoader = pathToFileURL(createRequire(join(REPO_ROOT, 'package.json')).resolve('tsx')).href
     const child = spawn(
       process.execPath,
-      ['--import', tsxLoader, join(REPO_ROOT, 'apps/cli/src/bin.ts'), 'web', '--no-open', '--port', '0'],
+      ['--import', tsxLoader, join(REPO_ROOT, 'apps/cli/src/bin.ts'), '--profile', 'web',
+        '--patch', join(REPO_ROOT, 'apps/cli/tests/deepseek-api-key.patch.yml'), '--no-open', '--port', '0'],
       {
         cwd: workspace,
         env: {
@@ -489,14 +490,44 @@ describe('dsh web keyless CLI smoke', () => {
           "type": "text",
         }
       `)
-      expect(captured.tools?.map(tool => tool.name)
-        .filter(name => name === 'web_search' || name === 'web_fetch'))
-        .toMatchInlineSnapshot(`
-          [
-            "web_fetch",
-            "web_search",
-          ]
-        `)
+      expect(captured.tools?.map(tool => tool.name)).toEqual(['run_code'])
+      expect(captured.system).toContain('  describe_tool: {')
+      expect(captured.system).toContain('  read: {')
+      expect(captured.system).not.toContain('  web_fetch: {')
+      expect(captured.system).not.toContain('  plugin_manager: {')
+
+      for (const text of [
+        'Research online sources', 'Keep going', 'Continue', 'Inspect the Cordis plugin',
+        'Search the repo for imports', 'Write a haiku', 'No tools. Explain git.', 'Fix the failing tests',
+        '继续', 'Keep going', 'Go on', 'Please continue', 'Try again', 'Continue',
+      ]) {
+        const previous = requests.length
+        await remoteRpc<{ accepted: true }>(baseUrl, 'session/prompt', { request: {
+          requestId: randomUUID(), sessionId: created.sessionId, mode: 'queue', content: [{ type: 'text', text }],
+        } })
+        await expect.poll(() => requests.length, { timeout: 10_000 }).toBe(previous + 1)
+      }
+      for (const request of requests) expect(request.tools?.map(tool => tool.name)).toEqual(['run_code'])
+      // Providers with prompt caching receive later system updates in the message stream.
+      const prompts = requests.map(request => request.messages?.findLast(message => message.role === 'system')
+        ?.content?.find(block => block.type === 'text')?.text ?? request.system)
+      expect(prompts[1]).toContain('  web_fetch: {')
+      expect(prompts[2]).toContain('  web_search: {')
+      expect(prompts[3]).toContain('  web_search: {')
+      expect(prompts[4]).not.toContain('  web_search: {')
+      expect(prompts[4]).toContain('  cordis_inspect_query: {')
+      expect(prompts[5]).toContain('  grep: {')
+      expect(prompts[5]).not.toContain('  web_search: {')
+      expect(prompts[5]).not.toContain('  cordis_inspect_query: {')
+      for (const prompt of prompts.slice(6, 8)) {
+        expect(prompt).not.toContain('  read: {')
+        expect(prompt).not.toContain('  write: {')
+        expect(prompt).not.toContain('  apply_patch: {')
+      }
+      // Six human messages include the task and five continuations. The next one falls back to the project.
+      for (const prompt of prompts.slice(8, 14)) expect(prompt).toContain('  apply_patch: {')
+      expect(prompts[14]).toContain('  read: {')
+      expect(prompts[14]).not.toContain('  apply_patch: {')
     } finally {
       const closed = child.exitCode === null
         ? new Promise<void>((resolveClose) => { child.once('close', () => { resolveClose() }) })
@@ -622,7 +653,8 @@ describe('dsh web keyless CLI smoke', () => {
     const tsxLoader = pathToFileURL(createRequire(join(REPO_ROOT, 'package.json')).resolve('tsx')).href
     const child = spawn(
       process.execPath,
-      ['--import', tsxLoader, join(REPO_ROOT, 'apps/cli/src/bin.ts'), 'web', '--no-open', '--port', '0'],
+      ['--import', tsxLoader, join(REPO_ROOT, 'apps/cli/src/bin.ts'), '--profile', 'web',
+        '--patch', join(REPO_ROOT, 'apps/cli/tests/deepseek-api-key.patch.yml'), '--no-open', '--port', '0'],
       {
         cwd: workspace,
         env: {
@@ -655,6 +687,9 @@ describe('dsh web keyless CLI smoke', () => {
       expect(captured.tools?.map(tool => tool.name)).toEqual(['run_code'])
       expect(captured.system).toContain('## Writing code for run_code')
       expect(captured.system).toContain('declare const tools')
+      expect(captured.system).toContain('  describe_tool: {')
+      expect(captured.system).not.toContain('  read: {')
+      expect(captured.system).not.toContain('  bash: {')
     } finally {
       const closed = child.exitCode === null
         ? new Promise<void>((resolveClose) => { child.once('close', () => { resolveClose() }) })

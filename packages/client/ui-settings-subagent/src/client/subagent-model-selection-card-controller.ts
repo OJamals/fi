@@ -66,6 +66,8 @@ export interface SubagentModelSelectionCardFace {
   toggleEnabled: () => void
   /** Stage one exact route as allowed or denied. */
   toggleModel: (key: string) => void
+  /** Add or remove all currently advertised routes without changing unavailable choices. */
+  setAvailableModels: (selected: boolean) => void
   /** Stage the default route by candidate key, or undefined to inherit the parent route. */
   selectDefault: (key: string | undefined) => void
   /** Retry the adapter directory. */
@@ -196,6 +198,7 @@ export class SubagentModelSelectionCardController {
       hooks: { subagentModelSelectionCard: this.store },
       toggleEnabled: () => { this.toggleEnabled() },
       toggleModel: (key) => { this.toggleModel(key) },
+      setAvailableModels: (selected) => { this.setAvailableModels(selected) },
       selectDefault: (key) => { this.selectDefault(key) },
       retryCatalog: () => { void this.loadCatalog() },
       save: () => { void this.save() },
@@ -272,13 +275,24 @@ export class SubagentModelSelectionCardController {
     this.publish()
   }
 
+  private setAvailableModels(selected: boolean): void {
+    if (this.catalogStatus !== 'ready') return
+    this.setModels(this.store.getSnapshot().candidates.filter(candidate => candidate.available), selected)
+  }
+
   private toggleModel(key: string): void {
-    if (!this.enabled() || this.saving || !this.scope.getSnapshot().writable) return
     const candidate = this.store.getSnapshot().candidates.find(candidate => candidate.key === key)
-    if (candidate === undefined) return
+    if (candidate) this.setModels([candidate], !candidate.selected)
+  }
+
+  private setModels(candidates: readonly SubagentModelCandidate[], selected: boolean): void {
+    const snapshot = this.scope.getSnapshot()
+    if (this.disposed || !this.enabled() || this.saving || snapshot.status !== 'ready' || !snapshot.writable) return
     const routes = this.beginDraft()
-    if (routes.has(key)) routes.delete(key)
-    else routes.set(key, { provider: candidate.provider, model: candidate.model })
+    for (const { key, provider, model } of candidates) {
+      if (selected) routes.set(key, { provider, model })
+      else routes.delete(key)
+    }
     this.failed = false
     this.publish()
   }

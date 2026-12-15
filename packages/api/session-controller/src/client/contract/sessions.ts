@@ -4,6 +4,7 @@
  * the concrete class. Widening this interface is the
  * explicit act of widening what features may do to the sessions domain.
  */
+import type { SessionRevision } from '../../types.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SubagentAddress } from '@deepseek-ai/dsh-subagent/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -119,6 +120,12 @@ export interface ISessions {
     signal: AbortSignal,
   ): Promise<RemoteResult<{ items: SessionSearchResultItem[]; hasMore: boolean }>>
   /**
+   * Remove a chat from the catalog after Host confirmation.
+   * @param sessionId - chat to remove.
+   */
+  delete(sessionId: SessionId): Promise<void>
+
+  /**
    * Fork a session from an exact inclusive prefix of the source; on
    * resolution the child is catalogued and can be explicitly retained.
    * @param opts - source session id, the optional exact inclusive boundary
@@ -132,6 +139,7 @@ export interface ISessions {
   fork(opts: {
     sessionId: SessionId
     atSeq?: number
+    revision?: SessionRevision
     increaseTitle?: boolean
     onCreated?: (childId: SessionId) => void
   }): Promise<SessionId>

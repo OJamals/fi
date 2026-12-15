@@ -165,11 +165,9 @@ describe.skipIf(webSnapshotMode() === 'record').each([
           await page.getByRole('option', { name: /^模型/ }).click()
         }
         if (entry === 'button') {
-          // FI keeps a selected session's providers collapsed until the user
-          // opens them. Expand the same catalog the command picker presents
-          // before exercising its shared sticky-group observer.
           for (const group of EXPECTED_GROUPS) {
-            await viewport.getByRole('menuitem', { name: group.label, exact: true }).click()
+            const heading = viewport.getByRole('menuitem', { name: group.label, exact: true })
+            if (await heading.getAttribute('aria-expanded') === 'false') await heading.click()
           }
           await search.focus()
         }
@@ -285,6 +283,17 @@ describe.skipIf(webSnapshotMode() === 'record').each([
         expect(await viewport.evaluate(node => node.scrollTop)).toBe(0)
         await search.fill('')
         await expect.poll(() => readGroups(viewport)).toEqual(EXPECTED_GROUPS)
+        if (entry === 'button') {
+          // The 80px viewport must show both the selected model and its provider.
+          await expect.poll(() => viewport.evaluate((node) => {
+            const selected = node.querySelector('[aria-checked="true"]')!
+            const heading = selected.closest('[data-menu-group]')!.querySelector('[data-menu-group-heading]')!
+            const top = node.querySelector('[data-menu-group-start]')!.getBoundingClientRect().top + node.scrollTop
+            const provider = heading.getBoundingClientRect()
+            const model = selected.getBoundingClientRect()
+            return provider.top >= top && provider.bottom <= model.top && model.bottom <= top + node.clientHeight
+          })).toBe(true)
+        }
         await assertPinned(page, viewport, -1)
         await close()
         await open()

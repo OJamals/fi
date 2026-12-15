@@ -1,5 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { RevisionActions } from './MessageEditor.tsx'
 import type { PerformanceUsageMode } from '../../chat-settings.ts'
 import type { ChatPresentationPolicy } from '../presentation-policy.ts'
 import { NS } from '../locale.ts'
@@ -27,10 +29,30 @@ export function registerChatNodeRenderers(
   performanceUsage: ObservableSnapshot<PerformanceUsageMode>,
   presentation: ObservableSnapshot<ChatPresentationPolicy>,
 ): void {
+  const revisionActions = (sessionId: SessionId): RevisionActions => ({
+    review: async (seq, signal) => {
+      const result = await ctx.remote.session.rewindPreview(sessionId, seq, signal)
+      return result.ok ? result.value : null
+    },
+    revise: async (revision) => {
+      const navigation = ctx.layout.beginNavigation()
+      let created = false
+      await ctx.sessions.fork({
+        sessionId, revision, increaseTitle: true,
+        onCreated: (child) => {
+          if (!navigation.aborted) ctx.uiWorkspace.openSession(child)
+          created = true
+        },
+      }).catch((error: unknown) => {
+        // A title update can fail after the Host has already started the revised turn.
+        if (!created) throw error
+      })
+    },
+  })
   ctx.slots.inject('conversation.chat.node', () => ctx.slots.register(
-    { name: 'conversation.chat.node', key: 'user', locale: NS }, UserMessageNodeView))
+    { name: 'conversation.chat.node', key: 'user', locale: NS, inject: revisionActions }, UserMessageNodeView))
   ctx.slots.inject('conversation.chat.node', () => ctx.slots.register(
-    { name: 'conversation.chat.node', key: 'steering', locale: NS }, UserMessageNodeView))
+    { name: 'conversation.chat.node', key: 'steering', locale: NS, inject: revisionActions }, UserMessageNodeView))
   ctx.slots.inject('conversation.chat.node', () => ctx.slots.register(
     { name: 'conversation.chat.node', key: 'context', locale: NS }, ContextMessageNodeView))
   ctx.slots.inject('conversation.chat.node', () => ctx.slots.register(

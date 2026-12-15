@@ -84,6 +84,43 @@ function history(role: 'system' | 'assistant', content: ContentBlock[]): Message
 }
 
 describe('pi-ai request context conversion', () => {
+  it('places adjacent reference material before each human prompt only on OpenCode Free', async () => {
+    const human = (text: string) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
+    const context = (source: ContextFormed) => createUserMessage({
+      content: [{ type: 'text', text: source.form ?? '' }], source: { kind: 'test', ...source },
+    })
+    const messages = [
+      human('first'), context({ form: 'snapshot', sections: [] }), context({ form: 'catalog' }),
+      history('assistant', [{ type: 'text', text: 'reply' }]),
+      human('second'), human('third'), context({ form: 'instructions' }),
+    ]
+    Object.freeze(messages)
+    const options = { ...request(messages), provider: 'opencode-console', model: 'example-free' }
+    const expected = ['snapshot', 'catalog', 'first', [{ type: 'text', text: 'reply' }], 'second', 'instructions', 'third']
+    for (const result of [toPiContext(options), await toPiContext(options, imageContext(attachments))]) {
+      expect(result.messages.map(message => message.content)).toEqual(expected)
+    }
+    for (const other of [{ ...options, provider: 'other' }, { ...options, model: 'example' }]) {
+      expect(toPiContext(other).messages.map(message => message.content))
+        .toEqual(['first', 'snapshot', 'catalog', [{ type: 'text', text: 'reply' }], 'second', 'third', 'instructions'])
+    }
+  })
+
+  it('keeps tool exchanges, relays, request-only input and image context in order on OpenCode Free', async () => {
+    const human = createUserMessage({ content: [{ type: 'text', text: 'task' }], source: { kind: 'user' } })
+    const catalog = createUserMessage({ content: [{ type: 'text', text: 'catalog' }], source: { kind: 'test', form: 'catalog' } })
+    const callId = ToolCallId('lookup')
+    const options = request([
+      human, history('assistant', [{ type: 'tool-call', id: callId, name: 'lookup', arguments: '{}' }]),
+      createToolResultMessage({ callId, content: [{ type: 'text', text: 'result' }], isError: false }), catalog,
+      human, createUserMessage({ content: [{ type: 'text', text: 'relay' }], source: { kind: 'test', form: 'relay' } }), catalog,
+      { role: 'user', content: [{ type: 'text', text: 'input' }] }, catalog,
+      human, createUserMessage({ content: [{ type: 'image', attachment: ref }], source: { kind: 'test', form: 'catalog' } }), catalog,
+    ])
+    expect(await toPiContext({ ...options, provider: 'opencode-console', model: 'example-free' }, imageContext(attachments)))
+      .toEqual(await toPiContext(options, imageContext(attachments)))
+  })
+
   it.each(['user', 'system', 'assistant', 'tool'] as const)('rejects tool-change blocks in %s history', (role) => {
     for (const type of ['tool-addition', 'tool-removal'] as const) {
       const message = { id: 'invalid', role, source: { kind: 'test' }, content: [{ type, toolName: 'search' }] } as unknown as Message

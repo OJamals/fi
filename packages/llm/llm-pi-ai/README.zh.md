@@ -33,6 +33,8 @@ kind: "package-reference"
 
 适配器接受 LLM 服务的[仅供请求使用的 user 输入](../llm/README.zh.md#use-this-package)，并可将其与持久历史混用。user 身份与来源不会进入 pi-ai 内容；assistant 回放元数据和工具调用关联仍由持久消息携带。
 
+对于 `opencode-console` 中名称以 `-free` 结尾的模型，适配器会将紧跟用户提问的纯文本快照、目录和指令移至该提问之前发送。这样，OpenCode 连续收到多条 user 消息时，用户的问题仍位于最后。其他消息的顺序和会话日志保持不变。
+
 ### 何时选择
 
 当同一组合服务多个提供方、某条路由需要 pi-ai 目录默认值并修正少数字段、或必须通过自有端点与协议到达手工声明网关时，选择本适配器。当部署不需要其他提供方时，选择 `dsh-llm-deepseek` 直连 DeepSeek 路由。两个适配器可以同时挂载，因为它们的路由名不冲突；注册其他适配器已拥有的路由会导致插件加载失败。
@@ -117,6 +119,8 @@ profile 的 `models` 列表会替换而非扩展路由的已安装目录；每�
 `reasoningEfforts` 声明模型可选择的 thinking 等级：每个键都是选择器提供的等级，其值是分派时在协议中发送的拼写，因此 `max: ultra` 可以为拥有自有词汇的网关重命名等级。省略该字段时保留已安装目录条目的能力；`false` 声明非推理模型。对于 pi-ai 无法识别的端点，`compat` 开关重塑请求——哪个角色携带系统提示词、哪个字段限制输出、thinking 等级如何传递——可逐路由、逐模型配置。条目与已安装目录都没有尺寸的模型，会采用路由的 `defaultContextWindow` 与 `defaultMaxTokens` 回退值。
 
 确切模型元数据将 `reasoning.efforts` 按可选强度从低到高排列。配置函数可从该列表中选择，再由 `prepareCall()` 校验具体强度。适配器只接收解析后的控制项。选择 `off` 不保证禁用推理：以省略推理字段表达该值的协议会沿用网关默认行为。所选等级下产生的推理 token 都计入该请求的输出上限。
+
+使用 `https://urouter.net/gateway/v1` 的 uRouter Chat Completions 时，fi 默认省略 `store`，因为即使传入 `store: false`，网关也会拒绝请求。模型或路由中显式设置的 `compat.supportsStore` 优先。每次请求最多可包含 128 个工具。对于提供大量工具的 MCP 服务器，可将 [`toolLoading`](../../mcp/mcp-client/README.zh.md#model-experience) 设为 `on-demand`，按需加载各个工具。
 
 对于自托管 Chat Completions 端点，`thinkingTokenBudgetField` 选择推理预算参数，`vllmPriority` 在服务端启用优先级调度时设置整数调度优先级。模板参数接受 `$var: thinking.budget`。`openai-responses` 网关可设置 `supportsMaxOutputTokens: false` 来省略 `max_output_tokens`；Azure 与 Codex 传输会忽略这个共享兼容字段。这些控制均需显式启用；目录拥有的 Anthropic effort 和回退能力不是可配置开关。自定义 Completions 网关默认使用 system 角色，推理模型可启用 `supportsDeveloperRole`。若网关不接受工具调用中的 null 内容，可设置 `requiresNonNullAssistantContent`。若历史中有调用就必须提供工具字段，可设置 `requiresToolsWithToolHistory`。Completions 和 Responses 的 `promptCacheKeyMode` 可选 `auto`、`enabled` 或 `disabled`。
 

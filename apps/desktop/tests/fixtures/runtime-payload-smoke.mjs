@@ -160,6 +160,15 @@ function checkHtml() {
 try {
   const builtin = requireRuntime('node-addon-require-builtin')
   assert.equal(typeof builtin.requireBuiltin('internal/modules/esm/loader').getOrInitializeCascadedLoader, 'function')
+  // A disabled provider can be absent without preventing Host startup.
+  const cua = await import(pathToFileURL(requireRuntime.resolve('@deepseek-ai/dsh-cua')).href)
+  assert.equal(typeof cua.apply, 'function')
+  assert.equal(cua.Config({}).enabled, false)
+  assert.equal(typeof requireRuntime('@google/genai').GoogleGenAI, 'function')
+  const google = await import(pathToFileURL(requireRuntime.resolve('@google/genai/node')).href)
+  assert.equal(typeof google.GoogleGenAI, 'function')
+  requireRuntime.resolve('@google/genai/web')
+  assert.equal(typeof requireRuntime('web-streams-polyfill/dist/ponyfill.es2018.js').ReadableStream, 'function')
   await checkPnpm()
   checkKoffi()
   await checkSharp()
@@ -174,5 +183,5 @@ try {
 // Natural event-loop drain includes node-pty's worker and console-list helper teardown.
 process.once('beforeExit', () => {
   console.log(JSON.stringify({ node: process.versions.node, platform: process.platform, arch: process.arch,
-    koffi: true, sharp: true, html: true, pty: true, pnpm: true, grep: true, glob: true }))
+    genai: true, streams: true, cua: true, koffi: true, sharp: true, html: true, pty: true, pnpm: true, grep: true, glob: true }))
 })

@@ -43,9 +43,9 @@ kind: "package-reference"
 |---|---|---|
 | `default` | 必填 | 未显式指定时使用的 preset ID |
 
-Web 内置定义来自 `dsh-web-app` bundle。定义使用普通插件行；注册表不扫描目录，也不接受 preset 路径。`agent-preset-registry` 条目的 volatile 字段 `selectedDefault` 保留用户默认值，新会话优先使用它而不是部署 `default`。profile patch 仍可能带有已废弃的 `modeSelectionEnabled` 字段；注册表未声明该字段，既不读取也不重写它。
+Web 内置定义来自 `dsh-web-app` bundle。定义使用普通插件行；注册表不扫描目录，也不接受 preset 路径。`selectedDefault` 保留上次选择的预设，默认会覆盖新会话的 `default`。网页端和桌面端设置了 `allowSelectedDefault: false`，新会话使用部署默认值，同时保留之前的选择。profile patch 仍可能带有已废弃的 `modeSelectionEnabled` 字段；注册表未声明该字段，既不读取也不重写它。
 
-注册表不写入任何声明。`read` Remote 把一条声明的子插件列表按 entry-list YAML 方言（含 `!!js` 条件）渲染回来，供客户端展示 preset 的组成；没有任何接口接受 YAML 写回。新建 preset 或覆盖内置 preset 都是 bundle 补丁：插入一行 `@deepseek-ai/dsh-agent-preset`，或按该行 id 写覆盖补丁，再用 `plugin_manager` 安装到 profile；创造模式在对话中编写这类 bundle。
+注册表不写入声明。`read` Remote 将声明的子项列表及其 `!!js` 条件渲染为条目列表 YAML。配置通过 bundle 补丁提供新预设或覆盖已有预设。浏览器可用的 `presetDisplayName` 函数为插件清单解析本地化的内置名称或声明自带的名称。
 
 <a id="understand-the-implementation"></a>
 ## 理解实现

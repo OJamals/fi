@@ -583,6 +583,13 @@ delete(id: WorkspaceId): Promise<boolean>
 insertBefore(id: WorkspaceId, beforeId?: WorkspaceId): Promise<readonly WorkspaceId[]>
 
 /**
+ * Remove a chat from every workspace view and stop its work. Session generations stay intact.
+ * @param sessionId - ordinary chat to remove.
+ * @returns after the removal is durable and activity owners have received stop requests.
+ */
+deleteSession(sessionId: SessionId): Promise<void>
+
+/**
  * Archive one session durably. The session must exist (live or in session
  * persistence); its workspace accounting — or lack of one — is irrelevant.
  * Without `stopActivity` the session must also be inactive: the

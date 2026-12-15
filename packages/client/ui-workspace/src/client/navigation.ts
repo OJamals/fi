@@ -369,9 +369,27 @@ class UiWorkspaceService extends Service implements UiWorkspace {
   }
 
   private watchNavigation(): () => void {
+    let previous = this.sessions.list.getSnapshot()
     let initial: 'waiting' | 'connecting' | 'done' = 'waiting'
     const reconcile = (): void => {
       if (this.lifetime.signal.aborted) return
+      const next = this.sessions.list.getSnapshot()
+      if (next !== previous && next.phase === 'ready') {
+        const removed = (selection: MainSelection): boolean => {
+          const id = selection.subagentAddress?.parentSessionId ?? selection.sessionId
+          return id !== undefined && previous.byId[id] !== undefined && next.byId[id] === undefined
+        }
+        const current = this.history[this.historyIndex]
+        const clear = removed(this.selection.getSnapshot())
+        this.history = this.history.filter(entry => !removed(entry.selection))
+        this.historyIndex = current === undefined ? -1 : this.history.indexOf(current)
+        previous = next
+        if (clear) {
+          this.historyIndex = this.history.length - 1
+          this.clearMain()
+          return
+        }
+      }
       if (this.clearArchivedCurrent()) return
       this.pruneHistory()
       if (initial !== 'waiting') return

@@ -1,8 +1,4 @@
-// Web e2e scenario: message IconActions + clocks. Cold-seeds a deterministic
-// completed-turn-tail fork case with an unchanged resume header (zero model
-// calls) and pins the settled conversation aria after the footers are
-// focus-revealed — the surface package jsdom tests cannot substitute for
-// (docs/testing.md snapshot rule).
+// A seeded conversation exercises branching, a replayed retry, and chat deletion.
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -189,10 +185,12 @@ describe('web e2e: message IconActions and clocks on settled history', () => {
   let browser: Browser
   let page: Page
   let tripwire: ReturnType<typeof watchConsole>
-  let unpinBrowserClock: (() => void) | undefined
 
   beforeAll(async () => {
-    scaffold = await launchWebScaffold({})
+    scaffold = await launchWebScaffold({
+      replayFixture: fileURLToPath(new URL('../../../snapshots/web/feedback-command/session.v3.jsonl', import.meta.url)),
+      compareReplaySession: false,
+    })
     const sessionCwd = join(scaffold.workspaceCwd, 'workspace')
     await mkdir(sessionCwd, { recursive: true })
     await writeFile(join(sessionCwd, 'a.txt'), 'alpha\n')
@@ -209,14 +207,13 @@ describe('web e2e: message IconActions and clocks on settled history', () => {
     await seedSession(scaffold, raw, SEED_ID, undefined, { createdAt: WEB_FIXTURE_TIME - 90_000 })
     browser = await chromium.launch()
     page = await newEnglishPage(browser)
-    unpinBrowserClock = await pinBrowserClock(page)
+    await pinBrowserClock(page)
     tripwire = watchConsole(page)
     await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
     await page.waitForSelector('[class*="frame"]', { timeout: 30_000 })
   }, 120_000)
 
   afterAll(async () => {
-    unpinBrowserClock?.()
     await browser?.close()
     await scaffold?.close()
   })
@@ -252,7 +249,7 @@ describe('web e2e: message IconActions and clocks on settled history', () => {
     await page.keyboard.press('Tab')
     await expect.poll(() => page.getByRole('tooltip').allTextContents(), { timeout: 5_000 })
       .toEqual(['Available only on the last message of a completed turn'])
-    await expect.poll(() => page.getByRole('button', { name: 'Edit' }).count(), { timeout: 5_000 }).toBe(0)
+    await expect.poll(() => page.getByRole('button', { name: 'Edit message' }).count()).toBe(3)
   }, 60_000)
 
   it.skipIf(MODE === 'record')('keeps an action tooltip above the sticky composer', async () => {
@@ -419,7 +416,45 @@ describe('web e2e: message IconActions and clocks on settled history', () => {
     await compareOrRefreshGolden(FORK_EXPECTED, tree, MODE)
   })
 
-  it.skipIf(MODE === 'record')('issued zero model calls and kept a closed inventory', async () => {
+  it.skipIf(MODE === 'record')('revisits an earlier input and deletes only the new branch', async () => {
+    const edit = page.getByRole('button', { name: 'Edit message' }).nth(1)
+    await edit.click()
+    const dialog = page.locator('[data-message-editor]')
+    const message = dialog.getByRole('textbox')
+    expect(await message.inputValue()).toBe(SECOND_PROMPT)
+    await message.fill('Try this instead')
+    expect(await dialog.getByRole('button', { name: 'Send', exact: true }).isEnabled()).toBe(true)
+    await page.keyboard.press('Escape')
+    await edit.click()
+    expect(await message.inputValue()).toBe(SECOND_PROMPT)
+    await dialog.getByRole('button', { name: 'Send', exact: true }).click()
+    await expect.poll(() => page.getByText('LIGHTHOUSE', { exact: true }).count(), { timeout: 10_000 }).toBe(1)
+    expect(await page.getByText(SECOND_PROMPT, { exact: true }).count()).toBe(1)
+    expect(await page.getByText(NEXT_PROMPT, { exact: true }).count()).toBe(0)
+    expect(await page.getByText(MID_TURN_TEXT, { exact: true }).count()).toBe(1)
+    const selected = page.locator('[role="treeitem"][aria-selected="true"]')
+    const remove = async () => {
+      await selected.hover()
+      await selected.locator('button[aria-label^="Session actions for "]').click()
+      await page.getByRole('menuitem', { name: 'Delete chat' }).click()
+    }
+    await remove()
+    const confirmation = page.getByRole('dialog', { name: 'Delete this chat?' })
+    await confirmation.getByRole('button', { name: 'Cancel' }).click()
+    expect(await selected.count()).toBe(1)
+    await remove()
+    await confirmation.getByRole('button', { name: 'Delete chat' }).click()
+    await expect.poll(() => page.locator('[role="treeitem"]').count()).toBe(4)
+    await expect.poll(() => selected.count()).toBe(0)
+    const warningStart = tripwire.warnings.length
+    await page.reload()
+    await expect.poll(() => page.locator('[role="treeitem"]').count(), { timeout: 15_000 }).toBe(4)
+    await page.getByText('Use the read tool twice', { exact: true }).first().click()
+    await expect.poll(() => page.getByText(NEXT_PROMPT, { exact: true }).count()).toBe(1)
+    acknowledgeReloadConnectionLoss(tripwire, warningStart)
+  })
+
+  it.skipIf(MODE === 'record')('kept a closed inventory and a clean console', async () => {
     expect(tripwire.pageErrors).toEqual([])
     expect(tripwire.warnings).toEqual([])
     await assertFixtureInventory(SNAPSHOT_DIR, ['compact.expected.md', 'fork.expected.md', 'ui.expected.md'])

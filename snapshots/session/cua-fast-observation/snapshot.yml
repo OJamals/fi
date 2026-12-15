@@ -1,0 +1,10 @@
+version: 1
+scenario: cua-fast-observation
+profile: headless
+composition: cua-fast-observation
+recording: authored
+header:
+  class: cua-fast-observation
+  pin: true
+replay:
+  override: true

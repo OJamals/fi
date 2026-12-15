@@ -27,6 +27,10 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+`session.delete` 通过 Workspace 注册表移除普通对话，并通知已连接的客户端。控制器在列表、搜索及直接读取时排除已删除的对话。删除对话时，控制器会拒绝该对话及其直属 subagent 尚未完成的历史记录读取请求，并关闭相关订阅流。已关闭的订阅流不会触发后台激活。
+
+要回到先前的输入，请向 `session.fork` 传入 `revision.messageSeq`，省略 `atSeq`。子会话从所选轮次之前或轮中引导消息之前开始，清空待发输入，将 `revision.text` 与原附件作为一条新的用户消息排入队列。`session.rewindPreview` 返回的可选 `restoreToken` 将已核对的 Git 文件与源会话游标绑定。若预览已过期，系统会在发送前拒绝请求。
+
 历史页与 follow opening 快照为每个持久 Session 事件携带一条 `{ type: 'event', event: SessionWireEvent }` record。Client 把每条已接受 record 保留为一个持久 `SessionEventLikeEntry`；Assistant token 边界保留在 `assistant/message` 或 `assistant/attempt` 的紧凑流内。工具参数、结果内容、失败信息和 `tool/result.data.meta` 原样通过；控制器不解析工具定义、不运行展示转换器，也不附加 UI 数据。
 
 Client journal 在发布 follow 快照、live entry 或历史页之前验证当前 Session 事件 envelope。它复用浏览器安全的 Session validator，检查必需的 surface marker、精确的 replacement endpoint、更早且唯一的 source seq、内嵌 Assistant 提供方元数据、request header 可选字段的省略规则以及工具错误一致性。无效 record 直接失败，不删除字段或归一化；范围成员与来源存在性仍由 Host 的持久日志检查。
@@ -54,7 +58,7 @@ Session 对象还承载本地提交回显：`session.beginSubmission` 在调用�
 
 面向用户调用的 `skills/list` 元数据包含胜出提供方可选的指令文件 `path`。输入框可据此预览文件，无需加载每个 skill 的正文或激活冷态 Agent。
 
-Fork 复制 `atSeq` 所选的精确事件前缀，包含切点事件，允许在开放轮次内截取。子会话在合成的 fork 结果和结束事件之前记录继承标记。省略 `atSeq` 时选择最近已结束轮次及其独立尾部，在下一轮次或排队输入之前停止；不存在的事件会被拒绝。聊天操作选择已结束轮次。
+Fork 复制 `atSeq` 所选的精确事件前缀，包含切点事件，允许在开放轮次内截取。子会话在合成的 fork 结果和结束事件之前记录继承标记。同时省略 `atSeq` 和 `revision` 时选择最近已结束轮次及其独立尾部，在下一轮次或排队输入之前停止；不存在的事件会被拒绝。聊天操作选择已结束轮次。
 
 恢复会话时若已有写句柄占用，返回 `session/writer-held`，并携带会话 id；其他恢复失败仍返回 `gateway/internal`。
 

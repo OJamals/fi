@@ -14,7 +14,7 @@
  * are slot entries with their own behavior, so this component threads no
  * action callbacks and hosts no action surface.
  */
-import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { type CSSProperties, type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import clsx from 'clsx'
 import {
   Button, IconArchiveCheckOutlineRegular, IconArchiveOffOutlineRegular, IconArchiveOutlineRegular,
@@ -42,11 +42,6 @@ import { FLAT_SESSION_ORDER_KEY, type SessionGroupBy } from '../stores.ts'
 import { WorkspacePickFlow } from '../WorkspacePicker.tsx'
 import css from './WorkspaceBrowser.module.css'
 
-/**
- * Column slide length (--ds-transition-duration-slow): rail-search focus waits it out —
- * focus() forces a synchronous layout and would jank the slide.
- */
-const EXPAND_SLIDE_MS = 300
 /** Pause between the latest keystroke and a Host content-search request. */
 const SEARCH_DEBOUNCE_MS = 250
 /** `session.search` wire bound, measured in JavaScript UTF-16 code units. */
@@ -1136,6 +1131,54 @@ export function WorkspaceBrowser({
   const [searchAttempt, setSearchAttempt] = useState(0)
   const searchRoot = useRef<HTMLDivElement | null>(null)
   const searchInput = useRef<HTMLInputElement | null>(null)
+  const searchButton = useRef<HTMLButtonElement>(null)
+  const listArea = useRef<HTMLDivElement>(null)
+  const dismissSearch = (): void => {
+    setQuery('')
+    setSearchExpanded(false)
+    searchButton.current?.focus({ preventScroll: true })
+  }
+  // Follow the rendered order as local matches and full-text results merge.
+  const navigateSearch = (event: KeyboardEvent): void => {
+    if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    const target = event.target
+    const editing = target === searchInput.current
+    if (!(target instanceof HTMLElement) || (!editing && target.getAttribute('role') !== 'treeitem')) return
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      dismissSearch()
+      return
+    }
+    if (normalizedQuery === '' || (editing && !['Enter', 'ArrowDown', 'ArrowUp'].includes(event.key))) return
+    const rows = Array.from(listArea.current?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? [])
+    const first = rows[0]
+    const last = rows.at(-1)
+    if (first === undefined || last === undefined) return
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault()
+      if (!event.repeat) (editing ? first : target).click()
+      return
+    }
+    const index = rows.indexOf(target)
+    let next: HTMLElement | null
+    switch (event.key) {
+      case 'ArrowDown':
+        next = rows[index + 1] ?? target
+        break
+      case 'ArrowUp':
+        next = editing ? last : rows[index - 1] ?? searchInput.current
+        break
+      case 'Home':
+        next = first
+        break
+      case 'End':
+        next = last
+        break
+      default: return
+    }
+    event.preventDefault()
+    next?.focus()
+  }
   // Section-header ＋ opens the picker menu (same popover in wide and rail
   // states; the menu anchors on this button).
   const wsPickerOpen = shortcutState.addRequested
@@ -1164,11 +1207,12 @@ export function WorkspaceBrowser({
   const [searchOnExpand, setSearchOnExpand] = useState(false)
   useEffect(() => {
     if (wide && searchOnExpand) {
-      const timer = window.setTimeout(() => {
-        searchInput.current?.focus({ preventScroll: true })
+      // The rail click finishes bubbling before the next frame. Typing can
+      // start while the sidebar is still expanding.
+      const frame = window.requestAnimationFrame(() => {
         setSearchOnExpand(false)
-      }, EXPAND_SLIDE_MS)
-      return () => { window.clearTimeout(timer) }
+      })
+      return () => { window.cancelAnimationFrame(frame) }
     }
   }, [wide, searchOnExpand])
   useEffect(() => {
@@ -1399,6 +1443,7 @@ export function WorkspaceBrowser({
               <Tooltip label={t('search')} shortcutKeys={searchShortcut?.keys} side="bottom" delayMs={500} disabled={searchExpanded}>
                 <button
                   type="button"
+                  ref={searchButton}
                   className={css.searchButton}
                   aria-label={t('search.sessions.aria')}
                   aria-keyshortcuts={searchShortcut?.aria}
@@ -1419,11 +1464,7 @@ export function WorkspaceBrowser({
                 value={query}
                 tabIndex={searchExpanded ? 0 : -1}
                 onChange={(e) => { setQuery(sanitizeSearchQuery(e.target.value)) }}
-                onKeyDown={(e) => {
-                  if (e.key !== 'Escape') return
-                  setQuery('')
-                  setSearchExpanded(false)
-                }}
+                onKeyDown={navigateSearch}
               />
               {searchExpanded && (
                 <button
@@ -1432,8 +1473,7 @@ export function WorkspaceBrowser({
                   aria-label={t('search.clear')}
                   onClick={(e) => {
                     e.stopPropagation()
-                    setQuery('')
-                    setSearchExpanded(false)
+                    dismissSearch()
                   }}
                 >
                   <IconCloseFillRegular />
@@ -1513,7 +1553,7 @@ export function WorkspaceBrowser({
 
       {/* Always-mounted seat keeps the region's flex slot while the list
           itself is wide-only. */}
-      <div className={css.listArea}>
+      <div ref={listArea} className={css.listArea} onKeyDown={normalizedQuery === '' ? undefined : navigateSearch}>
         {wide && (normalizedQuery !== ''
           ? (
             <SearchResults

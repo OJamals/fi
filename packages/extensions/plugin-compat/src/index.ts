@@ -10,7 +10,7 @@ import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import schema from '@deepseek-ai/schemastery'
 import type { PluginInventory } from './manifest.ts'
 import type { Document, StoredPlugin, StoredWorkspace } from './document.ts'
-import type { IntegrationRequest, IntegrationSettings } from './types.ts'
+import type { IntegrationRequest, IntegrationSettings, McpConnectionView } from './types.ts'
 import { manualConfig, mountServers, mountManagedPlugins } from './runtime.ts'
 import type { ManagedPlugin, ManagedPluginId, ManagedPluginItemId, ManagedPluginMutation, ManagedPluginOverrideTarget, ManagedPluginScope, ManagedPluginSnapshot } from './types.ts'
 export type * from './types.ts'
@@ -58,6 +58,7 @@ export class PluginCompatService extends Service {
   private readonly scanBounds: Pick<Config, 'maxFiles' | 'maxFileBytes' | 'maxTotalBytes' | 'maxEntries'>
   private tail = Promise.resolve()
   private readonly lifetime = new AbortController()
+  private revisionChanged = new AbortController()
   private readonly checks = new Map<string, Promise<IntegrationSettings>>()
   constructor(ctx: Context, config: Config = {}) {
     super(ctx, 'pluginCompat')
@@ -193,15 +194,35 @@ export class PluginCompatService extends Service {
     return { revision, plugins, servers }
   }
 
+  /**
+   * Observe running profile clients and sessions matching the reviewed manual settings.
+   * @param revision - registry revision displayed by the caller.
+   * @param signal - ends observation when the page closes.
+   * @returns complete snapshots until the registry changes or the caller disconnects.
+   */
+  async *watchMcp(revision: number, signal: AbortSignal): AsyncIterable<readonly McpConnectionView[]> {
+    this.assertOpen()
+    const lifetime = AbortSignal.any([signal, this.lifetime.signal, this.revisionChanged.signal])
+    const doc = await this.read()
+    if (doc.revision !== revision) throw new Error('plugin compatibility update rejected: revision conflict')
+    const { Config, watchMcpServers } = await import('@deepseek-ai/dsh-mcp-client')
+    const manual = (doc.servers ?? []).filter(entry => entry.enabled)
+      .map(({ server, values }) => manualConfig(server, values, Config))
+    yield* watchMcpServers(this.ctx, manual, lifetime)
+  }
+
   private async checkServer(revision: number, serverName: string): Promise<IntegrationSettings> {
+    const lifetime = AbortSignal.any([this.lifetime.signal, this.revisionChanged.signal])
     const doc = await this.read()
     if (doc.revision !== revision) throw new Error('plugin compatibility update rejected: revision conflict')
     const entry = doc.servers?.find(row => row.server.serverName === serverName)
     if (!entry) throw new Error('Unknown MCP server')
-    const { Config, checkMcpServer } = await import('@deepseek-ai/dsh-mcp-client')
-    const result = await checkMcpServer(manualConfig(entry.server, entry.values, Config), this.lifetime.signal)
+    const { Config, inspectMcpServer } = await import('@deepseek-ai/dsh-mcp-client')
+    const result = await inspectMcpServer(manualConfig(entry.server, entry.values, Config), lifetime)
+    lifetime.throwIfAborted()
     const { plugins, servers = [] } = this.snapshotFor(doc, { kind: 'global' }, { plugins: [], overrides: {} })
-    return { revision, plugins, servers, test: { serverName, result } }
+    const test = typeof result === 'string' ? { serverName, result } : { serverName, result: result.length, tools: result }
+    return { revision, plugins, servers, test }
   }
 
   /** Import one existing local plugin root after a bounded compatibility scan.
@@ -339,6 +360,8 @@ export class PluginCompatService extends Service {
         result = { snapshot: this.snapshotFor(doc, scope, local) }
         if (!changed) return
         await writeFileAtomic(this.path, JSON.stringify(doc, undefined, 2) + '\n', { mode: 0o600, dirMode: 0o700 })
+        this.revisionChanged.abort()
+        this.revisionChanged = new AbortController()
       })
     })
     this.tail = run

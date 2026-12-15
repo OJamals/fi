@@ -303,6 +303,14 @@ async resolveForWorkspace(cwd: string | undefined): Promise<readonly ResolvedMan
  */
 async integrations(request: IntegrationRequest): Promise<IntegrationSettings>
 
+/**
+ * Observe running profile clients and sessions matching the reviewed manual settings.
+ * @param revision - registry revision displayed by the caller.
+ * @param signal - ends observation when the page closes.
+ * @returns complete snapshots until the registry changes or the caller disconnects.
+ */
+async *watchMcp(revision: number, signal: AbortSignal): AsyncIterable<readonly McpConnectionView[]>
+
 /** Import one existing local plugin root after a bounded compatibility scan.
  * @param scope - global or workspace document plane.
  * @param path - existing local plugin directory.

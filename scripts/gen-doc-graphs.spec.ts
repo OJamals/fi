@@ -25,7 +25,7 @@ const FIXTURE: Record<string, string> = {
     },
     include: ['vendor/**/*.ts', 'packages/**/*.ts'],
   }),
-  'vendor/cordis/src/context.ts': 'export class Context { private brand!: void }\n',
+  'vendor/cordis/src/context.ts': 'export class Context { private brand!: void; bail(name: string): boolean { return !!name } }\n',
   'vendor/cordis/src/events.ts': [
     'export class EventsService {',
     '  dispatch(type: string, args: unknown[]): unknown[] { return [type, args] }',
@@ -41,6 +41,10 @@ const FIXTURE: Record<string, string> = {
   'packages/fix/pkga/src/index.ts': [
     "import { EventsService } from '../../../../vendor/cordis/src/events.ts'",
     'declare const events: EventsService',
+    "import { Context } from '../../../../vendor/cordis/src/context.ts'",
+    "new Context().bail('pkga/exclude')",
+    'const other = { bail: (name: string) => name }',
+    "other.bail('pkga/unrelated')",
     "function fireLocal(args: [string]): void { void events.dispatch('emit', args) }",
     "fireLocal(['pkga/local-event'])",
     "function fireAliased(args: [string]): void { void events.dispatch('emit', args) }",
@@ -82,6 +86,11 @@ function dispatchersOf(pkgs: readonly string[], event: string): string[] {
 }
 
 describe('event relation call-site indexing', () => {
+  it('counts bail only on a Cordis context', () => {
+    expect(dispatchersOf(['pkga'], 'pkga/exclude')).toEqual(['pkga'])
+    expect(dispatchersOf(['pkga'], 'pkga/unrelated')).toEqual([])
+  })
+
   it('recovers a proven-local helper through the single-file fast path', () => {
     expect(dispatchersOf(['pkga', 'pkgb'], 'pkga/local-event')).toEqual(['pkga'])
   })

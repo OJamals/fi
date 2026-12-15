@@ -672,6 +672,15 @@ export class TestSessions implements ISessions {
   }
 
   /**
+   * Remove a chat from the fixture catalog.
+   * @param id - chat to remove.
+   * @returns after the fixture releases the chat.
+   */
+  delete(id: SessionId): Promise<void> {
+    return this.remove(id)
+  }
+
+  /**
    * Recorded fork stub: no child materializes (benches asserting the full
    * fork flow drive the production service; this face only proves the call).
    * @param opts - source session id, optional cut anchor, and client title policy.

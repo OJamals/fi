@@ -36,9 +36,13 @@ const operation = <M extends string, S extends z.ZodRawShape>(method: M, params:
 }).strict()
 // Native responses are byte-bounded before parsing. Exact re-encoding also rejects
 // whitespace, missing padding and nonzero pad bits without a recursive regex.
-const imageBase64 = z.string().min(1).refine(value => Buffer.from(value, 'base64').toString('base64') === value, {
-  message: 'Expected canonical base64 image data',
+const decodedImage = z.string().min(1).transform((value, ctx) => {
+  const bytes = Buffer.from(value, 'base64')
+  if (bytes.toString('base64') === value) return { value, bytes }
+  ctx.addIssue({ code: 'custom', message: 'Expected canonical base64 image data' })
+  return z.NEVER
 })
+const imageBase64 = decodedImage.transform(image => image.value)
 
 /** Shared hover target variants. Providers may add options without replacing a target or its coordinate mode. */
 export const MouseMoveTargets = [
@@ -177,6 +181,8 @@ export const NativeScreenshotResult = z.object({
   bounds: bounds.extend({ width: z.number().positive(), height: z.number().positive() }),
   coordinateSpace: z.enum(['window-points', 'window-pixels']),
 })
+/** Validate and decode once for attachment admission. */
+export const DecodedScreenshotResult = NativeScreenshotResult.extend({ data: decodedImage.transform(image => image.bytes) })
 /** Encoded model-request image; default input coordinates use these pixel dimensions. */
 export const ScreenshotResult = NativeScreenshotResult.extend({
   mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp', 'image/gif']), coordinateSpace: z.literal('screenshot-pixels'),

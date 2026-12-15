@@ -69,6 +69,11 @@ export function ComputerUsePage({ request, t, language }: ComputerUseProps): Rea
         </div>
       </>}
     </section>}
+    {state?.enabled && <details className={css.box}>
+      <summary>{t('chromeTabs')}</summary>
+      <p className={css.hint}>{t('chromeSetup')}</p>
+      <p className={css.hint}>{t('chromeUse')}</p>
+    </details>}
     {applications && <section className={css.box}>
       <strong>{t('savedDecisions')}</strong>
       <div className={css.hint}>{t(applications.persistentAvailable ? 'decisionNote' : 'sessionOnly')}</div>

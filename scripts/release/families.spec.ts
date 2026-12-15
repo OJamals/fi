@@ -323,6 +323,14 @@ describe('release families', () => {
     expect(() => { vendor.validatePayload(vendored, []) }).toThrow(/empty tarball/)
   })
 
+  it.each(['lib/index.js', './lib/index.js'])('requires the provider entry %s even when the tarball contains type exports', (main) => {
+    const dsh = releaseFamily('dsh')
+    const provider = member('packages/computer-use/cua', '@deepseek-ai/dsh-cua', { main })
+    const types = ['package/lib/types/access-types.js', 'package/lib/types/index.d.ts']
+    expect(() => { dsh.validatePayload(provider, types) }).toThrow(/dsh-cua.*declared main file/)
+    expect(() => { dsh.validatePayload(provider, [...types, 'package/lib/index.js']) }).not.toThrow()
+  })
+
   it('drives the installed entry only for the family that publishes one', () => {
     expect(releaseFamily('dsh').installedEntry).toEqual({ packageName: '@deepseek-ai/dsh', binPath: 'lib/bin.js' })
     expect(releaseFamily('vendor').installedEntry).toBeUndefined()

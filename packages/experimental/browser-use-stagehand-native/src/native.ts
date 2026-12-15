@@ -107,7 +107,7 @@ export async function openNativeBrowser(config: NativeBrowserConfig): Promise<Na
           const args = browserInputs.navigate.parse(rawArgs)
           const page = await selectPage(browser, args.pageId)
           await page.goto(args.url, { timeout: config.operationTimeoutMs })
-          return textResult({ pageId: page.pageId, url: await page.url(), title: await page.title() })
+          return textResult(await pageSummary(page))
         }
         case 'tabs': {
           const args = browserInputs.tabs.parse(rawArgs)
@@ -117,7 +117,7 @@ export async function openNativeBrowser(config: NativeBrowserConfig): Promise<Na
           if (args.action === 'close') await (await selectPage(browser, args.pageId)).close()
           const active = await context.activePage()
           return textResult({ tabs: await Promise.all((await context.pages()).map(async page => ({
-            pageId: page.pageId, url: await page.url(), title: await page.title(), active: page.pageId === active?.pageId,
+            ...await pageSummary(page), active: page.pageId === active?.pageId,
           }))) })
         }
         case 'screenshot': {
@@ -156,6 +156,12 @@ export async function openNativeBrowser(config: NativeBrowserConfig): Promise<Na
       }
     },
   }
+}
+
+/** Read the fresh reference returned by goto or pages before asking the extension for missing fields. */
+async function pageSummary(page: Page) {
+  const { pageId, url, title } = page.ref
+  return { pageId, url: url ?? await page.url(), title: title ?? await page.title() }
 }
 
 async function selectPage(browser: StagehandBrowser, pageId: string | undefined): Promise<Page> {

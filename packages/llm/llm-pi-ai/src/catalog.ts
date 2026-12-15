@@ -804,11 +804,12 @@ function resolveModelReasoning(
 type ModelCompat = OpenAICompletionsCompat | OpenAIResponsesCompat | AnthropicMessagesCompat | BedrockCompat | MistralConversationsCompat
 
 /**
- * Resolve one model's compat block from the profile's switches.
+ * Resolve one model's compatibility switches. uRouter rejects even a false
+ * `store` field on Chat Completions, so the endpoint default omits it.
  *
- * A model switch wins over the route switch field by field; whatever neither
- * sets keeps the installed entry's value, and a field no layer decides falls
- * through to pi-ai's own detection. A model-level switch its protocol does not
+ * Each field uses the first available value from the model, route, endpoint,
+ * installed catalog entry, or pi-ai's own detection.
+ * A model-level switch its protocol does not
  * take fails resolution — about one named model it can only be a mistake —
  * while a route-level one skips past such models, since a route default must
  * stay settable on a route whose models do not all speak one protocol. Every
@@ -819,6 +820,7 @@ type ModelCompat = OpenAICompletionsCompat | OpenAIResponsesCompat | AnthropicMe
  * @param route - the route-level switches, when any.
  * @param base - the installed catalog entry of the same id, when one exists.
  * @param api - the model's resolved wire protocol.
+ * @param baseUrl - resolved endpoint, independent of the user-chosen provider id.
  * @returns a `compat` field to spread into the model, or nothing.
  */
 function resolveModelCompat(
@@ -827,9 +829,13 @@ function resolveModelCompat(
   route: PiAiCompatProfile | undefined,
   base: Model<Api> | undefined,
   api: string,
+  baseUrl: string,
 ): { compat: ModelCompat } | Record<string, never> {
   const gate = compatGate(api)
   const configured: Record<string, unknown> = {}
+  if (api === 'openai-completions' && URL.parse(baseUrl)?.href.replace(/\/+$/, '') === 'https://urouter.net/gateway/v1') {
+    configured.supportsStore = false
+  }
   for (const [field, value] of configuredCompatEntries(route)) {
     if (gate?.[field] !== 'offer') continue
     configured[field] = value
@@ -984,7 +990,7 @@ export function resolveRouteModels(
       contextWindow,
       maxTokens,
       ...resolveModelReasoning(provider, entry, base),
-      ...resolveModelCompat(provider, entry, request.compat, base, api),
+      ...resolveModelCompat(provider, entry, request.compat, base, api, baseUrl),
     }
   }
   const models: Model<Api>[] = []

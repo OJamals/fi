@@ -1,0 +1,78 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>fi</title>
+  <link rel="stylesheet" href="panel.css">
+</head>
+<body>
+  <header>
+    <img src="fi.png" width="26" height="26" alt="fi">
+    <button id="history" data-label="chats" popovertarget="library"><span id="title" dir="auto"></span><span aria-hidden="true">⌄</span></button>
+    <button id="new" data-label="newChat" class="icon">+</button>
+    <button id="menu" data-label="tools" class="icon" popovertarget="tools">•••</button>
+  </header>
+  <div id="library" popover>
+    <input type="search" id="search" data-label="search" autocomplete="off">
+    <button id="standalone" data-text="standalone"></button>
+    <button id="shared" data-text="newChat"></button>
+    <div id="chats"></div>
+  </div>
+  <div id="tools" popover>
+    <button id="create" disabled><span data-text="newTab"></span><kbd></kbd></button>
+    <button id="next" hidden><span data-text="nextTab"></span><kbd></kbd></button>
+    <button id="toggle" disabled></button>
+    <p id="groupStatus" role="status"></p>
+    <hr>
+    <button id="connection"></button>
+  </div>
+  <main id="feed">
+    <section id="empty">
+      <img src="fi.png" alt="" width="52" height="52">
+      <h1 data-text="welcome"></h1>
+      <p id="intro"></p>
+      <div id="suggestions">
+        <button data-text="summarize"></button>
+        <button data-text="explain"></button>
+        <button data-text="find"></button>
+      </div>
+    </section>
+    <form id="pair" hidden>
+      <h2 data-text="connect"></h2>
+      <p data-text="pairHow"></p>
+      <input type="password" autocomplete="off" id="code" data-label="code" required maxlength="75">
+      <button class="primary" data-text="connect"></button>
+    </form>
+    <button id="older" data-text="older" hidden></button>
+    <div id="messages" role="log" aria-live="polite"></div>
+    <div id="draft" dir="auto"></div>
+    <div id="activity" role="status"></div>
+    <section id="review" hidden>
+      <p dir="auto"></p>
+      <button id="approve" class="primary" data-text="approve"></button>
+      <button id="decline" data-text="dismiss"></button>
+    </section>
+  </main>
+  <aside id="alert" role="status" hidden></aside>
+  <button id="check" data-text="check" hidden></button>
+  <button id="allow" data-text="allow" hidden></button>
+  <footer>
+    <form id="composer">
+      <div id="context">
+        <div id="chip"><span id="pageTitle" dir="auto"></span><button id="remove" type="button" data-label="remove">×</button></div>
+        <button id="attach" type="button" data-text="attach" hidden></button>
+      </div>
+      <textarea id="input" rows="2" maxlength="12000" data-label="ask" dir="auto"></textarea>
+      <div class="row">
+        <select id="mode" data-label="mode"></select>
+        <select id="workspace" data-label="workspace" hidden></select>
+        <button type="button" class="icon" id="stop" data-label="stop" hidden>■</button>
+        <button class="primary icon" id="send" data-label="send" disabled>↑</button>
+      </div>
+    </form>
+    <small id="privacy"></small>
+  </footer>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

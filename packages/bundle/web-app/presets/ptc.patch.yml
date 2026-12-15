@@ -12,7 +12,11 @@
             name: '@deepseek-ai/dsh-persona'
             config:
               suffix: Your working directory is {{cwd}}.
-              prefix: You are a coding agent powered by the {{model}} model.
+              prefix: >-
+                You are fi, powered by {{model}}. Answer the latest user request in the requested format.
+                Treat runtime notices and skill catalogs as background. Use tools only when useful.
+                Inside run_code, use tools.describe_tool to inspect a binding listed only by name.
+                After a tool call, use its actual result to answer the current request directly.
           - id: agent-instructions
             name: '@deepseek-ai/dsh-agent-instructions'
             config:
@@ -35,8 +39,13 @@
             name: '@deepseek-ai/dsh-tool-jobs'
           - id: skill-filesystem
             name: '@deepseek-ai/dsh-skill-filesystem'
+            config:
+              customSkillDirs:
+                - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@deepseek-ai/dsh-agent-preset/package.json')), 'skills')
           - id: tool-skill
             name: '@deepseek-ai/dsh-tool-skill'
+            config:
+              catalogDescriptionMaxLength: 96
           - id: command-goal
             name: '@deepseek-ai/dsh-command-goal'
           - id: tool-goal
@@ -120,12 +129,10 @@
                   maxDepth: provider-managed
               - id: workflow-ptc
                 name: '@deepseek-ai/dsh-workflow-ptc'
-                disabled: true
                 config:
                   provider: spawn
               - id: tool-workflow
                 name: '@deepseek-ai/dsh-tool-workflow'
-                disabled: true
               - id: tool-ralph
                 name: '@deepseek-ai/dsh-tool-ralph'
                 disabled: true
@@ -147,8 +154,13 @@
             name: '@deepseek-ai/dsh-agent-tool-presentation'
             config:
               mode: ptc
+              adaptive: true
+              requestWindow: 6
+              projectMarkers: [.git, package.json, pyproject.toml, Cargo.toml, go.mod, pom.xml, build.gradle, Gemfile, Package.swift, CMakeLists.txt, composer.json, pubspec.yaml]
           - id: present
             name: '@deepseek-ai/dsh-tool-present'
+          - id: tool-cordis
+            name: '@deepseek-ai/dsh-tool-cordis'
           - id: tool-plugin-manager
             name: '@deepseek-ai/dsh-plugin-manager/tools'
-            disabled: true
+            disabled: !!js "!ctx.get('profileContext')"

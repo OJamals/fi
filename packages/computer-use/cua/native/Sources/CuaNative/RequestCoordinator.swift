@@ -24,6 +24,12 @@ struct AXReadDelivery {
 
 @MainActor final class RequestCoordinator {
     private let configuration: HelperConfiguration
+    private var hasFeedback = false
+    private func indicate(_ target: ActivityTarget, pointer: PointerTarget? = nil) {
+        guard !stopping else { return }
+        hasFeedback = true
+        scheduler.feedback.show(target, owner: connectionID, input: pointer)
+    }
     private let cancellation: CancellationLatch
     private let worker: AXWorker
     private let capture: WindowCapture
@@ -178,6 +184,11 @@ struct AXReadDelivery {
                         await wait()
                         try await admit()
                     }
+                    switch request.method {
+                    case "getState", "screenshot", "show", "activate", "paste", "typeText", "pressKey", "sendKeyEvent", "selectText":
+                        if let target = await self.worker.feedbackTarget(params, result: result) { self.indicate(target) }
+                    default: break
+                    }
                 }
                 if let failure = control.failure { throw failure }
                 response = .object(["id": requestID, "result": result])
@@ -323,8 +334,9 @@ struct AXReadDelivery {
             let limit = try params.integer("maxAppMatches", in: 1...1000)
             let cancellation = self.cancellation
             result = try await OperationPrepare.execute(sendPrepare: send) {
-                .array(try ApplicationDiscovery.applications(matching: query, exact: false, limit: limit,
-                                                             cancellation: cancellation).map { $0.json(catalog: catalog) })
+                let apps = try ApplicationDiscovery.applications(matching: query, exact: false, limit: limit,
+                                                                  cancellation: cancellation)
+                return .array(try ApplicationDiscovery.rows(for: apps, catalog: catalog, cancellation: cancellation))
             }
         } else {
             var installed: InstalledApplication?
@@ -336,7 +348,8 @@ struct AXReadDelivery {
                 }
             }
             trace?.mark("worker.begin")
-            let outcome = try await worker.execute(request.method, deadline: deadline, params: params, catalog: catalog, installed: installed, trace: trace, keyboardActivity: keyboardActivity, pointerDown: pointerDown, sendPrepare: send)
+            let outcome = try await worker.execute(request.method, deadline: deadline, params: params, catalog: catalog, installed: installed, trace: trace, keyboardActivity: keyboardActivity, pointerDown: pointerDown, sendPrepare: send,
+                feedback: { [weak self] target, pointer in self?.indicate(target, pointer: pointer) })
             trace?.mark("worker.end")
             switch outcome {
             case .result(let value):
@@ -423,6 +436,7 @@ struct AXReadDelivery {
     private func shutdown() {
         guard !stopping else { return }
         stopping = true
+        if hasFeedback { scheduler.feedback.dismiss(owner: connectionID) }
         permissions.closeGuide(owner: connectionID)
         cancellation.cancel()
         deadline?.cancel()

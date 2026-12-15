@@ -1,0 +1,11 @@
+version: 1
+scenario: urouter-completions
+profile: headless
+composition: urouter-completions
+recording: authored
+environment:
+  SNAPSHOT_GATEWAY_KEY: snapshot-key
+header:
+  class: urouter-completions
+  pin: true
+  toolSchemasSource: text-turn

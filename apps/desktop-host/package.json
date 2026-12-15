@@ -10,6 +10,11 @@
     "lib/index.js"
   ],
   "dependencies": {
+    "ws": "^8.22.1",
+    "zod": "^4.4.3",
+    "@deepseek-ai/dsh-api-session-controller": "workspace:*",
+    "@deepseek-ai/dsh-agent-default-model": "workspace:*",
+    "@deepseek-ai/dsh-llm": "workspace:*",
     "koffi": "^3.1.0",
     "@deepseek-ai/libreoffice-kit": "^0.1.1",
     "@deepseek-ai/cordis": "workspace:~",
@@ -27,6 +32,7 @@
     "@deepseek-ai/dsh-workspace": "workspace:*"
   },
   "devDependencies": {
+    "@types/ws": "^8.18.1",
     "@deepseek-ai/cordis-plugin-loader": "workspace:~",
     "@deepseek-ai/cordis-plugin-include": "workspace:~",
     "@deepseek-ai/dsh-skill": "workspace:*"

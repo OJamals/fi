@@ -348,11 +348,29 @@ export interface SessionRenameValue {
   readonly seq: number
 }
 
+/** A reviewed Git change set tied to one exact source log cut. */
+export interface SessionRewindPreview {
+  readonly token: string
+  readonly head: string
+  readonly paths: readonly string[]
+}
+
+/** Resubmit a durable human input with an optional review of Git changes. */
+export interface SessionRevision {
+  readonly messageSeq: number
+  /** Original or edited message text. Attachments come from the source log. */
+  readonly text: string
+  /** Only an explicit confirmation may mutate the checkout. */
+  readonly restoreToken?: string
+}
+
 /** Session fork request. */
 export interface SessionForkRequest {
   readonly sessionId: SessionId
   /** Exact inclusive source event seq; omission selects the latest completed-turn prefix. */
   readonly atSeq?: number
+  /** Mutually exclusive with an inclusive cut. */
+  readonly revision?: SessionRevision
 }
 
 /** Identity of a newly forked Session. */

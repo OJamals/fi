@@ -154,7 +154,9 @@ export type Config = PresetDefinition
 export interface Config {
   /** Deployment default when the caller omits a preset. */
   default: string
-  /** User-selected default; edited through Settings. */
+  /** Whether saved picker choices can override the deployment default for new sessions. */
+  allowSelectedDefault?: boolean
+  /** User-selected default, retained even if the deployment disables the picker. */
   selectedDefault: Volatile<string | undefined>
 }
 ```
@@ -167,7 +169,7 @@ export interface Config {
 
 - `inject`: `tools`
 - `refs`: [`ToolPresentationMode`](subsystems/tools.md)
-- `source`: [`packages/core/agent-tool-presentation/src/index.ts:38`](../packages/core/agent-tool-presentation/src/index.ts)
+- `source`: [`packages/core/agent-tool-presentation/src/index.ts:39`](../packages/core/agent-tool-presentation/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config. */
@@ -180,6 +182,12 @@ export interface Config {
    * composed for nothing.
    */
   mode: ToolPresentationMode
+  /** Show full SDK documentation for relevant tools and look up others on demand. */
+  adaptive?: boolean
+  /** Recent human requests used for SDK selection, including the current input. */
+  requestWindow?: number
+  /** Workspace entries that identify a code project, relative to the working directory. */
+  projectMarkers?: string[]
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-agent-tool-presentation -->
@@ -228,7 +236,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-api-session-controller`
 
 - `inject`: `agentDefaultModel` · `agents` · `attachments` · `fileUploads` · `fs` · `llm` · `sessions` · `sessionProjections` · `sessionQuery` · `typert` · `workspaceRegistry`
-- `source`: [`packages/api/session-controller/src/index.ts:81`](../packages/api/session-controller/src/index.ts)
+- `source`: [`packages/api/session-controller/src/index.ts:82`](../packages/api/session-controller/src/index.ts)
 
 ```ts config-catalog
 /** Session Controller deployment policy. */
@@ -2110,7 +2118,7 @@ export interface LspLocalServerConfig {
 ## `@deepseek-ai/dsh-mcp-client`
 
 - `inject`: `tools`
-- `source`: [`packages/mcp/mcp-client/src/index.ts:113`](../packages/mcp/mcp-client/src/index.ts)
+- `source`: [`packages/mcp/mcp-client/src/index.ts:115`](../packages/mcp/mcp-client/src/index.ts)
 
 ```ts config-catalog
 /** Configuration for one stdio or Streamable HTTP MCP server. */
@@ -4201,7 +4209,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tools`
 
 - `inject`: `systemPrompt`
-- `source`: [`packages/core/tools/src/index.ts:676`](../packages/core/tools/src/index.ts)
+- `source`: [`packages/core/tools/src/index.ts:679`](../packages/core/tools/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config: how the registered tools are presented to the model. */

@@ -92,8 +92,24 @@ export type WorkspaceRestoreResult =
    */
   | { kind: 'diverged' }
 
+/** Git files, commit and snapshot pair reviewed together before a chat rewind. */
+export interface WorkspaceRewind {
+  paths: string[]
+  head: string
+  token: string
+}
+
 /** Serves the summaries, file comparisons, and restores the recorder keeps for live Sessions. */
 export interface WorkspaceChanges {
+  /**
+   * Preview or apply the reverse Git patch for a contiguous series of recorded turns.
+   * @param sessionId - live recorder owner.
+   * @param turns - tool-bearing turns in order, beginning at the selected input.
+   * @param signal - cancellation before writing.
+   * @param expected - token from a prior preview. Omit to review without writing.
+   * @returns the plan, or undefined when no complete, matching interval is available.
+   */
+  rewind(sessionId: SessionId, turns: readonly number[], signal: AbortSignal, expected?: string): Promise<WorkspaceRewind | undefined>
   /**
    * The summary announced by one `workspace/changes` event.
    * @param sessionId - the Session that appended the event.

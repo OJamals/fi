@@ -1769,6 +1769,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the committed global settings without environment or header values.',
       },
       {
+        signature: 'async *watchMcp(revision: number, signal: AbortSignal): AsyncIterable<readonly McpConnectionView[]>',
+        description: 'Observe running profile clients and sessions matching the reviewed manual settings.',
+        parameters: [{ name: 'revision', description: 'registry revision displayed by the caller.' }, { name: 'signal', description: 'ends observation when the page closes.' }],
+        returns: 'complete snapshots until the registry changes or the caller disconnects.',
+      },
+      {
         signature: 'async importLocal( scope: ManagedPluginScope, path: string, revision: number, resolver: WorkspacePathResolver, ): Promise<ManagedPluginMutation>',
         description: 'Import one existing local plugin root after a bounded compatibility scan.',
         parameters: [{ name: 'scope', description: 'global or workspace document plane.' }, { name: 'path', description: 'existing local plugin directory.' }, { name: 'revision', description: 'expected document revision.' }, { name: 'resolver', description: 'workspace identity resolver.' }],
@@ -1890,6 +1896,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Read or change the user\'s MCP and local plugin choices on hosts with the registry enabled.',
         parameters: [{ name: 'request', description: 'one explicitly submitted management action.' }],
         returns: 'a redacted snapshot, or null when this profile disables the registry.',
+      },
+      {
+        signature: '@Remote({ mode: \'stream\' }) async *watchMcp(revision: number, signal: AbortSignal): AsyncIterable<readonly McpConnectionView[]>',
+        description: 'Stream the current MCP connections without exposing their credentials or launch settings.',
+        parameters: [{ name: 'revision', description: 'the manual server list currently displayed.' }, { name: 'signal', description: 'lifetime of the browser\'s status view.' }],
+        returns: 'the complete live connection list on every change.',
       },
       {
         signature: '@Remote async computerUse(request: ComputerUseRequest): Promise<ComputerUseSettings | null>',
@@ -2134,6 +2146,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'authorized bounded Session search results.',
       },
       {
+        signature: '@Remote(\'delete\') async delete(sessionId: SessionId): Promise<void>',
+        description: 'Permanently remove one chat from the application and notify all connected clients.',
+        parameters: [{ name: 'sessionId', description: 'chat selected in the sidebar.' }],
+      },
+      {
         signature: '@Remote(\'create\') create(request: SessionCreateRequest): Promise<SessionCreateValue>',
         description: 'Create or idempotently adopt one ordinary Session.',
         parameters: [{ name: 'request', description: 'requested identity, location, and Agent preset.' }],
@@ -2193,6 +2210,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Rename one Session after explicitly resuming it.',
         parameters: [{ name: 'request', description: 'Session identity and proposed title.' }],
         returns: 'the accepted title and durable event sequence.',
+      },
+      {
+        signature: '@Remote(\'rewindPreview\') rewindPreview(sessionId: SessionId, messageSeq: number, signal: AbortSignal): Promise<SessionRewindPreview | null>',
+        description: 'Preview the files that can be restored before a human message without editing the checkout.',
+        parameters: [{ name: 'sessionId', description: 'source chat.' }, { name: 'messageSeq', description: 'durable human input.' }, { name: 'signal', description: 'preview cancellation.' }],
+        returns: 'the reviewed Git interval, or null when unavailable.',
       },
       {
         signature: '@Remote(\'fork\') fork(request: SessionForkRequest): Promise<SessionForkValue>',
@@ -3486,9 +3509,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Tool registry and execution pipeline. Scoped registrations shadow globals; one visibility resolver feeds presentation, lookup, and dispatch.',
     methods: [
       {
-        signature: 'presentAs(mode: ToolPresentationMode): () => void',
+        signature: 'presentAs(mode: ToolPresentationMode, select?: SdkSelection): () => void',
         description: 'Present the calling scope\'s tools in `mode` instead of the deployment default. Nearest scope on the chain wins, so a preset\'s standing declaration covers every agent joined under it.\n\nScoped only, and one declaration per scope: this is how an agent preset composes PTC mode agents beside native ones in the same process, and a process-global override would be the `mode` config field instead.',
-        parameters: [{ name: 'mode', description: 'the presentation the covered agents\' models see.' }],
+        parameters: [{ name: 'mode', description: 'the presentation the covered agents\' models see.' }, { name: 'select', description: 'optional per-request SDK documentation selection. Other visible bindings stay listed by name.' }],
         returns: 'the exact disposer that restores the deployment default.',
       },
       {
@@ -3774,6 +3797,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Serves the summaries, file comparisons, and restores the recorder keeps for live Sessions.',
     methods: [
       {
+        signature: 'rewind(sessionId: SessionId, turns: readonly number[], signal: AbortSignal, expected?: string): Promise<WorkspaceRewind | undefined>',
+        description: 'Preview or apply the reverse Git patch for a contiguous series of recorded turns.',
+        parameters: [{ name: 'sessionId', description: 'live recorder owner.' }, { name: 'turns', description: 'tool-bearing turns in order, beginning at the selected input.' }, { name: 'signal', description: 'cancellation before writing.' }, { name: 'expected', description: 'token from a prior preview. Omit to review without writing.' }],
+        returns: 'the plan, or undefined when no complete, matching interval is available.',
+      },
+      {
         signature: 'summary(sessionId: SessionId, seq: number): WorkspaceChangesSummary | undefined',
         description: 'The summary announced by one `workspace/changes` event.',
         parameters: [{ name: 'sessionId', description: 'the Session that appended the event.' }, { name: 'seq', description: 'the event\'s sequence number.' }],
@@ -3966,6 +3995,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Move one workspace within the durable display order, DOM-insertBefore-like. With an anchor it lands before that workspace; without one it appends.',
         parameters: [{ name: 'id', description: 'Workspace to move.' }, { name: 'beforeId', description: 'Workspace anchor; omitted appends.' }],
         returns: 'the complete committed workspace order.',
+      },
+      {
+        signature: 'deleteSession(sessionId: SessionId): Promise<void>',
+        description: 'Remove a chat from every workspace view and stop its work. Session generations stay intact.',
+        parameters: [{ name: 'sessionId', description: 'ordinary chat to remove.' }],
+        returns: 'after the removal is durable and activity owners have received stop requests.',
       },
       {
         signature: 'archiveSession(sessionId: SessionId, options: ArchiveSessionOptions = {}): Promise<void>',
@@ -4450,6 +4485,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'Durable task set changed; clients refetch global task and Session-active catalogs.',
     description: 'Durable task set changed; clients refetch global task and Session-active catalogs.',
     parameters: [],
+  },
+  {
+    name: 'session-query/exclude',
+    mode: 'bail',
+    signature: '\'session-query/exclude\'(sessionId: SessionId): true | undefined',
+    summary: 'Exclude a removed Session from discovery, indexed search and direct reads.',
+    description: 'Exclude a removed Session from discovery, indexed search and direct reads.',
+    parameters: [{ name: 'sessionId', description: 'candidate Session identity.' }],
   },
   {
     name: 'session-telemetry/record',
@@ -5765,7 +5808,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'IntegrationSettings',
-    declaration: 'export interface IntegrationSettings {\n    readonly test?: {\n        readonly serverName: string;\n        readonly result: number | \'access\' | \'timeout\' | \'failed\';\n    };\n    readonly revision: number;\n    readonly plugins: readonly ManagedPlugin[];\n    readonly servers: readonly {\n        readonly server: ManualServer;\n        readonly keys: readonly string[];\n        readonly enabled: boolean;\n    }[];\n}',
+    declaration: 'export interface IntegrationSettings {\n    readonly test?: {\n        readonly serverName: string;\n        readonly result: number | \'access\' | \'timeout\' | \'failed\';\n        readonly tools?: readonly string[];\n    };\n    readonly revision: number;\n    readonly plugins: readonly ManagedPlugin[];\n    readonly servers: readonly {\n        readonly server: ManualServer;\n        readonly keys: readonly string[];\n        readonly enabled: boolean;\n    }[];\n}',
   },
   {
     name: 'InternalScheduleError',
@@ -6130,6 +6173,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ManualServer',
     declaration: 'export type ManualServer = ServerSettings & ({\n    readonly transport: \'stdio\';\n    readonly command: string;\n    readonly args: readonly string[];\n    readonly cwd: string;\n} | {\n    readonly transport: \'streamable-http\';\n    readonly url: string;\n});',
+  },
+  {
+    name: 'McpConnectionView',
+    declaration: 'export interface McpConnectionView {\n    readonly profile: boolean;\n    readonly serverName: string;\n    readonly transport: ManualServer[\'transport\'];\n    readonly toolLoading: ManualServer[\'toolLoading\'];\n    readonly state: \'connecting\' | \'connected\' | \'reconnecting\' | \'disconnected\';\n    readonly tools: readonly string[];\n}',
   },
   {
     name: 'McpResourceProvider',
@@ -6916,6 +6963,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ScopeKey = object;',
   },
   {
+    name: 'SdkSelection',
+    declaration: 'export type SdkSelection = (agent: Agent | undefined, names: readonly string[]) => ReadonlySet<string>;',
+  },
+  {
     name: 'SearchFileMatches',
     declaration: 'export interface SearchFileMatches {\n    path: string;\n    matches: SearchLineMatch[];\n}',
   },
@@ -7129,7 +7180,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionForkRequest',
-    declaration: 'export interface SessionForkRequest {\n    readonly sessionId: SessionId;\n    readonly atSeq?: number;\n}',
+    declaration: 'export interface SessionForkRequest {\n    readonly sessionId: SessionId;\n    readonly atSeq?: number;\n    readonly revision?: SessionRevision;\n}',
   },
   {
     name: 'SessionForkSource',
@@ -7346,6 +7397,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionResultRange',
     declaration: 'export interface SessionResultRange {\n    from?: number;\n    to?: number;\n}',
+  },
+  {
+    name: 'SessionRevision',
+    declaration: 'export interface SessionRevision {\n    readonly messageSeq: number;\n    readonly text: string;\n    readonly restoreToken?: string;\n}',
+  },
+  {
+    name: 'SessionRewindPreview',
+    declaration: 'export interface SessionRewindPreview {\n    readonly token: string;\n    readonly head: string;\n    readonly paths: readonly string[];\n}',
   },
   {
     name: 'SessionSearchCursor',
@@ -8225,7 +8284,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolRuntime',
-    declaration: 'export class ToolRuntime extends Service {\n    static inject;\n    static Config: z<Config>;\n    readonly [TOOL_RUNTIME_SCHEDULER]: ToolRuntimeScheduler;\n    constructor(ctx: Context, config: Config = {});\n    presentAs(mode: ToolPresentationMode): () => void;\n    register(definition: ToolDefinition): () => void;\n    restrict(filter: ToolRestriction): () => void;\n    guard(guard: ToolGuard): () => void;\n    get(name: string, scope?: ScopeKey): ToolDefinition | undefined;\n    schemas(scope?: ScopeKey): ToolSchema[];\n    executionMode(exec: ToolExecutionInput): ToolExecutionMode;\n    async execute(exec: ToolExecutionInput): Promise<ToolExecutionResult>;\n}',
+    declaration: 'export class ToolRuntime extends Service {\n    static inject;\n    static Config: z<Config>;\n    readonly [TOOL_RUNTIME_SCHEDULER]: ToolRuntimeScheduler;\n    constructor(ctx: Context, config: Config = {});\n    presentAs(mode: ToolPresentationMode, select?: SdkSelection): () => void;\n    register(definition: ToolDefinition): () => void;\n    restrict(filter: ToolRestriction): () => void;\n    guard(guard: ToolGuard): () => void;\n    get(name: string, scope?: ScopeKey): ToolDefinition | undefined;\n    schemas(scope?: ScopeKey): ToolSchema[];\n    executionMode(exec: ToolExecutionInput): ToolExecutionMode;\n    async execute(exec: ToolExecutionInput): Promise<ToolExecutionResult>;\n}',
   },
   {
     name: 'ToolRuntimeScheduler',
@@ -8690,6 +8749,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WorkspaceRestoreSide',
     declaration: 'export type WorkspaceRestoreSide = \'before\' | \'after\';',
+  },
+  {
+    name: 'WorkspaceRewind',
+    declaration: 'export interface WorkspaceRewind {\n    paths: string[];\n    head: string;\n    token: string;\n}',
   },
   {
     name: 'WorkspaceUnarchiveSessionRequest',

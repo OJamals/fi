@@ -1,5 +1,6 @@
 /** Shared CUA tool execution, application consent, and object-runtime integration. */
 import { join } from 'node:path'
+import { createHash } from 'node:crypto'
 import { Buffer } from 'node:buffer'
 import { tmpdir } from 'node:os'
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
@@ -7,7 +8,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ComputerUseProviderName } from '@deepseek-ai/dsh-computer-use/brand'
-import { admitEncodedImages, requestImageDimensions } from '@deepseek-ai/dsh-attachment'
+import { requestImageDimensions } from '@deepseek-ai/dsh-attachment'
 import type { ImageAttachmentRef, ImageRequestTarget } from '@deepseek-ai/dsh-attachment'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
@@ -19,7 +20,7 @@ import { CuaPermissionStore } from './permission-store.ts'
 import { ApplicationAuthorizationResult, installCuaAccess } from './access.ts'
 import type { CuaSystemPermission } from './access-types.ts'
 import type { CuaAppHandle, CuaOperation, CuaStartupCapabilities } from './types.ts'
-import { AppResult, NativeScreenshotResult, Request, SystemInputRequest, ScreenshotResult } from './protocol.ts'
+import { AppResult, DecodedScreenshotResult, Request, SystemInputRequest, ScreenshotResult } from './protocol.ts'
 import { CuaConfigFields, type CuaScreenshotTargetConfig } from './config.ts'
 import { CuaCoordinates } from './coordinates.ts'
 import { observeNativeWindows } from './native-observation.ts'
@@ -115,10 +116,29 @@ function callerCancelled(error: NativeError): Error {
   return cancelled
 }
 
+const observations = ['windows', 'state', 'changes'] as const
+const observedCall = z.object({ method: z.string(), params: z.unknown(), observe: z.enum(observations) }).strict()
+type Observation = typeof observations[number]
+const observedActions = new Set(['show', 'invoke', 'performAction', 'click', 'mouseMove', 'drag', 'scroll',
+  'setValue', 'selectText', 'typeText', 'paste', 'pressKey'])
+
+/** Validate both halves before the first effect. Observations never change the native request schema. */
+function parseCall(schema: z.ZodType<CuaOperation>, args: unknown): { request: CuaOperation; observe?: Observation } {
+  if (!args || typeof args !== 'object' || !('observe' in args)) return { request: parseRequest(schema, args) }
+  const { observe, ...operation } = parseRequest(observedCall, args)
+  const request = parseRequest(schema, operation)
+  if (request.method === 'getApp' && observe === 'windows') return { request, observe }
+  if (request.method === 'screenshot' && observe === 'changes') return { request, observe }
+  if (observe !== 'windows' && observedActions.has(request.method) && 'windowId' in request.params
+    && request.params.windowId !== undefined) return { request, observe }
+  throw new ToolArgsError(['observe requires getApp with windows, screenshot with changes or a window action with state or changes'])
+}
+
 interface CuaExecution extends ToolExecution {
   agent: Agent
   nativeClient: NativeClient
   coordinates: CuaCoordinates
+  observe?: Observation | undefined
 }
 
 const nativeDiscoveryRows = z.array(z.record(z.string(), z.json()))
@@ -128,7 +148,9 @@ type ScreenshotValue = z.infer<typeof ScreenshotResult> & { attachment: { [K in 
 
 /** Native values stay available to programs; only metadata and the stored image enter model content. */
 function renderResult(args: unknown, value: JsonValue): ContentBlock[] {
-  if ((args as CuaOperation).method !== 'screenshot') return [{ type: 'text', text: JSON.stringify(value) }]
+  if ((args as CuaOperation).method !== 'screenshot' || !value || typeof value !== 'object' || !('attachment' in value)) {
+    return [{ type: 'text', text: JSON.stringify(value) }]
+  }
   const { data: _data, mimeType: _mimeType, attachment, ...metadata } = value as ScreenshotValue
   return [{ type: 'text', text: JSON.stringify(metadata) }, { type: 'image', attachment }]
 }
@@ -152,7 +174,7 @@ async function screenshotStore(ctx: Context, execution: Readonly<CuaExecution>,
     throw new NativeError('MODEL_DOES_NOT_SUPPORT_IMAGES', `CUA screenshots require model "${model}" to declare image input`)
   }
   const pricing = llm.imageRequestPricing(provider, model)
-  return { attachments, target: (image: ImageAttachmentRef): ImageRequestTarget => {
+  return { attachments, provider, model, target: (image: ImageAttachmentRef): ImageRequestTarget => {
     const route = pricing?.target?.(image)
     if (!configured && route) return route
     if (!configured) return { width: image.width, height: image.height, maxBytes: configMaxBytes }
@@ -316,11 +338,21 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
               : params
       const requestNative = () => submit(execution, method, nativeParams, signal)
       if (method === 'screenshot') {
-        const { attachments, target } = await screenshotStore(ctx, execution, config.screenshotTarget, config.maxResponseBytes)
+        const { attachments, target, provider, model } = await screenshotStore(
+          ctx, execution, config.screenshotTarget, config.maxResponseBytes)
         const reply = await requestNative()
-        const screenshot = NativeScreenshotResult.parse(reply)
+        const screenshot = DecodedScreenshotResult.parse(reply)
         if (screenshot.windowId !== parsedParams.windowId) throw new NativeError('NATIVE_PROTOCOL', 'Native screenshot belongs to another window')
         signal.throwIfAborted()
+        const appHandle = parsedParams.appHandle as CuaAppHandle
+        const { windowId, bounds, pixelWidth, pixelHeight, coordinateSpace } = screenshot
+        const digest = createHash('sha256').update(JSON.stringify([provider, model, bounds, pixelWidth, pixelHeight, coordinateSpace]))
+          .update(screenshot.data).digest('hex')
+        if (execution.observe === 'changes') {
+          const previous = execution.coordinates.unchanged(appHandle, windowId, digest)
+          if (previous) return { unchanged: true, windowId, bounds, pixelWidth: previous.width, pixelHeight: previous.height,
+            coordinateSpace: 'screenshot-pixels' }
+        }
         const stage = async <T>(name: string, operation: () => Promise<T>): Promise<T> => {
           try { return await operation() } catch (error) {
             signal.throwIfAborted()
@@ -332,7 +364,7 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
               + `${summary}${cause} No screenshot was delivered; capture fresh state before using image coordinates.`, { cause: error })
           }
         }
-        const refs = await stage('image admission', () => admitEncodedImages(attachments, [{ data: screenshot.data, mediaType: screenshot.mimeType }]))
+        const refs = await stage('image admission', () => attachments.saveImages([{ data: screenshot.data, mediaType: screenshot.mimeType }]))
         signal.throwIfAborted()
         let attachment = refs[0] as ImageAttachmentRef
         const original = attachment.originalDimensions ?? attachment
@@ -345,8 +377,8 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
           attachment = await stage('image storage', () => attachments.saveImage({ data: image.data, mediaType: image.mediaType }))
           signal.throwIfAborted()
         }
-        execution.coordinates.screenshot(parsedParams.appHandle as CuaAppHandle, screenshot.windowId, screenshot.bounds, image)
-        return { ...screenshot, mimeType: image.mediaType, data: Buffer.from(image.data).toString('base64'),
+        execution.coordinates.screenshot(appHandle, windowId, bounds, image, digest)
+        return { ...screenshot, mimeType: image.mediaType, data: Buffer.from(image.data.buffer, image.data.byteOffset, image.data.byteLength).toString('base64'),
           pixelWidth: image.width, pixelHeight: image.height, coordinateSpace: 'screenshot-pixels', attachment }
       }
       const result = method === 'paste'
@@ -397,6 +429,10 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
         type: 'object', required: ['method', 'params'], additionalProperties: false,
         properties: {
           method: { type: 'string', enum: [...backend.capabilities.methods] },
+          observe: {
+            type: 'string', enum: [...observations],
+            description: 'getApp: windows lists approved windows. For a single window action with windowId, state returns a fresh accessibility tree and changes requests its diff. Excludes held input. screenshot with changes omits identical images.',
+          },
           params: {
             type: 'object', additionalProperties: true,
             description: [
@@ -413,7 +449,7 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
       },
       output: { schema: {}, render: renderResult },
       async execute(args, execution) {
-        const request = parseRequest(requestSchema, args)
+        const { request, observe } = parseCall(requestSchema, args)
         const agent = executionAgent(execution)
         execution.signal.throwIfAborted()
         lifetime.signal.throwIfAborted()
@@ -450,10 +486,28 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
             ? undefined : systemInputControl?.resolve(agent, 'useSystemInput' in request.params && request.params.useSystemInput === true)
           if (route?.prepare) coordinates.parameters(request)
           const dispatch = async (signal: AbortSignal) => {
-            const scoped = { ...execution, agent, signal, nativeClient, coordinates }
+            const scoped = { ...execution, agent, signal, nativeClient, coordinates, observe }
             const result = await callNative(request, scoped, route?.useSystemInput)
             signal.throwIfAborted()
-            return result
+            if (!observe || request.method === 'screenshot') return result
+            try {
+              if (request.method === 'getApp') {
+                const { appHandle } = AppResult.parse(result)
+                const observation = await access.run(nativeClient, appHandle, signal,
+                  approved => callNative({ method: 'listWindows', params: { appHandle } }, { ...scoped, signal: approved }))
+                return { result, observation }
+              }
+              if ('windowId' in request.params && request.params.windowId !== undefined) {
+                const { appHandle, windowId } = request.params
+                const observation = await callNative({ method: 'getState', params: { appHandle, windowId, showDiff: observe === 'changes' } }, scoped)
+                return { result, observation }
+              }
+              return result
+            } catch (error) {
+              signal.throwIfAborted()
+              // Reporting the entire operation as failed here could cause duplicate user input.
+              return { result, observationError: error instanceof NativeError ? error.code : 'OBSERVATION_FAILED' }
+            }
           }
           const result = 'appHandle' in request.params
             ? access.run(nativeClient, request.params.appHandle as CuaAppHandle, signal, dispatch, route?.prepare)
@@ -477,8 +531,9 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
     yield ctx.systemPrompt.section({
       name: 'computer-use:cua', order: ctx.systemPrompt.getSectionOrder('TOOL_COMPUTER_USE'),
       text: ({ scope }) => ctx.tools.get('cua', scope) === undefined ? '' : [
-        'Use cua with {method, params}. Inspect getCapabilities first. Discover with listApps or findApps, then select with getApp using the returned identity or id. Respect denials. Never bypass consent.',
-        'Use appHandle with listWindows and getState. Prefer accessibility actions using fresh snapshot and element ids. Read state after every change. Use screenshot pixels only with a fresh capture of that window.',
+        'Use cua with {method, params, observe?}. Check getCapabilities once. Use findApps then getApp with observe:"windows". Respect denials. Never bypass consent.',
+        'Prefer getState with showDiff:true and fresh element ids. Use observe:"changes" on window actions and repeat screenshots. On observationError, read fresh state without repeating input. Use only fresh coordinates.',
+        'In Chrome with fi Tabs, use New fi tab (default Cmd+Shift+Y on Mac, Ctrl+Shift+Y elsewhere) or Next fi tab (Alt+Shift+Y) in this window. You may use existing tabs. Leave their groups unchanged unless asked.',
         'Avoid changing focus unless needed. Release every held key or mouse button before ending the turn. Do not retry input after an ambiguous result.',
         systemInput ? 'Only request useSystemInput when app-directed input cannot complete the task. It may move the user’s pointer or send real keystrokes.' : '',
       ].filter(Boolean).join(' '),

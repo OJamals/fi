@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-在 Web 中选择 Agent preset 和新任务默认值，查看各模式的说明与声明的配置。创建与修改引导至创造模式。
+自定义网页端配置可启用 `ui-agent-preset` 并将 `agent-preset-registry.config.allowSelectedDefault` 设为 `true`，以选择 Agent 预设、查看配置并更改新会话默认值。默认网页端和桌面端会自动选择工具，因此停用此插件。
 
 ## 目录
 

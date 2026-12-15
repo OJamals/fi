@@ -5,6 +5,9 @@
 /fi-desktop:
   en: ee5a1dd8f441ab47
   zh: 51e09c251b917057
+/fi-desktop/chrome-side-panel:
+  en: 15ad48f49816b0a0
+  zh: da2ea5ec08d2514c
 /fi-desktop/terminal-command:
   en: 20c575b23d2456fe
   zh: a411ceeae5e5fdbe
@@ -39,11 +42,11 @@
   en: 4b3bff5777f87b4f
   zh: 4a3a560077c42651
 /fi-desktop/package/runtime-file-selection:
-  en: d983ee9d48cded4d
-  zh: 0b98bfb948bd7468
+  en: f002b501010f2a5d
+  zh: c0b1ec289ec2e094
 /fi-desktop/package/publish-updates:
-  en: f76e01dd3bcb860c
-  zh: 231abc3460d51d3f
+  en: c060efc026383189
+  zh: 82a804f1fa6aa0d5
 /fi-desktop/package/upload-updates:
   en: 47edea187cdc5296
   zh: 24c59c754728cdce
@@ -51,8 +54,8 @@
   en: 8466992496339480
   zh: 7ea0ac5fbda9e2a0
 /fi-desktop/package/unsigned-macos-test-build:
-  en: 33bf78addab87c00
-  zh: bcf7930ec6738c4c
+  en: 25585a17444bd68b
+  zh: 6bed7204f7c0259a
 /fi-desktop/package/windows-installer-interface:
   en: 5087d5f352f30fa9
   zh: ed4591b490a3dc4e

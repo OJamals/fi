@@ -58,6 +58,7 @@ function renderSubagent(
     resetLimit: vi.fn(),
     toggleEnabled: vi.fn(),
     toggleModel: vi.fn(),
+    setAvailableModels: vi.fn(),
     retryCatalog: vi.fn(),
     selectDefault: vi.fn(),
     save: vi.fn(),
@@ -108,34 +109,41 @@ describe('Subagent model selection fields', () => {
     const picker = screen.getByRole('button', { name: `${en.subagentDefaultModel} legacy/old` })
     expect(screen.getByText(en.subagentModelSelectionUnavailable)).toBeTruthy()
     fireEvent.click(picker)
-    const menu = within(screen.getByRole('menu'))
+    const menu = within(screen.getByRole('group', { name: en.subagentDefaultModel }))
+    const search = menu.getByRole('searchbox')
+    expect(document.activeElement).toBe(search)
+    fireEvent.change(search, { target: { value: 'absent' } })
+    expect(menu.getByText(en.modelNoMatch)).toBeTruthy()
+    fireEvent.change(search, { target: { value: 'ALPHA fast' } })
+    expect(menu.queryByText('old')).toBeNull()
+    fireEvent.change(search, { target: { value: '' } })
     expect(menu.getByText('Alpha API')).toBeTruthy()
     expect(menu.getByText(en.subagentModelSelectionUnavailableGroup)).toBeTruthy()
-    expect(menu.getByRole('menuitem', { name: 'Fast · Alpha API' })).toBeTruthy()
-    fireEvent.click(menu.getByRole('menuitem', { name: 'legacy/old' }))
+    expect(menu.getByRole('button', { name: 'Fast alpha/fast' })).toBeTruthy()
+    fireEvent.click(menu.getByRole('button', { name: 'old legacy/old' }))
     expect(actions.selectDefault).not.toHaveBeenCalled()
-    expect(screen.queryByRole('menu')).toBeNull()
+    expect(screen.queryByRole('group', { name: en.subagentDefaultModel })).toBeNull()
 
     fireEvent.click(picker)
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Fast · Alpha API' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Fast alpha/fast' }))
     act(() => { models.set({ ...models.getSnapshot(), defaultKey: 'alpha\0fast' }) })
     expect(screen.getByRole('button', { name: `${en.subagentDefaultModel} Fast · Alpha API` })).toBe(picker)
     expect(screen.queryByText(en.subagentModelSelectionUnavailable)).toBeNull()
     fireEvent.click(picker)
-    fireEvent.click(screen.getByRole('menuitem', { name: en.subagentDefaultModelInherit }))
+    fireEvent.click(screen.getByRole('button', { name: en.subagentDefaultModelInherit }))
     expect(actions.selectDefault.mock.calls).toEqual([['alpha\0fast'], [undefined]])
   })
 
-  it('closes the default model menu when write access changes', () => {
+  it('closes the default model list when write access changes', () => {
     const { models } = renderSubagent()
     const picker = screen.getByLabelText(en.subagentDefaultModel)
     fireEvent.click(picker)
-    expect(screen.getByRole('menu')).toBeTruthy()
-    fireEvent.keyDown(screen.getByRole('menuitem'), { key: 'Escape' })
-    expect(screen.queryByRole('menu')).toBeNull()
+    expect(screen.getByRole('group', { name: en.subagentDefaultModel })).toBeTruthy()
+    fireEvent.keyDown(screen.getByRole('searchbox'), { key: 'Escape' })
+    expect(screen.queryByRole('group', { name: en.subagentDefaultModel })).toBeNull()
     fireEvent.click(picker)
     act(() => { models.set({ ...models.getSnapshot(), writable: false }) })
-    expect(screen.queryByRole('menu')).toBeNull()
+    expect(screen.queryByRole('group', { name: en.subagentDefaultModel })).toBeNull()
     act(() => { models.set({ ...models.getSnapshot(), writable: true }) })
     expect(picker.getAttribute('aria-expanded')).toBe('false')
   })
@@ -168,7 +176,13 @@ describe('Subagent model selection fields', () => {
 
     expect(screen.getByRole('switch').getAttribute('aria-checked')).toBe('true')
     expect(screen.getByText('Alpha API', { exact: true })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: en.selectAvailable }))
+    expect(actions.setAvailableModels).toHaveBeenCalledWith(true)
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'alpha/fast' } })
+    expect(screen.getAllByRole('checkbox')).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: en.selectAvailable })).toBeNull()
     fireEvent.click(screen.getByRole('checkbox', { name: /Fast/ }))
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } })
     fireEvent.click(screen.getByRole('checkbox', { name: /Deep/ }))
     expect(actions.toggleModel).toHaveBeenCalledWith('alpha\0fast')
     expect(actions.toggleModel).toHaveBeenCalledWith('alpha\0deep')

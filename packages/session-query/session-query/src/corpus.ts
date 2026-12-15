@@ -65,9 +65,11 @@ export class SessionCorpus {
     signal?.throwIfAborted()
     const records = new Map<SessionId, SessionRecord>()
     for (const header of persisted) {
+      if (this._ctx.bail('session-query/exclude', header.id)) continue
       records.set(header.id, { header: structuredClone(header), live: false, persisted: true })
     }
     for (const session of this._ctx.sessions.list()) {
+      if (this._ctx.bail('session-query/exclude', session.id)) continue
       const durable = records.get(session.id)
       if (durable !== undefined) assertSessionHeadersCompatible(session.header, durable.header)
       records.set(session.id, {
@@ -90,6 +92,7 @@ export class SessionCorpus {
    */
   async load(sessionId: SessionId, signal?: AbortSignal): Promise<LogicalSession> {
     signal?.throwIfAborted()
+    if (this._ctx.bail('session-query/exclude', sessionId)) throw notFound(sessionId)
     const live = this._ctx.sessions.get(sessionId)
     if (live !== undefined) {
       const snapshot = snapshotLive(live)
@@ -139,6 +142,10 @@ export class SessionCorpus {
     const resolved = new Map<SessionId, LogicalProjectionResult<Value>>()
     const unresolved: SessionId[] = []
     for (const id of ids) {
+      if (this._ctx.bail('session-query/exclude', id)) {
+        resolved.set(id, { sessionId: id, status: 'rejected', reason: notFound(id) })
+        continue
+      }
       const session = this._ctx.sessions.get(id)
       if (session === undefined) {
         unresolved.push(id)

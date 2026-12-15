@@ -1,7 +1,7 @@
 import { defineConfig } from 'tsdown'
 
-/** Replace obsolete platform chunks while preserving TypeScript output. */
-export default defineConfig({
+/** Only the Host build replaces the native provider's platform chunks. */
+export default defineConfig(({ env }) => env?.DSH_BUILD_FACE === 'client' ? [] : [{
   entry: ['lib/types/index.js'],
   outDir: 'lib',
   format: ['esm'],
@@ -10,4 +10,4 @@ export default defineConfig({
   fixedExtension: false,
   dts: false,
   clean: ['lib/*.js'],
-})
+}])

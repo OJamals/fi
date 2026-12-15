@@ -674,7 +674,9 @@ it('keeps a manual server off until enabled and loads it only for newly composed
     const test = { action: 'test', serverName: 'fixture', revision: 1 } as const
     const [one, two] = await Promise.all([service.integrations(test), service.integrations(test)])
     expect(one).toBe(two)
-    expect(one.test).toEqual({ serverName: 'fixture', result: 6 })
+    expect(one.test).toEqual({
+      serverName: 'fixture', result: 6, tools: ['add', 'admin.reset', 'crash', 'fail', 'greet', 'image'],
+    })
     expect(one.servers[0]?.enabled).toBe(false)
     await expect(service.integrations({ ...test, revision: 0 })).rejects.toThrow('revision conflict')
     await expect(service.integrations({ ...test, serverName: 'absent' })).rejects.toThrow('Unknown MCP server')

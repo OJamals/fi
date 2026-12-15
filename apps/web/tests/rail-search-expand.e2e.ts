@@ -16,9 +16,6 @@ import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import { launchWebScaffold, watchConsole, type WebScaffold } from './scaffold.ts'
 import { newEnglishPage, saveFailureShot } from './support.ts'
 
-/** WorkspaceBrowser's rail-search focus delay (EXPAND_SLIDE_MS) plus flush headroom. */
-const FOCUS_SETTLE_MS = 600
-
 describe('web e2e: rail search click survives its own document-level bubble', () => {
   let scaffold: WebScaffold
   let browser: Browser
@@ -56,7 +53,7 @@ describe('web e2e: rail search click survives its own document-level bubble', ()
     const input = page.getByPlaceholder('Search session names')
     await expect.poll(
       async () => input.evaluate(el => document.activeElement === el),
-      { timeout: FOCUS_SETTLE_MS + 10_000 },
+      { timeout: 10_000 },
     ).toBe(true)
 
     // The guard ends with the gesture: a genuine outside click on an empty

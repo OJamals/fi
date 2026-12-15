@@ -25,6 +25,7 @@ import { syncTools } from './tools.ts'
 import { McpToolLoader } from './tool-loading.ts'
 import type { AdvertisedTool, ToolBridgeOptions, ToolDisposers } from './tools.ts'
 import type { Config } from './index.ts'
+import type { ConnectionStatus } from './status.ts'
 
 /** Automatic reconnect policy for one MCP server connection. */
 export interface ReconnectConfig {
@@ -125,9 +126,12 @@ export interface ConnectionHandle extends ServerContext {
  * @param ctx - Cordis context providing the `tools` registry and logger.
  * @param config - Resolved plugin config selecting the transport and server identity.
  * @param policy - Resolved reconnect policy from {@link resolveReconnectPolicy}.
+ * @param report - Publish only settled connection and tool changes to the Host status directory.
  * @returns Handle with a `ready` promise for startup-await and a `dispose` for teardown.
  */
-export function startConnection(ctx: Context, config: Config, policy: ResolvedReconnectPolicy): ConnectionHandle {
+export function startConnection(
+  ctx: Context, config: Config, policy: ResolvedReconnectPolicy, report?: (status: ConnectionStatus) => void,
+): ConnectionHandle {
   const label = `mcp-client(${config.serverName})`
   const incompleteDisposalMessage = `${label}: transport closure could not be confirmed during disposal — server shutdown may be incomplete`
   const loader = config.toolLoading === 'on-demand'
@@ -137,10 +141,17 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
   const canRecover = config.transport === 'streamable-http' && policy.enabled
   const opts: ToolBridgeOptions = {
     ...loader === undefined ? {} : { loader },
-    ...canRecover ? { recover, publish: (next: Map<string, AdvertisedTool>) => { advertised = next } } : {},
+    ...canRecover ? { recover } : {},
+    publish(next) {
+      advertised = next
+      if (connectedAt !== undefined && client && !disposed) publishTools()
+    },
     registrationFailure: 'contain',
     serverName: config.serverName,
     toolCallTimeoutMs: config.toolCallTimeoutMs,
+  }
+  function publishTools(): void {
+    report?.({ state: 'connected', tools: [...advertised.keys()].sort() })
   }
   // The initial sync uses 'throw' when failOnStartupError is configured, so
   // a registration conflict propagates to the startup-await path. Re-syncs
@@ -201,8 +212,10 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
       closeClient = undefined
       connectedAt = undefined
       advertised.clear()
+      report?.({ state: 'reconnecting', tools: [] })
       settling = (async () => {
         if (await close?.() && !disposed) await connectGeneration(false)
+        else if (!disposed) report?.({ state: 'disconnected', tools: [] })
       })()
     }
     if (expired?.deref() !== generation) throw error
@@ -233,6 +246,7 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
     if (!quiesced) {
       client = undefined
       closeClient = undefined
+      report?.({ state: 'disconnected', tools: [] })
       ctx.logger.error(`${label}: failed generation could not confirm transport closure — reconnect stopped to avoid overlapping server processes; reload the plugin or restart the Host to retry`)
       return
     }
@@ -254,6 +268,7 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
   function scheduleReconnect(): void {
     const lostEstablishedConnection = connectedAt !== undefined
     if (!policy.enabled) {
+      report?.({ state: 'disconnected', tools: [] })
       const message = lostEstablishedConnection
         ? 'connection lost and reconnect is disabled — registered tools will fail until an HMR reload or Host restart'
         : 'connection failed and reconnect is disabled — no tools were registered; reload the plugin or restart the Host to connect'
@@ -266,6 +281,7 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
     connectedAt = undefined
     failedAttempts += 1
     if (failedAttempts > policy.maxAttempts) {
+      report?.({ state: 'disconnected', tools: [] })
       // Enqueue the give-up disposal so it cannot race an in-flight sync's
       // phase-2 swap (which checks isCurrent inside the queue).
       syncChain = syncChain.then(() => {
@@ -276,6 +292,7 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
       ctx.logger.error(`${label}: giving up after ${policy.maxAttempts} consecutive failed reconnect attempts — tools unregistered; reload the plugin or restart the Host to reconnect`)
       return
     }
+    report?.({ state: 'reconnecting', tools: [] })
     const delayMs = Math.min(policy.maxDelayMs, policy.initialDelayMs * 2 ** (failedAttempts - 1))
     const action = lostEstablishedConnection ? 'connection lost; reconnecting' : 'connection failed; retrying'
     ctx.logger.warn(`${label}: ${action} in ${delayMs}ms (attempt ${failedAttempts}/${policy.maxAttempts})`)
@@ -382,6 +399,7 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
     if (!isCurrent(generation)) return
     serverInstructions = instructions
     connectedAt = Date.now()
+    publishTools()
     if (failedAttempts > 0) ctx.logger.info(`${label}: reconnected and re-synced tools (attempt ${failedAttempts}/${policy.maxAttempts})`)
   }
 
@@ -454,12 +472,23 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
 
 /**
  * Check one explicitly selected server without registering tools, running them or retrying.
- * Only a count or a fixed failure category may leave the Host.
+ * Tool names are available through inspectMcpServer.
  * @param config - the same resolved settings used at agent creation.
  * @param signal - cancellation of the owning Host registry.
  * @returns the discovery result after closing the temporary client.
  */
 export async function checkMcpServer(config: Config, signal: AbortSignal): Promise<number | 'access' | 'timeout' | 'failed'> {
+  const result = await inspectMcpServer(config, signal)
+  return typeof result === 'string' ? result : result.length
+}
+
+/**
+ * Read advertised tool names without invoking tools or publishing a live connection.
+ * @param config - approved server transport and timeout.
+ * @param signal - Host cancellation.
+ * @returns sorted raw names or a fixed failure category after the transport closes.
+ */
+export async function inspectMcpServer(config: Config, signal: AbortSignal): Promise<string[] | 'access' | 'timeout' | 'failed'> {
   signal.throwIfAborted()
   using budget = deadline(signal, config.toolCallTimeoutMs, 'MCP_CHECK_TIMEOUT')
   const client = new Client(clientInfo, { capabilities: {}, versionNegotiation: { mode: 'auto' } })
@@ -468,9 +497,9 @@ export async function checkMcpServer(config: Config, signal: AbortSignal): Promi
     const transport = createTransport(config, true)
     try {
       await client.connect(transport, options)
-      if (!client.getServerCapabilities()?.tools) return 0
+      if (!client.getServerCapabilities()?.tools) return []
       const { tools } = await client.listTools(undefined, options)
-      return tools.length
+      return tools.map(tool => tool.name).sort()
     } finally {
       try {
         if (transport instanceof StreamableHTTPClientTransport && transport.sessionId && !budget.signal.aborted) {

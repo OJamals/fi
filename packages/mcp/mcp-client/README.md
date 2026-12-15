@@ -90,7 +90,7 @@ Images are supported when the current model accepts image input and the harness 
 
 ### Startup, updates, and reconnection
 
-The Plugins page uses `checkMcpServer` for explicit connection tests. The handshake and tool discovery share the saved `toolCallTimeoutMs` budget. The temporary client closes without registering or invoking any tools. The caller receives a tool count or a failure category. Connection tests do not reconnect.
+The Plugins page observes connected tool names through `watchMcpServers`. The list updates on discovery, tool changes, reconnect and disposal. A separate check with `inspectMcpServer` returns sorted tool names or a failure category. The handshake and discovery share the saved `toolCallTimeoutMs` budget. The temporary client closes without registering or invoking tools and does not reconnect. `checkMcpServer` returns only the count or failure category.
 
 The server's tools appear before the harness starts its first turn. When the server changes its tool list, the model's tool set updates automatically; if the update fails, the previous tool set keeps working.
 

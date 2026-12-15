@@ -79,7 +79,7 @@ The Host loads the scanner and registry parser on demand. Packaging replaces pre
 
 `src/runtime.ts` mounts each resolved, enabled, scanner-supported contribution as a child plugin scoped to the composing agent's own `agent.ctx` (so it unwinds with that agent): a skill contribution calls `ctx.skills.register()` directly; an MCP server mounts `dsh-mcp-client` with a translated `StdioConfig`/`StreamableHttpConfig`; hook contributions materialize a private, `0o600` temporary `hooks.json` (cleaned up on disposal) and mount `dsh-hooks-claude-code` or `dsh-hooks-codex` pointed at it — the same native bridges an unmodified deployment already uses.
 
-The Plugins page sends one `IntegrationRequest` per read or change. Each write checks the revision. The returned `IntegrationSettings` snapshot exposes saved environment and header names only. These values live in the host registry file with mode `0600`. Changing the executable, arguments, working directory or URL requires replacing existing values. Each save disables the server for review.
+Each `IntegrationRequest` write checks the registry revision. The returned `IntegrationSettings` exposes the names of saved environment variables and headers. Their values stay in the Host registry file with mode `0600`. Changing the executable, arguments, working directory or URL requires replacing existing values. Each save disables the server for review. `watchMcp` streams `McpConnectionView` rows for profile servers and sessions matching the exact enabled settings, including saved credentials. Rows contain the server name, transport, loading mode, scope, connection state and tool names. A registry change ends the stream.
 
 ### Source map
 
@@ -123,7 +123,7 @@ No effect until a plugin is imported and a component enabled. Once mounted, an e
 
 These limits define what this package does not do. They are current package constraints, not a task backlog.
 
-- **Manual MCP servers are global.** Enabled servers start for each new agent. Use the native MCP client configuration for deployment-specific overrides.
+- **Manual MCP servers are global.** Enabled servers start for each new agent. Concurrent tests of the same server and settings revision share a connection. Saving a new revision cancels pending tests. Use the native MCP client configuration for deployment-specific overrides.
 - **Local roots only.** Marketplace download and installation stay outside this package; import a plugin that is already present on disk.
 - **The fingerprint covers discovered files, not their behavior.** It hashes every manifest, skill, resource, MCP, and hook configuration file the scan discovers, but a hook command's own script, and any dependency it loads at run time, are outside the fingerprint and outside this package's execution-integrity guarantee.
 - **Unsupported components stay visible, never active.** A skill field, hook event, hook type, or manifest key the scanner does not recognize is recorded as a diagnostic and cannot be enabled; there is no override.

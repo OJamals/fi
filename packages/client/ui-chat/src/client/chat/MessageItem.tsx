@@ -7,6 +7,7 @@ import type { ChatNodeOwnerProps, ChatNodeViewProps, ChatViewSlotProps } from '.
 import type { ModelRetryNode, TurnErrorNode, UserMessageNode } from '../contract/snapshot.ts'
 import { CompactionItem } from './CompactionItem.tsx'
 import { ContextInjectionRow } from './ContextInjectionRow.tsx'
+import { MessageEditor, type RevisionActions } from './MessageEditor.tsx'
 import { MessageIconActions } from './MessageIconActions.tsx'
 import css from './MessageItem.module.css'
 
@@ -160,13 +161,14 @@ function TurnMaxTokensItem({ t }: {
 
 /** Right-aligned bubble shared by user and steering rows. */
 function UserStyleBubble({
-  content, renderMessageImages, actions, pending = false, echo = false, referenceLabels = [], skillNames = [],
+  content, renderMessageImages, actions, editor, pending = false, echo = false, referenceLabels = [], skillNames = [],
   previewAttachments, references, t,
 }: {
   content: readonly unknown[]
   renderMessageImages: ChatNodeOwnerProps['renderMessageImages']
   /** Optional IconActions (or similar) below the bubble; receives the joined text. */
   actions?: (text: string) => ReactNode
+  editor?: ((text: string) => ReactNode) | undefined
   /** Whether this is the Host-authoritative pre-admission steering projection. */
   pending?: boolean
   /** Whether this is a local submission echo (invisible marker; the echo renders exactly like its durable replacement). */
@@ -191,7 +193,7 @@ function UserStyleBubble({
       data-pending-steering={pending || undefined}
       data-submission-echo={echo || undefined}
     >
-      <div className={css.userStack}>
+      <div className={css.userStack} data-editing={editor ? true : undefined}>
         {attachments.length > 0 && (
           <div className={css.attachmentRow} data-message-attachments>
             {attachments.map((attachment, index) => attachment.type === 'image'
@@ -218,17 +220,17 @@ function UserStyleBubble({
               ))}
           </div>
         )}
-        {showBubble && <div className={css.bubble}>
+        {editor ? editor(text) : showBubble && <div className={css.bubble}>
           {projectUserText(text, referenceLabels, skillNames, 'skill', references)}
           {rest.map((block, i) => <JsonBlock key={i} label={t('message.extraBlock')} payload={block} truncatedLabel={truncated} />)}
         </div>}
-        {referenceLabels.length > 0 && (
+        {!editor && referenceLabels.length > 0 && (
           <div className={css.referenceSummary}>
             {t('message.referenceSummary', { labels: referenceLabels.join(t('message.referenceSeparator')) })}
           </div>
         )}
       </div>
-      {actions?.(text)}
+      {!editor && actions?.(text)}
     </div>
   )
 }
@@ -318,9 +320,11 @@ export const PendingSubmissionBubble = memo(function PendingSubmissionBubble({ s
 
 /** User and admitted-steering keyed Chat renderer. */
 export const UserMessageNodeView = memo(function UserMessageNodeView({
-  node, renderMessageImages, openFile, openSkill, t,
-}: ChatNodeViewProps<'user' | 'steering'>) {
+  node, renderMessageImages, openFile, openSkill, t, useSession, review, revise,
+}: ChatNodeViewProps<'user' | 'steering'> & RevisionActions) {
   const data = node.data
+  const [editing, setEditing] = useState(false)
+  const editable = useSession(state => !state.subagent && !state.removed && !state.running)
   return (
     <UserStyleBubble
       content={data.content}
@@ -329,12 +333,24 @@ export const UserMessageNodeView = memo(function UserMessageNodeView({
       {...data.referenceLabels === undefined ? {} : { referenceLabels: data.referenceLabels }}
       {...data.skillNames === undefined ? {} : { skillNames: data.skillNames }}
       t={t}
+      editor={editing ? text => (
+        <MessageEditor
+          seq={data.seq}
+          text={text}
+          attachments={data.content.some(block => block.type === 'file' || block.type === 'image')}
+          review={review}
+          revise={revise}
+          dismiss={() => { setEditing(false) }}
+          t={t}
+        />
+      ) : undefined}
       actions={text => (
         <MessageIconActions
           text={text}
           time={data.time}
           clock="start"
           className={css.actions}
+          onEdit={editable ? () => { setEditing(true) } : undefined}
           t={t}
         />
       )}

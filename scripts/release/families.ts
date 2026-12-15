@@ -361,12 +361,16 @@ class DshFamily extends ReleaseFamily {
   }
 
   /**
-   * Reject source and declaration-map members, the repository's publication policy.
+   * Require the declared main file and reject source and map members.
    * @param member - the packed member.
    * @param files - every path inside its tarball.
    */
   validatePayload(member: ReleaseMember, files: readonly string[]): void {
     validateTarballPayload(files, member.name)
+    const { main } = member.manifest
+    if (typeof main === 'string' && !files.includes(`package/${main.replace(/^\.\//u, '')}`)) {
+      throw new Error(`${member.name} tarball omits its declared main file ${main}`)
+    }
   }
 
   readonly installedEntry = { packageName: '@deepseek-ai/dsh', binPath: 'lib/bin.js' }

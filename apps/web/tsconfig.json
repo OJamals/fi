@@ -24,6 +24,7 @@
   "exclude": [
     "tests/collapse-timing.e2e.ts",
     "tests/chat-flow-layout.e2e.ts",
+    "tests/responsive-navigation.e2e.ts",
     "tests/shortcuts-desktop.e2e.ts",
     "tests/shortcuts-workspace.e2e.ts",
     "tests/shortcuts-panels.e2e.ts",

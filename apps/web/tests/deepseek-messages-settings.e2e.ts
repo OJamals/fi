@@ -77,11 +77,12 @@ describe.skipIf(webSnapshotMode() === 'record')('web e2e: DeepSeek Messages sett
     await connectFreshWorkspaceZh(page, scaffold.workspaceCwd, 'messages-settings-e2e')
     await page.getByRole('button', { name: /^选择模型/ }).click()
     await page.getByRole('menuitem', { name: /模型/ }).click()
-    await page.getByRole('menuitem', { name: 'DeepSeek', exact: true }).click()
+    expect(await page.getByRole('menuitem', { name: 'DeepSeek', exact: true }).getAttribute('aria-expanded')).toBe('true')
     await page.getByRole('menuitemradio', { name: 'Messages Flash', exact: true }).waitFor()
     await compareOrRefreshGolden(join(EXPECTED, 'picker.expected.md'),
       await captureStableAria(page, '[role="dialog"][aria-label="模型与推理等级"]', scaffold.workspaceCwd), webSnapshotMode())
     await page.keyboard.press('Escape')
+    await page.getByRole('menuitem', { name: /^推理等级/ }).click()
     await page.getByRole('group', { name: '推理等级' }).waitFor()
     const effortWeights = await page.getByRole('menuitemradio').evaluateAll(rows => rows.map(row =>
       getComputedStyle(row.querySelector('span:last-child')!).fontWeight,

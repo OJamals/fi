@@ -30,7 +30,11 @@ class ImageCapabilities extends LlmAdapter {
 it.skipIf(process.env.DSH_STAGEHAND_E2E !== '1')('launches and attaches to installed Chromium while preserving the external browser', { timeout: 120_000, retry: 0 }, async ({ signal }) => {
   const executable = process.env.DSH_BROWSER_EXECUTABLE
   if (executable === undefined) throw new Error('DSH_STAGEHAND_E2E requires DSH_BROWSER_EXECUTABLE')
-  const server = createServer((_request, response) => {
+  const server = createServer((request, response) => {
+    if (request.url === '/redirect') {
+      response.writeHead(302, { location: '/resolved' }).end()
+      return
+    }
     response.setHeader('content-type', 'text/html')
     response.end('<!doctype html><title>Stagehand fixture</title><h1>Stagehand local smoke</h1><button onclick="this.textContent=\'Clicked\'">Click fixture</button>')
   })
@@ -54,9 +58,10 @@ it.skipIf(process.env.DSH_STAGEHAND_E2E !== '1')('launches and attaches to insta
     })
     const launched = ctx.plugin(Provider, { model: nativeModel, mode: 'launch', executablePath: executable })
     await launched
-    const navigation = await execute('navigate', { url })
+    const navigation = await execute('navigate', { url: `${url}redirect` })
     expect(navigation.isError, JSON.stringify(navigation.content)).toBe(false)
     expect(JSON.stringify(navigation.content)).toContain('Stagehand fixture')
+    expect(JSON.stringify(navigation.content)).toContain(`${url}resolved`)
     const screenshot = await execute('screenshot', {})
     expect(screenshot.isError, JSON.stringify(screenshot.content)).toBe(false)
     expect(screenshot.content.some(block => block.type === 'image')).toBe(true)
@@ -84,6 +89,7 @@ it.skipIf(process.env.DSH_STAGEHAND_E2E !== '1')('launches and attaches to insta
     const createdUrl = `${url}created-by-tool`
     const created = await execute('tabs', { action: 'new', url: createdUrl })
     expect(created.isError, JSON.stringify(created.content)).toBe(false)
+    expect(JSON.stringify(created.content)).toContain(createdUrl)
     await attached.dispose()
     expect(external.exitCode).toBeNull()
     const versionUrl = new URL(endpoint)

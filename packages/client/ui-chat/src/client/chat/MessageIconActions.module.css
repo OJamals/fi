@@ -36,6 +36,20 @@
   color: var(--dsw-alias-label-tertiary);
 }
 
+@media (max-width: 480px) {
+  .actions[data-clock='end'] {
+    flex-wrap: wrap;
+    gap: 4px;
+    height: auto;
+  }
+
+  .endInfo {
+    flex: none;
+    gap: 4px;
+    margin-left: 0;
+  }
+}
+
 /* Earlier user-authored flow rows and opted-in turn tails reveal the complete
    actions row on hover or focus-within. Opacity keeps layout stable, and
    devices without hover keep every row visible. */

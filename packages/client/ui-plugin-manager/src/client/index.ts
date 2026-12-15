@@ -21,6 +21,7 @@ import type {} from '@deepseek-ai/dsh-api-remotes/client'
 // through the owning package's client-safe types subpath).
 import type {} from '@deepseek-ai/dsh-plugin-manager/types'
 import { ComputerUseCard, type ComputerUseProps } from './ComputerUseCard.tsx'
+import { createMcpMonitor } from './mcp-monitor.ts'
 import { IntegrationCard, type IntegrationProps } from './IntegrationCard.tsx'
 import { PluginManagerPage } from './PluginManagerPage.tsx'
 import { PluginRefreshToast, type PluginRefreshToastFace } from './PluginRefreshToast.tsx'
@@ -152,10 +153,11 @@ export function apply(ctx: ClientContext): void {
     name: 'plugins.item', id: 'computerUse', order: -9, label: () => t('computerUse'), locale: NS,
     inject: () => ({ request: computerUse, language: () => ctx.locale.getSnapshot().active }),
   }, ComputerUseCard))
+  const monitor = createMcpMonitor(ctx)
   for (const kind of ['mcp', 'localPlugins'] as const) {
     ctx.slots.inject('plugins.item', () => ctx.slots.register({
       name: 'plugins.item', id: kind, order: -10, label: () => t(kind), locale: NS,
-      inject: () => ({ kind, request }),
+      inject: () => ({ kind, request, ...monitor }),
     }, IntegrationCard))
   }
   ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({

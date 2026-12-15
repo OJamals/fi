@@ -22,7 +22,7 @@ import type { WorkspaceChanges } from './types.ts'
 
 export type {
   WorkspaceChangedFile, WorkspaceChanges, WorkspaceChangesSummary, WorkspaceDiffHunk, WorkspaceFileDiff,
-  WorkspaceRestoreResult, WorkspaceRestoreSide,
+  WorkspaceRestoreResult, WorkspaceRestoreSide, WorkspaceRewind,
 } from './types.ts'
 
 /** Stable Loader identity. */
@@ -114,6 +114,7 @@ export function apply(ctx: Context, config: Config): void {
     await Promise.all([...recorders.keys()].map(forget))
   })
   const service: WorkspaceChanges = {
+    rewind: (id, turns, signal, expected) => byId.get(id)?.rewind(turns, signal, expected) ?? Promise.resolve(undefined),
     summary: (sessionId, seq) => byId.get(sessionId)?.summary(seq),
     diff: (sessionId, seq, index, signal) => byId.get(sessionId)?.diff(seq, index, signal) ?? Promise.resolve(undefined),
     restore: (sessionId, seq, index, side, signal) =>

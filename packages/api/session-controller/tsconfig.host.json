@@ -52,6 +52,7 @@
     { "path": "../../util/values" },
     { "path": "../../typert/protocol" },
     { "path": "../../typert/registry" },
+    { "path": "../../deliverables/workspace-changes" },
     { "path": "../../workspace/workspace" }
   ]
 }

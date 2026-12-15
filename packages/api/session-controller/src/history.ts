@@ -51,6 +51,7 @@ export class SessionHistoryController {
     private readonly ctx: Context,
     private readonly promote: (observation: SessionObservation) => void,
   ) {
+    ctx.on('session-query/exclude', id => ctx.get('workspaceRegistry')?.deletedSessionIds?.has(id) ? true : undefined)
     ctx.on('agent/assistant-stream', ({ agent, frame }) => {
       let stream = this.assistantStreams.get(agent.session.id)
       if (stream === undefined) {
@@ -70,6 +71,7 @@ export class SessionHistoryController {
 
   /**
    * Read one message-aligned history page without activating an Agent.
+   * Excluding the target or its direct parent during the read rejects the page.
    * @param request - durable address and backwards-page cursor.
    * @param signal - caller cancellation for persistence reads.
    * @returns a contiguous event page.
@@ -84,6 +86,7 @@ export class SessionHistoryController {
       : SessionLogOffset(request.beforeSeq)
     using source = await this.sourceFor(request.address, signal, false)
     signal.throwIfAborted()
+    this.requireVisible(request.address)
     const sourceLog = source.events
     const sourceCursor: SessionSeqCursor = sourceLog.at(-1)?.seq ?? -1
     if (throughSeq > sourceCursor) {
@@ -113,6 +116,7 @@ export class SessionHistoryController {
 
   /**
    * Follow events appended after an initial cursor on one durable address.
+   * Deletion rejects a pending snapshot or ends an open stream without starting activation.
    * @param request - durable address and last committed sequence already held by the caller.
    * @param signal - stream cancellation owned by the Remote carrier.
    * @returns a complete opening snapshot followed by gap-free durable events and opted-in assistant frames.
@@ -137,12 +141,17 @@ export class SessionHistoryController {
       wake = undefined
       resume?.()
     }
-    const follower = { closed: false }
+    let closed = false
+    const stopped = (): boolean => closed || signal.aborted
     const close = (): void => {
-      follower.closed = true
+      closed = true
       notify()
     }
     this.closeFollowers.add(close)
+    const disposeRemoved = this.ctx.on('api-session/removed', (id) => {
+      if ((id === target || (address.kind === 'subagent' && id === address.parentSessionId))
+        && this.ctx.bail('session-query/exclude', id)) close()
+    })
     const disposeEvent = this.ctx.on('session/event', (session, event) => {
       if (session.id !== target) return
       buffered.pushBack({ type: 'event', event })
@@ -177,8 +186,10 @@ export class SessionHistoryController {
     signal.addEventListener('abort', onAbort, { once: true })
     try {
       using source = await this.sourceFor(address, signal, true)
-      const events = source.events
       signal.throwIfAborted()
+      this.requireVisible(address)
+      if (stopped()) return
+      const events = source.events
       const cursor = source.cursor
       snapshotCursor = cursor
       const page = paginate(events, undefined, request.maxMessages ?? DEFAULT_MAX_MESSAGES, cursor, request.turnWindow)
@@ -201,6 +212,7 @@ export class SessionHistoryController {
           : projectionBlock(source.projections),
         ...assistantStream === undefined ? {} : { assistantStream },
       }
+      if (stopped() || this.excluded(address)) return
       if (address.kind === 'session' && source.source === 'prepared') {
         const promotion = source.retain()
         try {
@@ -211,7 +223,7 @@ export class SessionHistoryController {
         }
       }
       let nextOffset = SessionLogOffset(cursor + 1)
-      while (!follower.closed && !signal.aborted) {
+      while (!stopped()) {
         const item = buffered.popFront()
         if (item === undefined) {
           await new Promise<void>((resolve) => { wake = resolve })
@@ -234,10 +246,20 @@ export class SessionHistoryController {
     } finally {
       this.closeFollowers.delete(close)
       signal.removeEventListener('abort', onAbort)
+      disposeRemoved()
       disposeCreated()
       disposeEvent()
       disposeAssistantStream?.()
     }
+  }
+
+  private excluded(address: SessionAddress): boolean {
+    return this.ctx.bail('session-query/exclude', addressId(address)) === true
+      || (address.kind === 'subagent' && this.ctx.bail('session-query/exclude', address.parentSessionId) === true)
+  }
+
+  private requireVisible(address: SessionAddress): void {
+    if (this.excluded(address)) rejectNotFound(address)
   }
 
   private async sourceFor(
@@ -246,6 +268,7 @@ export class SessionHistoryController {
     withProjections: boolean,
   ): Promise<SessionObservation> {
     const sessionId = addressId(address)
+    this.requireVisible(address)
     try {
       const observation = await this.ctx.sessionQuery.observeSession(sessionId, {
         signal,

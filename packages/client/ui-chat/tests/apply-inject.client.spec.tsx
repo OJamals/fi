@@ -21,6 +21,7 @@ import {
 import { SessionSeq, type SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import { createChatStore } from '../src/client/stores.ts'
+import type { RevisionActions } from '../src/client/chat/MessageEditor.tsx'
 import { CHAT_SETTINGS_NAMESPACE, type ChatSettings } from '../src/chat-settings.ts'
 import type { LinkOpeningRowInjected } from '../src/client/settings/LinkOpeningRow.tsx'
 import type { TranscriptViewRowInjected } from '../src/client/settings/TranscriptViewRow.tsx'
@@ -60,7 +61,15 @@ async function bench(initialSettings?: ChatSettings, withBrowserRegistry = true,
     developerTools: { enabled: createSnapshotStore(true) },
     get: (id: string) => id === CHAT_SETTINGS_NAMESPACE ? chatSettings.scope : stubConfigForm().scope,
   } as never)
-  const layout = { closeRightbar: vi.fn(), openRightbar: vi.fn() }
+  let navigation = new AbortController()
+  const layout = {
+    closeRightbar: vi.fn(), openRightbar: vi.fn(),
+    beginNavigation() {
+      navigation.abort()
+      navigation = new AbortController()
+      return navigation.signal
+    },
+  }
   runtime.ctx.provide('layout', layout as never)
   const sidebarRight = {
     openResource: vi.fn<(address: string) => void>(),
@@ -126,6 +135,11 @@ async function bench(initialSettings?: ChatSettings, withBrowserRegistry = true,
     return { instance, injected: injectFlow(reference.sessionId) }
   }
   return {
+    get revise() {
+      const node = runtime.slots.entries('conversation.chat.node').find(entry => entry.options.key === 'user')!
+      const inject = node.inject as (id: SessionId) => Pick<RevisionActions, 'revise'>
+      return inject(ROOT).revise
+    },
     get linkPreference() {
       const row = runtime.slots.entries('settings.general.item').find(entry => entry.options.id === 'link-opening')!
       const preference: object = row.inject!()
@@ -189,6 +203,50 @@ describe('Chat inject API', () => {
       await Promise.resolve()
       expect(source?.getSnapshot()).toBeUndefined()
       expect(injected.keyedHooks.chatGroup(key)).toBeUndefined()
+    } finally {
+      await b.runtime.dispose()
+    }
+  })
+
+  it('opens a sent revision before the title update and only reports failed sends', async () => {
+    const b = await bench()
+    try {
+      const child = 'edited' as SessionId
+      const rename = Promise.withResolvers<SessionId>()
+      const fork = vi.spyOn(b.runtime.sessions, 'fork').mockImplementationOnce((input) => {
+        input.onCreated?.(child)
+        return rename.promise
+      })
+      const revision = { messageSeq: 5, text: 'edited' }
+      const sending = b.revise(revision)
+      expect(fork.mock.calls[0]![0]).toMatchObject({ sessionId: ROOT, revision, increaseTitle: true })
+      expect(b.openSession).toHaveBeenCalledWith(child)
+      rename.reject(new Error('rename failed'))
+      await expect(sending).resolves.toBeUndefined()
+      fork.mockRejectedValueOnce(new Error('send failed'))
+      await expect(b.revise(revision)).rejects.toThrow('send failed')
+      expect(b.openSession).toHaveBeenCalledOnce()
+    } finally {
+      await b.runtime.dispose()
+    }
+  })
+
+  it('keeps a newer navigation when a revision or footer branch finishes late', async () => {
+    const b = await bench()
+    try {
+      const created = Promise.withResolvers<SessionId>()
+      const fork = vi.spyOn(b.runtime.sessions, 'fork').mockImplementation(async (input) => {
+        const child = await created.promise
+        input.onCreated?.(child)
+        return child
+      })
+      b.chatViewApi(b.rootReference).injected.forkAt(17)
+      const sending = b.revise({ messageSeq: 5, text: 'edited' })
+      b.layout.beginNavigation()
+      created.resolve('late' as SessionId)
+      await sending
+      expect(fork).toHaveBeenCalledTimes(2)
+      expect(b.openSession).not.toHaveBeenCalled()
     } finally {
       await b.runtime.dispose()
     }

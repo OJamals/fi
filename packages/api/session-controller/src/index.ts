@@ -42,6 +42,7 @@ import type {
   SessionFollowFrame,
   SessionFollowRequest,
   SessionForkRequest,
+  SessionRewindPreview,
   SessionForkValue,
   SessionListRequest,
   SessionListValue,
@@ -211,13 +212,15 @@ export class SessionController extends TypertRemoteService {
     ctx.plugin(ArchivedSessionGate)
 
     ctx.on('session/created', (session) => {
-      ctx.emit('api-session/added', this.listState.summaryFor(session))
+      if (!ctx.get('workspaceRegistry')?.deletedSessionIds?.has(session.id)) {
+        ctx.emit('api-session/added', this.listState.summaryFor(session))
+      }
     })
     ctx.on('session/disposed', (session) => {
       ctx.emit('api-session/removed', session.id)
     })
     const publishAgentAvailability = ({ agent }: { agent: Agent }): undefined => {
-      if (ctx.sessions.get(agent.id) === agent.session) {
+      if (ctx.sessions.get(agent.id) === agent.session && !ctx.get('workspaceRegistry')?.deletedSessionIds?.has(agent.id)) {
         ctx.emit('api-session/added', this.listState.summaryFor(agent.session))
       }
     }
@@ -276,6 +279,7 @@ export class SessionController extends TypertRemoteService {
     sessionId: SessionId,
     signal?: AbortSignal,
   ): Promise<SessionInspection> {
+    this.requireVisible(sessionId)
     const attached = this.ctx.sessions.get(sessionId)
     if (attached !== undefined) {
       return Promise.resolve({
@@ -310,6 +314,22 @@ export class SessionController extends TypertRemoteService {
     return this.listState.search(request.query, signal)
   }
 
+  private requireVisible(sessionId: SessionId): void {
+    if (this.ctx.get('workspaceRegistry')?.deletedSessionIds?.has(sessionId)) {
+      throw new RemoteError('session/not-found', 'Chat was deleted', { sessionId })
+    }
+  }
+
+  /**
+   * Permanently remove one chat from the application and notify all connected clients.
+   * @param sessionId - chat selected in the sidebar.
+   */
+  @Remote('delete')
+  async delete(sessionId: SessionId): Promise<void> {
+    await this.ctx.workspaceRegistry.deleteSession(sessionId)
+    this.ctx.emit('api-session/removed', sessionId)
+  }
+
   /**
    * Create or idempotently adopt one ordinary Session.
    * @param request - requested identity, location, and Agent preset.
@@ -317,6 +337,7 @@ export class SessionController extends TypertRemoteService {
    */
   @Remote('create')
   create(request: SessionCreateRequest): Promise<SessionCreateValue> {
+    if (request.sessionId !== undefined) this.requireVisible(request.sessionId)
     return this.commands.create(request)
   }
 
@@ -467,6 +488,19 @@ export class SessionController extends TypertRemoteService {
   }
 
   /**
+   * Preview the files that can be restored before a human message without editing the checkout.
+   * @param sessionId - source chat.
+   * @param messageSeq - durable human input.
+   * @param signal - preview cancellation.
+   * @returns the reviewed Git interval, or null when unavailable.
+   */
+  @Remote('rewindPreview')
+  rewindPreview(sessionId: SessionId, messageSeq: number, signal: AbortSignal): Promise<SessionRewindPreview | null> {
+    this.requireVisible(sessionId)
+    return this.commands.rewindPreview(sessionId, messageSeq, signal)
+  }
+
+  /**
    * Fork one cold-readable exact event prefix into a new Session. An omitted
    * boundary selects the latest completed-turn prefix; an open cut receives
    * synthetic fork closers.
@@ -475,6 +509,7 @@ export class SessionController extends TypertRemoteService {
    */
   @Remote('fork')
   fork(request: SessionForkRequest): Promise<SessionForkValue> {
+    this.requireVisible(request.sessionId)
     return this.commands.fork(request)
   }
 
@@ -497,6 +532,7 @@ export class SessionController extends TypertRemoteService {
    */
   @Remote('attachment')
   attachment(request: SessionAttachmentRequest): Promise<SessionAttachmentValue> {
+    this.requireVisible(request.sessionId)
     return this.commands.attachment(request)
   }
 
@@ -507,6 +543,7 @@ export class SessionController extends TypertRemoteService {
    */
   @Remote('updateQueue')
   updateQueue(request: SessionUpdateQueueRequest): Promise<SessionUpdateQueueValue> {
+    this.requireVisible(request.sessionId)
     return this.commands.updateQueue(request)
   }
 
@@ -517,6 +554,7 @@ export class SessionController extends TypertRemoteService {
    */
   @Remote('cancel')
   cancel(request: SessionCancelRequest): SessionCancelValue {
+    this.requireVisible(request.sessionId)
     return this.commands.cancel(request)
   }
 
@@ -552,6 +590,7 @@ export class SessionController extends TypertRemoteService {
   @Remote('projections')
   async projections(request: SessionProjectionsRequest, signal: AbortSignal): Promise<SessionProjectionsValue> {
     const { sessionId } = request
+    if (this.ctx.get('workspaceRegistry')?.deletedSessionIds?.has(sessionId)) return null
     if (sessionId.length === 0) {
       throw new RemoteError('gateway/bad-request', 'sessionId must not be empty', {})
     }

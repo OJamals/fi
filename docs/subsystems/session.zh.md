@@ -764,6 +764,8 @@ interface TurnEndReasonMap {
 
 ## Remote 目录与 workspace 打开
 
+`SessionForkRequest` 可用 `revision.messageSeq` 指定先前的用户消息并提供替换用的 `text`。新 Session 保留所选输入之前的事件，将替换后的文本与原附件一起发送。`SessionRewindPreview` 包含相对于仓库根目录的 `paths`、已核对的 Git `head` 和绑定该区间及 Session 游标的 `token`。将令牌作为 `revision.restoreToken` 传入，可请求在发送前[恢复工作树](deliverables.zh.md)。
+
 `ModelCatalog` 是 `session/modelCatalog` 返回的 Host generation 模型目录：它携带部署默认值、可路由 provider id、成功的 provider 分组与相互隔离的 provider 失败。它不由某个 Session 派生，因此与 Session projection 分开保存。
 
 `SessionOpenWorkspacePathRequest` 携带绝对路径或已按 workspace 解析的 `path`。`SessionOpenWorkspacePathValue` 确认 Host 已接受原生交接。Session-aware Client 会在已知当前 Session cwd 时据此解析相对路径；controller 将路径原样交给打开器，并通过 Session Remote 错误词汇表报告无效请求、取消与打开器失败。 可选的 `action: "reveal"` 选择文件管理器导航；省略时使用默认应用打开。
@@ -815,6 +817,12 @@ inspect( sessionId: SessionId, signal?: AbortSignal, ): Promise<SessionInspectio
  * @returns authorized bounded Session search results.
  */
 @Remote('search') search(request: SessionSearchRequest, signal: AbortSignal): Promise<SessionSearchValue>
+
+/**
+ * Permanently remove one chat from the application and notify all connected clients.
+ * @param sessionId - chat selected in the sidebar.
+ */
+@Remote('delete') async delete(sessionId: SessionId): Promise<void>
 
 /**
  * Create or idempotently adopt one ordinary Session.
@@ -885,6 +893,15 @@ workspaceDesktop(): { name: string; available: boolean; fileManager: 'finder' | 
  * @returns the accepted title and durable event sequence.
  */
 @Remote('rename') rename(request: SessionRenameRequest): Promise<SessionRenameValue>
+
+/**
+ * Preview the files that can be restored before a human message without editing the checkout.
+ * @param sessionId - source chat.
+ * @param messageSeq - durable human input.
+ * @param signal - preview cancellation.
+ * @returns the reviewed Git interval, or null when unavailable.
+ */
+@Remote('rewindPreview') rewindPreview(sessionId: SessionId, messageSeq: number, signal: AbortSignal): Promise<SessionRewindPreview | null>
 
 /**
  * Fork one cold-readable exact event prefix into a new Session. An omitted

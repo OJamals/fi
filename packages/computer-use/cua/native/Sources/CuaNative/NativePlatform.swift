@@ -21,6 +21,9 @@ struct ApplicationInfo: Sendable {
     var identity: String? {
         path.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }
     }
+    var canonicalExecutablePath: String? {
+        executablePath.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }
+    }
     var json: JSONValue {
         var value: [String: JSONValue] = ["pid": .number(Double(pid))]
         if let name { value["name"] = .string(name) }
@@ -179,14 +182,13 @@ enum NativePlatform {
     static func requireScreenRecording() throws {
         guard CGPreflightScreenCaptureAccess() else { throw NativeFailure(code: "PERMISSION_DENIED", message: "Screen Recording permission is required for the responsible host/helper") }
     }
-    static func windows(allLayers: Bool = false) -> [WindowInfo] {
-        let rows = windowRows().filter { allLayers || (($0[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0) == 0 }
-        return windowInfo(rows, includeSpaces: !allLayers)
+    /// A file panel can have child windows at any level and in another process.
+    static func allWindows() -> [WindowInfo] {
+        windowRows().compactMap { windowInfo($0) }
     }
-    /// The topmost normal window on screen, of any application. An animator's panel takes the level of the window it
-    /// follows and sits directly above it, so the window list holds it; it is no application's front window.
-    static func frontWindow() -> WindowInfo? {
-        windows().first { $0.isOnScreen && !isAnimator($0.pid) }
+    /// The topmost normal window on screen, excluding helper and animator panels at the same level.
+    static func frontWindow() -> (pid: Int32, windowID: UInt32)? {
+        topWindow { $0 != getpid() && !isAnimator($0) }
     }
     /// Whether `pid` runs the animator that the `dsh-cua-animations` plugin starts, which it names `dsh-cua-animator`.
     static func isAnimator(_ pid: Int32) -> Bool {
@@ -194,26 +196,24 @@ enum NativePlatform {
     }
     /// App observations include floating panels and menus, with the same Space metadata as normal windows.
     static func applicationWindows(_ pid: Int32) -> [WindowInfo] {
-        let rows = windowRows().filter { ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid }
-        return windowInfo(rows, includeSpaces: true)
+        let rows = windowRows().filter { ($0[kCGWindowOwnerPID] as? NSNumber)?.int32Value == pid }
+        let memberships = WindowSpaces().memberships(windowIDs: rows.compactMap { ($0[kCGWindowNumber] as? NSNumber)?.uint32Value })
+        return rows.compactMap { windowInfo($0, memberships: memberships) }
     }
-    private static func windowRows() -> [[String: Any]] {
-        CGWindowListCopyWindowInfo(.excludeDesktopElements, kCGNullWindowID) as? [[String: Any]] ?? []
+    /// Keep WindowServer dictionaries in their native representation until the requested rows are known.
+    private static func windowRows(_ options: CGWindowListOption = [], relativeTo id: UInt32 = kCGNullWindowID) -> [NSDictionary] {
+        CGWindowListCopyWindowInfo(options.union(.excludeDesktopElements), id) as? [NSDictionary] ?? []
     }
-    private static func windowInfo(_ rows: [[String: Any]], includeSpaces: Bool) -> [WindowInfo] {
-        let memberships = includeSpaces
-            ? WindowSpaces().memberships(windowIDs: rows.compactMap { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value }) : [:]
-        return rows.compactMap { row in
-            guard let id = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
-                  let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value else { return nil }
-            let raw = row[kCGWindowBounds as String] as? [String: NSNumber] ?? [:]
-            let bounds = WindowBounds(x: raw["X"]?.doubleValue ?? 0, y: raw["Y"]?.doubleValue ?? 0,
-                                      width: raw["Width"]?.doubleValue ?? 0, height: raw["Height"]?.doubleValue ?? 0)
-            return WindowInfo(windowID: id, pid: pid, appName: row[kCGWindowOwnerName as String] as? String ?? "",
-                              title: row[kCGWindowName as String] as? String ?? "", bounds: bounds,
-                              isOnScreen: (row[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue ?? false,
-                              onCurrentSpace: memberships[id]?.onCurrentSpace, layer: (row[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0)
-        }
+    private static func windowInfo(_ row: NSDictionary, memberships: [UInt32: WindowSpaceMembership] = [:]) -> WindowInfo? {
+        guard let id = (row[kCGWindowNumber] as? NSNumber)?.uint32Value,
+              let pid = (row[kCGWindowOwnerPID] as? NSNumber)?.int32Value else { return nil }
+        let raw = row[kCGWindowBounds] as? [String: NSNumber] ?? [:]
+        let bounds = WindowBounds(x: raw["X"]?.doubleValue ?? 0, y: raw["Y"]?.doubleValue ?? 0,
+                                  width: raw["Width"]?.doubleValue ?? 0, height: raw["Height"]?.doubleValue ?? 0)
+        return WindowInfo(windowID: id, pid: pid, appName: row[kCGWindowOwnerName] as? String ?? "",
+                          title: row[kCGWindowName] as? String ?? "", bounds: bounds,
+                          isOnScreen: (row[kCGWindowIsOnscreen] as? NSNumber)?.boolValue ?? false,
+                          onCurrentSpace: memberships[id]?.onCurrentSpace, layer: (row[kCGWindowLayer] as? NSNumber)?.intValue ?? 0)
     }
     static func frontPID() -> Int32? { WindowSpaces().frontPID() }
     /// A background window can be ordered above another app's windows without becoming its keyboard target.
@@ -222,18 +222,32 @@ enum NativePlatform {
         return (pid, pid.flatMap(topVisibleWindow))
     }
     static func topVisibleWindow(_ pid: Int32) -> UInt32? {
-        let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
-        let top = rows?.first { ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid &&
-            ($0[kCGWindowLayer as String] as? NSNumber)?.intValue == 0 }
-        return (top?[kCGWindowNumber as String] as? NSNumber)?.uint32Value
+        topWindow { $0 == pid }?.windowID
+    }
+    private static func topWindow(matching accepts: (Int32) -> Bool) -> (pid: Int32, windowID: UInt32)? {
+        for row in windowRows(.optionOnScreenOnly) {
+            guard (row[kCGWindowLayer] as? NSNumber)?.intValue == 0,
+                  let pid = (row[kCGWindowOwnerPID] as? NSNumber)?.int32Value,
+                  let id = (row[kCGWindowNumber] as? NSNumber)?.uint32Value, accepts(pid) else { continue }
+            return (pid, id)
+        }
+        return nil
     }
     /// AppKit excludes input-transparent windows and transparent regions, including system overlays.
     @MainActor static func mouseWindow(at quartzPoint: CGPoint) -> Int {
         let point = WindowGeometry.appKitPoint(quartzPoint, mainDisplayHeight: CGDisplayBounds(CGMainDisplayID()).height)
         return NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
     }
+    /// The targeted query omits hidden windows. Use the complete list only when a target is absent.
+    static func window(_ id: UInt32) -> WindowInfo? {
+        guard id != kCGNullWindowID else { return nil }
+        let row = windowRows(.optionIncludingWindow, relativeTo: id).first
+            ?? windowRows().first { ($0[kCGWindowNumber] as? NSNumber)?.uint32Value == id }
+        guard let row, let info = windowInfo(row), info.windowID == id else { return nil }
+        return info
+    }
     static func ownedWindow(_ pid: Int32, _ id: UInt32) throws -> WindowInfo {
-        try requireOwnedWindow(pid, windows(allLayers: true).first { $0.windowID == id })
+        try requireOwnedWindow(pid, window(id))
     }
     static func requireOwnedWindow(_ pid: Int32, _ window: WindowInfo?) throws -> WindowInfo {
         guard let window else { throw NativeFailure(code: "WINDOW_UNAVAILABLE", message: "Window closed or is unavailable; refresh getWindows") }

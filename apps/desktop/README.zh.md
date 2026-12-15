@@ -22,6 +22,24 @@ fi 没有原生 DeepSeek 账号登录，并在自身的 bundle 层（`packages/f
 
 按 F12（多媒体功能键键盘上为 Fn+F12）、macOS 的 Command+Option+I 或 Windows 的 Ctrl+Shift+I，可切换当前获得焦点的应用页面的 DevTools，打包版本同样支持。这些原生快捷键通过隐藏的应用菜单项注册。更新遮罩和打包版本的内嵌浏览器禁用 DevTools。
 
+## Chrome 侧边栏
+
+在 fi 应用菜单中选择**显示 Chrome 的 fi Tabs 扩展**。打开 `chrome://extensions`，启用**开发者模式**，选择**加载已解压的扩展程序**，再选择显示的 `fi-tabs` 文件夹。从 Chrome 工具栏打开 **fi for Chrome**。如果使用过旧版本，请在 Chrome 中重新加载并查看新增权限。
+
+在 fi 中选择**连接 Chrome…** 并复制配对码。请在两分钟内将配对码粘贴到扩展中，切勿粘贴到其他位置。配对后，当前 Chrome 会话可以访问桌面对话、发送消息及停止任务。配对码使用一次后即失效。要撤销访问权限，可在任一菜单中选择**断开 Chrome 连接**、生成新配对码或退出 fi。重启 fi 或 Chrome 后需要重新配对。
+
+打开对话标题即可搜索最近的对话或查看正在进行的对话。加号按钮在所选模式下新建对话。发送桌面对话消息前请选择工作区。任务进行期间发送的后续消息会排队。侧边栏按动画帧合并传入的文本，并在收到完整回复后立即显示。请在桌面应用中审批智能体请求。**临时 · fi** 将请求发送给默认 fi 模型，不创建桌面对话。支持 Chrome 内置语言模型的浏览器可通过**本机 · Chrome** 独立运行。附加页面时，Chrome 一次性返回回答或建议的操作，以便 fi 在显示审核提示前进行验证。关闭侧边栏会清除临时对话。
+
+输入框默认包含当前标签页。移除标签即可让后续消息不再包含网页，选择**添加当前标签页**即可恢复分享。这不会清除之前发送的消息。发送时，Chrome 会读取主文档中有限的可见文本和控件，跳过可编辑内容和输入框的值。发送前请检查页面上是否含有敏感信息。点击工具栏中的 fi 图标即可授权访问当前标签页。切换网站后，如果无法读取页面，请再次点击图标，或选择**允许访问此网站**，再发送消息。在受限页面上仍可进行不含网页内容的对话。
+
+执行网页任务时，请在选择**在页面上执行**之前审核建议的点击、填写、滚动或聚焦操作。选择**检查此页的操作结果**即可发送包含最新页面内容的后续消息。切换标签页或导航会取消待确认操作。侧边栏执行这些操作无需 macOS 电脑操作权限。
+
+打开[单车租赁示例](../../README.md#try-the-bike-rental-demo)，让 fi 点击 **Show stations**。[操作预览](docs/chrome/proposal.webp)显示待确认的目标。[执行结果](docs/chrome/detach.webp)显示各站点的数据和移除标签页后的输入框。
+
+如果桌面对话中的回复中断，请在 fi 中打开该对话查看错误详情。如果请求频率达到上限，请稍后重试或切换模型。如果回复达到长度上限，请让 fi 继续回答。在 Chrome 准备本机模型时，可以点击停止按钮并保留未发送的问题。
+
+标签页菜单保留**新建 fi 标签页**（macOS 上为 Command+Shift+Y，其他平台上为 Ctrl+Shift+Y）和**下一个 fi 标签页**（macOS 上为 Option+Shift+Y，其他平台上为 Alt+Shift+Y）。可以将已有标签页分配给 fi 或移出分组，已固定的标签页和个人分组不受影响。蓝色 **fi** 分组仅标记工作，与输入框中的网页标签相互独立。
+
 ## 终端命令
 
 fi Desktop 不再提供终端命令或命令管理菜单。终端工作流使用独立 [CLI](../cli/README.zh.md)，Desktop 插件通过应用中的插件页面管理。升级旧安装前，请使用**管理 dsh 命令… → 移除**取消注册命令。Desktop 不会删除 CLI 或 Desktop 用户数据。
@@ -226,7 +244,7 @@ macOS arm64 命令要求 Apple Silicon。macOS x64 命令可以在 Intel macOS �
 
 ### 运行时文件筛选
 
-Desktop 在本地打包工作区包，并通过目标捆绑的 Node 和 pnpm 安装外部依赖。[Desktop 文件策略](scripts/runtime-file-policy.ts)随后在签名和完整性封装前过滤不可变的 `resources/app.asar/dsh/node_modules` 副本。它排除 TypeScript 声明、已识别的 JavaScript/CSS/TypeScript source map、TypeScript 构建缓存、Domino 测试目录、选定的原生编译器输出和其他平台的 node-pty 预构建文件。Electron-builder 还会从单独收集的 `resources/app.asar/node_modules` 依赖中排除声明、已识别的 source map 和 TypeScript 构建缓存。两个副本都保留运行时 JavaScript、原生模块及其 DLL/EXE 辅助文件、WASM、未知资源、许可证和 notices。依赖清单在完整性封装前经过 electron-builder 的元数据清理，确保归档保持已记录的字节。该策略不修改 npm tarball、捆绑的包管理器或用户安装的插件文件。
+Desktop 在本地打包工作区包，并通过目标捆绑的 Node 和 pnpm 安装外部依赖。构建使用 OpenTelemetry API 1.9.1，以满足捆绑 SDK 的对等依赖要求。[Desktop 文件策略](scripts/runtime-file-policy.ts)随后在签名和完整性封装前过滤不可变的 `resources/app.asar/dsh/node_modules` 副本。它排除 TypeScript 声明、已识别的 JavaScript/CSS/TypeScript source map、TypeScript 构建缓存、Domino 测试目录、选定的原生编译器输出和其他平台的 node-pty 预构建文件。Desktop 排除 Google SDK 的非 Node 回退包和 Web Streams polyfill 的浏览器及打包器产物，保留 Google SDK 的 Node 入口和显式 web 导出以及 Web Streams 的 Node 入口。Electron-builder 还会从单独收集的 `resources/app.asar/node_modules` 依赖中排除声明、已识别的 source map 和 TypeScript 构建缓存。两个副本都保留运行时 JavaScript、原生模块及其 DLL/EXE 辅助文件、WASM、未知资源、许可证和 notices。依赖清单在完整性封装前经过 electron-builder 的元数据清理，确保归档保持已记录的字节。该策略不修改 npm tarball、捆绑的包管理器或用户安装的插件文件。
 
 [Office 转换提供方](../../packages/document/office-to-pdf/README.zh.md)携带目标已声明的原生引擎；kit 未声明匹配原生目标时携带 WASM 引擎。准备阶段在打包前拒绝缺少目标引擎的情况。完整 Office 依赖（CLI、JavaScript 库和选定引擎的可执行文件、数据、许可证及 notices）解包到 `resources/app.asar.unpacked/dsh/node_modules/` 下。Desktop Host 从这些物理目录加载 Office 适配器和引擎，使 Linux 引擎探测不使用 ASAR 文件系统语义，并向加载的技能提供独立 Node 和解包后 CLI 的绝对路径。归档载体的 Node 来自解压后的主运行时，其他载体使用包内目录；CLI 位于解包后的 `@deepseek-ai/libreoffice-kit/lib/cli.js`。macOS 上的原生辅助程序获得 [LibreOffice UNO 桥](https://github.com/LibreOffice/core/blob/master/sysui/desktop/macosx/hardened_runtime.xcent.in)所需的 JIT entitlement。
 
@@ -243,6 +261,8 @@ Windows 安装器在启动时和选定目标目录后检查应用是否正在运
 解压失败时，安装器会把 7-Zip 的结果和完整错误输出写入更新缓存目录 `%LOCALAPPDATA%\fi-updater\installer-logs\extract-failure-<时间戳>.log`，并在弹窗中显示首条错误行和 **复制错误信息** 按钮；静默安装只写入报告。未签名的 Windows 构建（`DSH_DESKTOP_UNSIGNED=1`）会将安装包命名为 `fi-<版本>-win-x64-unsigned.exe`，以免被误当作发布产物。
 
 ### 发布更新
+
+[桌面构建工作流](../../.github/workflows/fi-desktop-build.yml)在 Windows 和 Linux 上测试更新、Chrome 配对、电脑操作和 MCP。选择 `tests_only` 可仅运行测试而不生成安装包。完整运行还会检查打包后的运行时，并将安装包和更新文件上传为工作流产物。
 
 `DSH_DESKTOP_AUTO_UPDATE_ENV` 可取 `test` 或 `production`；未设置时使用 `test`。生成 GitHub Release 的已签名产物前需设置 `DSH_DESKTOP_AUTO_UPDATE_ENV=production`。打包随后写入源码固定的公开 GitHub provider [`OJamals/fi`](https://github.com/OJamals/fi)，因为 electron-builder 不会为 GitHub 推断预发布频道，还会根据 Desktop 版本为它显式设置频道，并继续禁用 electron-builder 自动发布；发布仍是显式 release 操作，下方的 COS 上传命令会直接拒绝 `production` 环境。已发布的稳定 release 是稳定安装的官方更新流；preview 安装会跟随已发布的 preview prerelease；草稿 release 永远不会到达 updater。每个 release 都必须包含平台更新元数据及其引用的全部产物；`fi Preview 04` 仅发布 macOS arm64，因此它的 `preview-mac.yml` 包含 arm64 ZIP 条目，不包含 x64 条目。
 
@@ -322,7 +342,7 @@ pnpm run package:desktop:win:x64:unsigned
 
 ### 未签名 macOS 测试构建
 
-桌面打包会在 Electron 归档外部署对应平台的[电脑操作助手](../../packages/computer-use/cua/README.zh.md)。在 macOS 上，主运行时文件签名后，助手作为独立应用签名。
+桌面打包会在 Electron 归档外部署对应平台的[电脑操作助手](../../packages/computer-use/cua/README.zh.md)。在 macOS 上，主运行时文件签名后，助手作为独立应用签名。打包时会检查每个框架包是否包含声明的主入口文件。运行时准备完成及应用打包后，检查程序都会导入电脑操作提供方并确认其默认处于停用状态。
 
 在 Apple Silicon 上，使用完整的未签名打包命令进行本地安装测试：
 

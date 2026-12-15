@@ -16,7 +16,7 @@ import {
 } from '@deepseek-ai/dsh-app-boot'
 import { provideCmdline } from '@deepseek-ai/dsh-cmdline'
 import { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
-import type { Agent } from '@deepseek-ai/dsh-agent'
+import { assembleContextFor, type Agent } from '@deepseek-ai/dsh-agent'
 import type { PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { dump, load } from 'js-yaml'
@@ -116,7 +116,6 @@ async function bootWeb(
       { id: 'directory-picker-browse', name: '@deepseek-ai/dsh-host-directory-picker-browse' },
       { id: 'ui-directory-picker-browse', name: '@deepseek-ai/dsh-client-ui-directory-picker-browse' },
     ] },
-    { id: 'agent-preset-registry', config: { default: 'standard' } },
     ...extra,
   ]
   const home = profileHome
@@ -242,12 +241,12 @@ describe('the shipped Web composition', () => {
     }
   })
 
-  it('supplies both shipped presets, and only those, from the system root', async () => {
+  it('ships the compatibility presets and defaults new chats to PTC', async () => {
     const listed = await ctx.agentPresets.list()
 
     expect(listed.map(preset => preset.id).sort()).toEqual(['cordis', 'minimal', 'ptc', 'standard'])
     expect(listed.every(preset => !('path' in preset))).toBe(true)
-    expect(ctx.agentPresets.defaultId).toBe('standard')
+    expect(ctx.agentPresets.defaultId).toBe('ptc')
   })
 
   it('composes the full agent from `standard`', async () => {
@@ -412,13 +411,24 @@ describe('the shipped Web composition', () => {
       // One tool reaches the MODEL: the transport. The registry's catalog for
       // this agent is unchanged — PTC mode collapses the presentation, not
       // the capabilities — so the assembly is what carries the claim.
-      const assembly = await ctx.systemPrompt.assemble({ scope: coded.agent })
+      const assembly = await ctx.systemPrompt.assemble(assembleContextFor(coded.agent))
       expect(assembly.tools.map(tool => tool.name)).toEqual(['run_code'])
       expect(toolNames(ctx, coded.agent)).not.toContain('str_replace_editor')
       expect(ctx.commands.find(coded.agent, 'goal')).toBeDefined()
       const sdk = assembly.sections.find(section => section.name === 'tools:sdk')?.text ?? ''
       expect(sdk).not.toContain('str_replace_editor')
       expect(sdk).toContain('web_search')
+      expect(sdk).not.toContain('  web_fetch: {')
+      const lookup = await ctx.tools.execute({
+        callId: ToolCallId('ptc-binding-lookup'),
+        name: 'run_code',
+        arguments: { description: 'Inspect tool documentation', code: 'return await tools.describe_tool({ name: "web_fetch" })' },
+        signal: new AbortController().signal,
+        agent: coded.agent,
+      })
+      expect(lookup.isError).toBe(false)
+      expect(JSON.stringify(lookup.content)).toContain('web_fetch')
+      expect(JSON.stringify(lookup.content)).toContain('parameters')
 
       // The presentation is this agent's alone: the deployment default is
       // native, and the session composed from `standard` still sees it.
@@ -849,21 +859,22 @@ describe('a delegated child', () => {
 })
 
 describe('the default preset as a user setting', () => {
-  it('composes an unnamed session from the stored default, not the composed one', async () => {
-    expect(ctx.agentPresets.defaultId).toBe('standard')
+  it('retains an old picker choice without applying it to a new automatic session', async () => {
+    expect(ctx.agentPresets.defaultId).toBe('ptc')
 
     await ctx.settings.update(SETTINGS_NAMESPACE, { selectedDefault: 'minimal' })
     try {
-      expect(ctx.agentPresets.defaultId).toBe('minimal')
+      expect(ctx.agentPresets.defaultId).toBe('ptc')
+      expect(ctx.agentPresets.config.selectedDefault.get()).toBe('minimal')
 
       const handle = await ctx.agents.create({
         sessionId: SessionId('preset-user-default'),
         setup: agentCtx => ctx.agentPresets.mount(agentCtx).then(() => undefined),
       })
       try {
-        // `mount()` with no id resolves the effective default. One tool, not
-        // `standard`'s catalog: the setting decided the composition.
-        expect(toolNames(ctx, handle.agent)).toEqual(['bash'])
+        const prompt = await ctx.systemPrompt.assemble(assembleContextFor(handle.agent))
+        expect(prompt.tools.map(tool => tool.name)).toEqual(['run_code'])
+        expect(toolNames(ctx, handle.agent)).toContain('describe_tool')
       } finally {
         await handle.dispose()
       }
@@ -874,7 +885,7 @@ describe('the default preset as a user setting', () => {
       await ctx.settings.replace(SETTINGS_NAMESPACE, {})
     }
 
-    expect(ctx.agentPresets.defaultId).toBe('standard')
+    expect(ctx.agentPresets.defaultId).toBe('ptc')
   })
 })
 
@@ -888,7 +899,7 @@ describe('a profile patch stored before Developer tools owned preset selection',
     // Loader resolves the declared fields and leaves the extra one alone.
     legacy = await bootWeb(legacyHome, [{
       id: SETTINGS_NAMESPACE,
-      config: { default: 'standard', selectedDefault: 'minimal', modeSelectionEnabled: false },
+      config: { default: 'standard', allowSelectedDefault: true, selectedDefault: 'minimal', modeSelectionEnabled: false },
     }])
   }, 120_000)
   afterAll(async () => {

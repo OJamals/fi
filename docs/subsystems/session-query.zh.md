@@ -506,4 +506,27 @@ async readEvent(request: SessionEventReadRequest, signal?: AbortSignal): Promise
 Types: [SessionId](core.zh.md) · [SessionTitleSnapshot](session-title.zh.md)
 
 Source: [`packages/session-query/session-query/src/index.ts`](../../packages/session-query/session-query/src/index.ts)
+
+<a id="session-query-events"></a>
+
+### `session-query/*` events
+
+<a id="session-queryexclude--bail"></a>
+
+#### `session-query/exclude` — bail
+
+Exclude a removed Session from discovery, indexed search and direct reads.
+
+```ts cordis-catalog
+/**
+ * Exclude a removed Session from discovery, indexed search and direct reads.
+ * @param sessionId - candidate Session identity.
+ * @mode bail
+ */
+'session-query/exclude'(sessionId: SessionId): true | undefined
+```
+
+Types: [SessionId](core.zh.md)
+
+Source: [`packages/session-query/session-query/src/index.ts`](../../packages/session-query/session-query/src/index.ts)
 <!-- END GENERATED cordis-surface -->

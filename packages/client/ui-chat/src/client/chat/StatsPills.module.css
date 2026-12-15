@@ -65,3 +65,25 @@ button.pill[aria-expanded='true'] {
   color: var(--dsw-alias-separator-primary);
   margin: 0 6px;
 }
+
+/* Full timing and cache details stay available in each button's dialog. */
+@container (max-width: 460px) {
+  .root {
+    gap: 4px;
+  }
+
+  .pill {
+    gap: 4px;
+    padding-inline: 4px;
+  }
+
+  .detail {
+    display: none;
+  }
+}
+
+@container (max-width: 270px) {
+  .pill svg {
+    display: none;
+  }
+}

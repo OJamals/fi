@@ -182,6 +182,13 @@ actor AXWorker {
         guard let id = window ?? scope?.scope.windowID else { return nil }
         return ActivityTarget(process: identity, windowID: id)
     }
+    /// Window-specific feedback never falls back to a different application's front window.
+    func feedbackTarget(_ params: RequestParameters, result: JSONValue) -> ActivityTarget? {
+        guard let handle = params.values["appHandle"]?.string, let process = try? validateIdentity(handle) else { return nil }
+        if let id = result["windowId"].string.flatMap(UInt32.init) { return ActivityTarget(process: process, windowID: id) }
+        if let explicit = activityTarget(params) { return explicit }
+        return keyboardTarget(process)
+    }
     func acquire(_ identity: ProcessIdentity, authorization: JSONValue, pendingHandle: String? = nil) throws -> String {
         // Reuse requires the same process and selected authorization; changed authorization must re-select.
         if let old = targets.first(where: { if case .running(let value, _) = $0.value { return value.pid == identity.pid }; return false }) {
@@ -256,7 +263,7 @@ actor AXWorker {
         /// The operation has no position.
         case none
         case point(WindowRoute, WindowPoint, PointerGesture)
-        /// The center of an element of the given process. Its bounds are read only for a `prepare` frame.
+        /// The center of a resolved element in its own window.
         case element(AXUIElement, ProcessIdentity, PointerGesture)
     }
 
@@ -266,7 +273,8 @@ actor AXWorker {
     func execute(_ method: String, deadline: ContinuousClock.Instant, params: RequestParameters, catalog: ApplicationCatalogSnapshot, installed: InstalledApplication? = nil,
                  trace: ScreenshotTrace? = nil, keyboardActivity: KeyboardActivity? = nil,
                  pointerDown: (@MainActor @Sendable () -> Void)? = nil,
-                 sendPrepare: OperationPrepare.Send? = nil) async throws -> DriverOutcome {
+                 sendPrepare: OperationPrepare.Send? = nil,
+                 feedback: (@MainActor @Sendable (ActivityTarget, PointerTarget) -> Void)? = nil) async throws -> DriverOutcome {
         try cancellation.check()
         guard !closed else { throw NativeFailure(code: "NATIVE_CLOSED", message: "Helper is closing") }
         var prepared: WindowRoute?
@@ -287,14 +295,19 @@ actor AXWorker {
                 if let prepared { try WindowPointerInput.validateWindow(prepared) }
                 if let route = operation.route, route.windowID != prepared?.windowID { try WindowPointerInput.validateWindow(route) }
             },
-            perform: { operation in try await operation.perform() })
+            perform: { operation in
+                if let feedback, let hit = try? self.target(of: operation.pointer, params: params, forDisplay: true) {
+                    await feedback(ActivityTarget(process: hit.route.owner, windowID: hit.route.windowID), hit.target)
+                    try Task.checkCancellation()
+                    try self.cancellation.check()
+                }
+                return try await operation.perform()
+            })
     }
 
-    /// The pointer input that a request sends in its `prepare` frame, with the window whose bounds place it. A request
-    /// carries pointer input only when it names its window; other requests read no bounds here. The center of an
-    /// element can lie outside its window; the frame of such an operation carries no pointer input.
-    private func target(of pointer: PointerSource, params: RequestParameters) throws -> (target: PointerTarget, route: WindowRoute)? {
-        guard params.contains("windowId") else { return nil }
+    /// Only named windows enter prepare frames. Local feedback can also use a resolved element's own window.
+    private func target(of pointer: PointerSource, params: RequestParameters, forDisplay: Bool = false) throws -> (target: PointerTarget, route: WindowRoute)? {
+        guard forDisplay || params.contains("windowId") else { return nil }
         let route: WindowRoute
         let position: WindowPoint
         let gesture: PointerGesture
@@ -305,7 +318,8 @@ actor AXWorker {
             position = point
             gesture = kind
         case .element(let element, let identity, let kind):
-            guard let id = try params.optionalWindowID(), (try? ax().enclosingWindow(element))?.id == id,
+            let requested = try params.optionalWindowID()
+            guard let id = (try? ax().enclosingWindow(element))?.id, requested == nil || requested == id,
                   let bounds = try? ax().bounds(element),
                   let window = try? NativePlatform.ownedWindow(identity.pid, id) else { return nil }
             route = WindowRoute(owner: identity, windowID: id, bounds: window.bounds)

@@ -78,7 +78,11 @@ describe('web e2e: a git workspace turn ends with its changed files', () => {
       developerTools: false,
       compareReplaySession: true,
       extraOverlayPath: fileURLToPath(new URL('./changed-files-turn.overlay.yml', import.meta.url)),
-      ...(replayOverride === undefined ? {} : { replayFixture: FIXTURE, replayOverride }),
+      ...(replayOverride === undefined ? {} : {
+        replayFixture: FIXTURE,
+        replayOverride,
+        replayChildFixtures: [fileURLToPath(new URL('../../../snapshots/web/feedback-command/session.v3.jsonl', import.meta.url))],
+      }),
     })
     await seedRepository(join(scaffold.workspaceCwd, 'workspace'))
     browser = await chromium.launch()
@@ -777,4 +781,30 @@ describe('web e2e: a git workspace turn ends with its changed files', () => {
     expect(previewTripwire.warnings).toEqual([])
   })
 
+  it.skipIf(MODE === 'record')('edits the first message and restores only reviewed Git files', async () => {
+    const head = () => execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' })
+    const commit = head()
+    const ignored = await readFile(join(cwd, 'app.local'), 'utf8')
+    await page.getByRole('button', { name: '编辑消息' }).click()
+    const dialog = page.locator('[data-message-editor]')
+    const revised = '请只回答这个问题，不要修改文件。'
+    await dialog.getByRole('textbox').fill(revised)
+    await dialog.locator('summary').click({ timeout: 5000 })
+    expect(await dialog.locator('details > code').allTextContents()).toEqual(['intro.md', 'notes.txt', 'src/util.ts'])
+    const restore = dialog.getByRole('checkbox')
+    expect(await restore.isChecked()).toBe(false)
+    await restore.check()
+    const settled = scaffold.whenTurnSettled()
+    await dialog.getByRole('button', { name: '发送', exact: true }).click()
+    await expect.poll(() => page.getByText(revised, { exact: true }).count(), { timeout: 10_000 }).toBe(1)
+    await settled
+    await expect.poll(() => page.getByText('LIGHTHOUSE', { exact: true }).count()).toBe(1)
+    expect(await page.getByText(PROMPT, { exact: true }).count()).toBe(0)
+    expect(await readFile(join(cwd, 'intro.md'), 'utf8')).toBe('# 示例项目\n\n一个用于演示的仓库。\n')
+    expect(await readFile(join(cwd, 'notes.txt'), 'utf8')).toBe('start\n')
+    await expect(readFile(join(cwd, 'src/util.ts'))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await readFile(join(cwd, 'app.local'), 'utf8')).toBe(ignored)
+    expect(head()).toBe(commit)
+    expect(tripwire.pageErrors).toEqual([])
+  })
 })

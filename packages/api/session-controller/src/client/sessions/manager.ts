@@ -1,5 +1,6 @@
 /** Host catalog, durable projection caches, and explicitly retained Client instances. */
 
+import type { SessionRevision } from '../../types.ts'
 import type { SubagentAddress } from '@deepseek-ai/dsh-subagent/client'
 import { SessionSeq, type SessionId, type SessionSeqCursor } from '@deepseek-ai/dsh-session/types'
 import type { SessionProjectionMap } from '@deepseek-ai/dsh-session-projection/types'
@@ -520,6 +521,16 @@ export class SessionManager {
   }
 
   /**
+   * Remove a chat from the catalog after Host confirmation.
+   * @param sessionId - chat to remove.
+   */
+  async delete(sessionId: SessionId): Promise<void> {
+    const result = await this.remote.session.delete(sessionId)
+    if (!result.ok) throw new Error(result.error.message)
+    this.handleSessionRemoved(sessionId)
+  }
+
+  /**
    * Contract session.fork; on success merge the child into summaries
    * immediately (same synchronous-addressability guarantee as create).
    * Blankness starts provisionally true so the authoritative Host summary can
@@ -530,12 +541,13 @@ export class SessionManager {
    * @returns the fork result (the child session id).
    */
   async fork(
-    opts: { sessionId: SessionId; atSeq?: SessionSeq },
+    opts: { sessionId: SessionId; atSeq?: SessionSeq; revision?: SessionRevision },
   ): Promise<RemoteResult<{ sessionId: SessionId }>> {
     const source = this.summaries.find(s => s.sessionId === opts.sessionId)
     const result = await this.remote.session.fork({
       sessionId: opts.sessionId,
       ...opts.atSeq === undefined ? {} : { atSeq: opts.atSeq },
+      ...opts.revision === undefined ? {} : { revision: opts.revision },
     })
     const childId = result.ok
       ? result.value.sessionId

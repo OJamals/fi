@@ -9,6 +9,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import type { Browser, Locator, Page } from 'playwright'
 import { chromium } from 'playwright'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { OPTIONAL_BUNDLES } from '@deepseek-ai/dsh-app-boot'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import { join } from 'node:path'
@@ -143,13 +144,35 @@ describe('web e2e: plugin configuration pages', () => {
     await panel.getByLabel('参数，每行一个').fill(['--import', import.meta.resolve('tsx/esm'), fixture].join('\n'))
     await click('保存服务器')
     await expect.poll(() => enabled.getAttribute('aria-checked')).toBe('false')
+    await panel.getByText('已停用', { exact: true }).waitFor()
+    expect(await panel.locator('details').count()).toBe(0)
     await click('测试连接')
     await panel.getByText(/这会运行上方的命令/).waitFor()
     await click('开始测试')
     await panel.getByText('连接成功，发现 6 个工具。').waitFor({ timeout: 15000 })
     expect(await enabled.getAttribute('aria-checked')).toBe('false')
+    await panel.getByText('6 个工具', { exact: true }).click()
+    await panel.getByText('admin.reset', { exact: true }).waitFor()
     await enabled.click()
     await expect.poll(() => enabled.getAttribute('aria-checked')).toBe('true')
+    await panel.getByText('上次测试', { exact: true }).waitFor()
+    const session = await scaffold.ctx.agents.create({
+      sessionId: SessionId('mcp-inventory'), meta: { cwd: scaffold.workspaceCwd },
+      agentOptions: await scaffold.ctx.agentDefaultModel.resolveSelection() ?? {},
+    })
+    try {
+      await panel.getByText('已连接', { exact: true }).waitFor({ timeout: 10_000 })
+      expect(await panel.getByText('上次测试', { exact: true }).count()).toBe(0)
+      await panel.getByText('6 个工具', { exact: true }).click()
+      await panel.getByText('greet', { exact: true }).waitFor()
+      const live = await captureStableAria(page, '[data-plugin-panel] section:has(details)', scaffold.workspaceCwd, {
+        replacements: [[process.execPath, '<node>'], [import.meta.resolve('tsx/esm'), '<tsx>'], [fixture, '<server>']],
+      })
+      await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'mcp-live.expected.md'), live, MODE)
+    } finally {
+      await session.dispose()
+    }
+    await panel.getByText('已连接', { exact: true }).waitFor({ state: 'detached' })
     await click('编辑')
     await panel.getByLabel('工具超时（秒）').fill('12')
     await click('保存服务器')
@@ -280,10 +303,32 @@ describe('web e2e: plugin configuration pages', () => {
     const toggle = panel.getByRole('switch', { name: '允许 Agent 为子智能体选择模型' })
     const save = panel.getByRole('button', { name: '保存', exact: true })
     expect(await picker.textContent()).toBe('与父 Agent 相同')
+    await scaffold.ctx.settings.update('llm-pi-ai', { providers: {
+      'fixture-gateway': {
+        displayName: 'Test Gateway', api: 'openai-completions', baseURL: 'https://gateway.example/v1',
+        models: [
+          { id: 'gemini-flash', name: 'Gemini Flash' },
+          ...Array.from({ length: 100 }, (_, i) => ({ id: `other-${i}`, name: `Other ${i}` })),
+          { id: 'orion-pro', name: 'Orion Pro' },
+        ],
+      },
+    } })
     await picker.click()
-    await page.getByRole('menu').getByRole('menuitem').nth(1).click()
+    const search = panel.getByRole('searchbox', { name: '搜索模型或提供方' })
+    await search.fill('fixture-gateway orion')
+    await panel.getByRole('button', { name: /Orion Pro/ }).waitFor()
+    await search.fill('gemini')
+    await panel.getByRole('button', { name: /Gemini Flash/ }).click()
+    expect(await picker.textContent()).toBe('Gemini Flash · Test Gateway')
+    await picker.click()
+    await search.fill('deepseek-official vision')
+    const model = panel.getByRole('button', { name: /DeepSeek-V4-Flash-Vision-Exp/ })
+    await model.waitFor()
+    const choices = await captureStableAria(page, '[data-plugin-panel] fieldset:has(input[type=search])', scaffold.workspaceCwd)
+    await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'subagent-picker.expected.md'), choices, MODE)
+    await model.click()
     const chosen = await picker.textContent()
-    expect(chosen).not.toBe('与父 Agent 相同')
+    expect(chosen).toBe('DeepSeek-V4-Flash-Vision-Exp · DeepSeek')
     await save.click()
     await expect.poll(() => save.isDisabled()).toBe(true)
     const saved = await settingsDocument()
@@ -295,7 +340,7 @@ describe('web e2e: plugin configuration pages', () => {
     await expect.poll(() => picker.textContent()).toBe(chosen)
     expect(await toggle.getAttribute('aria-checked')).toBe('false')
     await picker.click()
-    await page.getByRole('menuitem', { name: '与父 Agent 相同', exact: true }).click()
+    await panel.getByRole('button', { name: '与父 Agent 相同', exact: true }).click()
     await save.click()
     await expect.poll(settingsDocument).toContain('defaultModel: parent')
     expect(await toggle.getAttribute('aria-checked')).toBe('false')
@@ -312,8 +357,11 @@ describe('web e2e: plugin configuration pages', () => {
     await toggle.click()
     const models = panel.getByRole('group', { name: 'Agent 可选择的模型' })
     await models.waitFor({ timeout: 10_000 })
-    const firstModel = models.getByRole('checkbox').first()
-    await firstModel.check()
+    await models.getByRole('button', { name: '全选可用模型' }).click()
+    await expect.poll(() => models.locator('input[type=checkbox]:not(:checked)').count()).toBe(0)
+    await models.getByRole('searchbox').fill('vision')
+    expect(await models.getByRole('checkbox').count()).toBe(1)
+    expect(await models.getByRole('checkbox').isChecked()).toBe(true)
     const save = panel.getByRole('button', { name: '保存', exact: true })
     await save.click()
 
@@ -486,7 +534,7 @@ describe('web e2e: plugin configuration pages', () => {
 
   it.skipIf(MODE === 'record')('keeps the fixture inventory closed', async () => {
     expect(tripwire.warnings).toEqual([])
-    await assertFixtureInventory(SNAPSHOT_DIR, ['bundle.expected.md', 'mcp.expected.md', 'official.expected.md', 'row.expected.md', 'subagent.expected.md'])
+    await assertFixtureInventory(SNAPSHOT_DIR, ['bundle.expected.md', 'mcp.expected.md', 'mcp-live.expected.md', 'official.expected.md', 'row.expected.md', 'subagent.expected.md', 'subagent-picker.expected.md'])
   })
 
 

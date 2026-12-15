@@ -192,6 +192,7 @@ export async function syncTools(
     // sees either the full generation or none of it — never a partial set.
     for (const dispose of disposers.values()) dispose()
     ctx.logger.error(`mcp-client(${opts.serverName}): tool registration failed, no tools registered: ${String(error)}`)
+    opts.publish?.(new Map())
     if (opts.registrationFailure === 'throw') throw error
     return new Map()
   }

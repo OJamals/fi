@@ -530,6 +530,27 @@ describe('SQLite session search', () => {
     await expect(ctx.sessionQuery.searchSessions({ query: '*' })).resolves.toEqual({ items: [] })
   })
 
+  it('removes deleted chats from exact reads and an already populated index', async () => {
+    const stored = header('cold')
+    TestPersistence.reset([{ meta: stored, events: messageEvents('needle') }])
+    const ctx = await liveContext()
+    await ctx.plugin(TestPersistence)
+    const live = ctx.sessions.create(SessionId('active'), { seed: messageEvents('needle') })
+    const service = ctx.sessionQuery
+    expect((await service.searchSessions({ query: 'needle' })).items).toHaveLength(2)
+    const removed = new Set([stored.id, live.id])
+    ctx.on('session-query/exclude', id => removed.has(id) ? true : undefined)
+    expect(await service.listSessions()).toEqual([])
+    expect((await service.searchSessions({ query: 'needle' })).items).toEqual([])
+    for (const id of removed) {
+      const missing = { code: 'SESSION_QUERY_SESSION_NOT_FOUND' }
+      await expect(service.observeSession(id)).rejects.toMatchObject(missing)
+      await expect(service.readSession(id)).rejects.toMatchObject(missing)
+      await expect(service.readTitle(id)).rejects.toMatchObject(missing)
+      await expect(service.searchEvents({ sessionId: id, query: 'needle' })).rejects.toMatchObject(missing)
+    }
+  })
+
   it('ranks live and persisted matches on one source-comparable contract', async () => {
     const persisted = header('z-persisted')
     TestPersistence.reset([

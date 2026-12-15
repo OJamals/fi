@@ -1,0 +1,6 @@
+- group "子智能体默认模型":
+  - text: 子智能体默认模型
+  - searchbox "搜索模型或提供方": deepseek-official vision
+  - button "与父 Agent 相同"
+  - text: DeepSeek
+  - button "DeepSeek-V4-Flash-Vision-Exp deepseek-official/deepseek-v4-flash-vision-exp"

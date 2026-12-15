@@ -1469,6 +1469,63 @@ describe('WorkspaceBrowser', () => {
     }
   })
 
+  it('moves through matching sessions, returns to the query and opens a result with the keyboard', () => {
+    const open = vi.fn()
+    mount({
+      useSessions: hook(sessionState([
+        summary('target', 2, { displayTitle: 'Needle session' }),
+        summary('other', 1, { displayTitle: 'Needle again' }),
+      ])),
+      open,
+    })
+    const toggle = screen.getByRole('button', { name: '搜索会话' })
+    const input = screen.getByPlaceholderText<HTMLInputElement>('搜索会话名称')
+    fireEvent.click(toggle)
+    fireEvent.change(input, { target: { value: 'needle' } })
+    const [first, last] = screen.getAllByRole('treeitem')
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(first)
+    fireEvent.keyDown(first!, { key: 'End' })
+    expect(document.activeElement).toBe(last)
+    fireEvent.keyDown(last!, { key: 'Home' })
+    expect(document.activeElement).toBe(first)
+    fireEvent.keyDown(first!, { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(input)
+    fireEvent.keyDown(input, { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(last)
+    fireEvent.keyDown(last!, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(last)
+    fireEvent.keyDown(last!, { key: 'Escape' })
+    expect(document.activeElement).toBe(toggle)
+    expect(input.value).toBe('')
+    expect(open).not.toHaveBeenCalled()
+    fireEvent.click(toggle)
+    fireEvent.change(input, { target: { value: 'needle' } })
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' })
+    fireEvent.keyDown(document.activeElement!, { key: 'Enter' })
+    expect(open).toHaveBeenCalledWith(sid('other'))
+    expect(input.value).toBe('')
+  })
+
+  it('opens the first search hit on Enter and leaves composition and editing keys alone', () => {
+    const open = vi.fn()
+    mount({ useSessions: hook(sessionState([summary('target', 2, { displayTitle: 'Needle' })])), open })
+    fireEvent.click(screen.getByRole('button', { name: '搜索会话' }))
+    const input = screen.getByPlaceholderText<HTMLInputElement>('搜索会话名称')
+    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.change(input, { target: { value: 'no matches' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.change(input, { target: { value: 'needle' } })
+    for (const key of ['Home', 'End', ' ', 'Tab']) expect(fireEvent.keyDown(input, { key })).toBe(true)
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(input, { key: 'Enter', repeat: true })
+    fireEvent.keyDown(input, { key: 'Enter', shiftKey: true })
+    expect(open).not.toHaveBeenCalled()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(open).toHaveBeenCalledWith(sid('target'))
+  })
+
   it('collapses an empty search on outside click but keeps a non-empty query expanded', () => {
     mount()
     const search = screen.getByRole('button', { name: '搜索会话' })
@@ -1910,10 +1967,10 @@ describe('WorkspaceBrowser', () => {
       expect(screen.queryByPlaceholderText('搜索会话名称')).toBeNull()
       fireEvent.click(screen.getByRole('button', { name: '搜索会话' }))
       expect(expandSidebar).toHaveBeenCalledTimes(1)
-      // The wide flip mounts the input and focuses it after the slide.
+      // Typing can start on the next frame while the sidebar slides open.
       rerender(b, { wide: true })
       const input = screen.getByPlaceholderText('搜索会话名称')
-      act(() => { vi.advanceTimersByTime(300) })
+      act(() => { vi.advanceTimersToNextFrame() })
       expect(document.activeElement).toBe(input)
       // Wide search button is decorative (tabIndex -1, no expand call).
       fireEvent.click(screen.getByRole('button', { name: '搜索会话' }))

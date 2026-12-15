@@ -22,6 +22,7 @@
   - text: 子智能体默认模型
   - paragraph: 下次委派时生效，除非 Agent 或工具指定了模型。
   - button "子智能体默认模型 与父 Agent 相同": 与父 Agent 相同
+  - button "刷新模型"
   - text: 允许 Agent 为子智能体选择模型
   - switch "允许 Agent 为子智能体选择模型"
   - paragraph: 关闭后，子智能体使用配置的默认模型或继承父 Agent 的模型；已选模型会保留。

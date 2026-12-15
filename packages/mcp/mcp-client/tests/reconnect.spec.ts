@@ -55,7 +55,7 @@ vi.mock('@modelcontextprotocol/client/stdio', () => ({
 
 // vi.mock is hoisted above static imports, so the modules under test see the
 // mocked SDK even through a static import.
-import { apply } from '@deepseek-ai/dsh-mcp-client/src/index.ts'
+import { apply, watchMcpServers } from '@deepseek-ai/dsh-mcp-client/src/index.ts'
 import { RECONNECT_DEFAULTS, resolveReconnectPolicy, startConnection } from '@deepseek-ai/dsh-mcp-client/src/connection.ts'
 
 // ---- Helpers ----
@@ -173,6 +173,35 @@ describe('reconnect supervisor', () => {
     } finally {
       reconnectGate.resolve()
       await handle.dispose()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('updates live tool names on notifications, reconnect and removal without exposing connection settings', async () => {
+    const lifetime = new AbortController()
+    const stream = watchMcpServers(ctx, [], lifetime.signal)
+    try {
+      expect((await stream.next()).value).toEqual([])
+      const config = { ...stdioConfig({ initialDelayMs: 5, maxDelayMs: 40 }), env: { TOKEN: 'private-value' } }
+      const starting = apply(ctx, config)
+      expect((await stream.next()).value).toMatchObject([{ state: 'connecting', tools: [] }])
+      await starting
+      expect((await stream.next()).value).toEqual([{
+        profile: true, serverName: 'srv', transport: 'stdio', toolLoading: 'eager', state: 'connected', tools: ['remote'],
+      }])
+      mockListTools.mockResolvedValue(listing('updated'))
+      const notify = mockSetNotificationHandler.mock.calls[0]![1] as () => void
+      notify()
+      expect((await stream.next()).value).toMatchObject([{ state: 'connected', tools: ['updated'] }])
+      mockListTools.mockResolvedValue(listing('revived'))
+      instances[0]!.onclose?.()
+      expect((await stream.next()).value).toMatchObject([{ state: 'reconnecting', tools: [] }])
+      expect((await stream.next()).value).toMatchObject([{ state: 'connected', tools: ['revived'] }])
+      await ctx.fiber.dispose()
+      expect((await stream.next()).value).toEqual([])
+    } finally {
+      lifetime.abort()
+      await stream.return()
       await ctx.fiber.dispose()
     }
   })

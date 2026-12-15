@@ -69,7 +69,7 @@ Web 和桌面配置均包含[电脑操作](../../computer-use/cua/README.zh.md)�
 
 ### 按会话的 agent 设置
 
-每个浏览器会话选择一个随发行版交付的 preset（默认 `standard`）。Agent 预设设置页可更改默认项并编辑预设的子插件；保存结果持久化到 `$FI_HOME/profiles/web/cordis.patch.yml`。只有 Host 提供可编辑的 profile 时，Creator 的插件管理工具才会启用。
+网页端和桌面端的新会话使用[自适应 PTC](../../core/agent-tool-presentation/README.zh.md)。模型只直接调用 `run_code`。简短追问最多可回溯六条用户消息，包含当前输入。切换任务时，工具说明会立即更新。已有会话按记录的预设重新打开。注册表忽略之前保存的选择。自定义配置可启用 `ui-agent-preset` 并将 `agent-preset-registry.config.allowSelectedDefault` 设为 `true` 以手动选择预设。插件管理器仍要求配置可编辑，并逐次检查操作权限。
 
 -----
 

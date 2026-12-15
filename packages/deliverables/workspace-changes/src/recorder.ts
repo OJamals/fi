@@ -5,6 +5,7 @@ import { homedir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import { captureFile, mutationPath, sameCapture, type Capture } from './capture.ts'
+import { readHead, rewindTrees, type TurnTrees } from './rewind.ts'
 import { compareText } from './compare.ts'
 import {
   blobText, diffTrees, gitlinkPaths, ignoredPaths, locateGitWorkspace, snapshotTree, treeBlob, type GitRunner, type GitWorkspace,
@@ -13,7 +14,7 @@ import {
   canonicalPath, compareDisplay, displayPathOf, durablePathOf, isInside, isTemporaryPath, livePathOf, temporaryRoots, toPosix,
 } from './paths.ts'
 import type {
-  WorkspaceChangedFile, WorkspaceChangesSummary, WorkspaceFileDiff, WorkspaceRestoreResult, WorkspaceRestoreSide,
+  WorkspaceChangedFile, WorkspaceChangesSummary, WorkspaceFileDiff, WorkspaceRestoreResult, WorkspaceRestoreSide, WorkspaceRewind,
 } from './types.ts'
 
 /** Facts shared by every recorder of one plugin instance. */
@@ -119,6 +120,8 @@ export class TurnRecorder {
   private repository: Repository | null = null
   /** Temporary directory holding this Session's snapshot objects, scratch indexes, and captured copies. */
   private scratch: Promise<string> | undefined
+  /** Git intervals retained for review while this recorder lives. */
+  private readonly trees = new Map<number, TurnTrees>()
   /** Records by the sequence of the event that announced them. */
   private readonly records = new Map<number, TurnRecord>()
   private readonly lifetime = new AbortController()
@@ -224,6 +227,28 @@ export class TurnRecorder {
   }
 
   /**
+   * Require a complete interval with no unobserved changes between turns.
+   * @param turns - tool-bearing turns in source order.
+   * @param signal - caller lifetime.
+   * @param expected - reviewed snapshot identity for a write, absent for preview.
+   * @returns the reviewed interval or undefined for missing or inconsistent snapshots.
+   */
+  async rewind(turns: readonly number[], signal: AbortSignal, expected?: string): Promise<WorkspaceRewind | undefined> {
+    await this.settled()
+    const repository = this.repository
+    if (!repository || this.lifetime.signal.aborted) return undefined
+    let interval: TurnTrees | undefined
+    for (const turn of turns) {
+      const trees = this.trees.get(turn)
+      if (!trees || (interval && interval.after !== trees.before)) return undefined
+      interval = { ...trees, before: interval?.before ?? trees.before }
+    }
+    if (!interval) return undefined
+    const combined = AbortSignal.any([signal, this.lifetime.signal])
+    return rewindTrees(repository.git, repository.workspace, interval, this.env.maxFiles, combined, expected)
+  }
+
+  /**
    * Compare one listed file's contents at turn start and turn end.
    * @param seq - the announcing event's sequence number.
    * @param index - the file's index in the summary's `files`.
@@ -295,6 +320,7 @@ export class TurnRecorder {
   async dispose(): Promise<void> {
     this.lifetime.abort()
     this.records.clear()
+    this.trees.clear()
     await this.chain
     if (this.scratch !== undefined) await rm(await this.scratch, { recursive: true, force: true })
   }
@@ -353,6 +379,7 @@ export class TurnRecorder {
     const paths = this.paths
     const { baseline } = state
     if (paths === undefined || baseline === 'failed' || state.lastToolResultSeq < 0) return
+    this.trees.delete(state.turn)
     state.attemptedAfterSeq = state.lastToolResultSeq
     // Without a snapshot the working directory itself bounds the workspace.
     const root = baseline?.workspace.root ?? paths.cwd
@@ -396,6 +423,11 @@ export class TurnRecorder {
       const after = await captureFile(absolute, join(await this.scratchDir(), 'captures'), this.env.maxFileBytes)
       if (after === undefined || sameCapture(before, after)) continue
       listed.set(absolute, await this.compared(paths, root, absolute, before, after))
+    }
+    if (baseline && snapshot) {
+      // A missing commit identity disables rewind while the diff remains usable.
+      const head = await readHead(baseline.git, baseline.workspace, signal).catch(() => undefined)
+      if (head !== undefined) this.trees.set(state.turn, { ...snapshot, head })
     }
     const sorted = [...listed.values()].sort((a, b) => compareDisplay(a.file, b.file))
     // An empty list after an earlier in-turn record supersedes that record.

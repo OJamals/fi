@@ -61,6 +61,8 @@ export const workspaceDomainState = z.object({
   workspaceIds: z.array(workspaceId),
   archivedSessionIds: z.array(sessionId).default([]),
   pinnedSessionIds: z.array(sessionId).default([]),
+  /** Permanent chat removals, independent of the reversible archive set. */
+  deletedSessionIds: z.array(sessionId).optional(),
   pendingMutation: workspacePendingMutation.optional(),
 })
 

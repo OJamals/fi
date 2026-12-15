@@ -23,6 +23,7 @@ import z from '@deepseek-ai/schemastery'
 import type { ToolPresentationMode } from '@deepseek-ai/dsh-tools'
 // Type-only: brings the `ctx.tools` Context merge into this program.
 import type {} from '@deepseek-ai/dsh-tools'
+import { installAdaptiveSdk } from './adaptive.ts'
 
 /** Cordis plugin name. */
 export const name = 'tool-presentation'
@@ -44,11 +45,22 @@ export interface Config {
    * composed for nothing.
    */
   mode: ToolPresentationMode
+  /** Show full SDK documentation for relevant tools and look up others on demand. */
+  adaptive?: boolean
+  /** Recent human requests used for SDK selection, including the current input. */
+  requestWindow?: number
+  /** Workspace entries that identify a code project, relative to the working directory. */
+  projectMarkers?: string[]
 }
+
+const DEFAULT_REQUEST_WINDOW = 2
 
 /** Runtime schema. */
 export const Config: z<Config> = z.object({
   mode: z.union(['native', 'ptc', 'both'] as const).required(),
+  adaptive: z.boolean(),
+  requestWindow: z.natural().min(1).default(DEFAULT_REQUEST_WINDOW),
+  projectMarkers: z.array(z.string().pattern(/^(?!\.{1,2}$)[^/\\]+$/)),
 })
 
 /**
@@ -57,15 +69,19 @@ export const Config: z<Config> = z.object({
  * @param config - the selected presentation.
  */
 export function apply(ctx: Context, config: Config): void {
-  // `presentAs` is itself the effect — it registers through the calling
-  // context and hands back that exact disposer — so the declaration unwinds
-  // with this row without a second wrapper owning it.
+  if (config.adaptive && config.mode !== 'ptc') throw new Error('Adaptive SDK documentation requires mode: ptc')
   if (config.mode === 'native') {
     ctx.tools.presentAs('native')
     return
   }
   // The wait is the loud failure: an entry still pending on `ptcRuntime` is
   // what `dsh-agent-preset-registry` reports as an unusable row, naming this id.
+  if (config.adaptive) {
+    ctx.inject(['ptcRuntime', 'sessionProjections'], (scope: Context) => {
+      installAdaptiveSdk(scope, config.projectMarkers ?? [], config.requestWindow ?? DEFAULT_REQUEST_WINDOW)
+    })
+    return
+  }
   ctx.inject(['ptcRuntime'], (runtimeCtx: Context) => {
     runtimeCtx.tools.presentAs(config.mode)
   })

@@ -102,6 +102,7 @@ export class SessionObservationReader {
     const { signal, projectionMode = 'all' } = options
     for (;;) {
       throwIfObservationAborted(signal)
+      if (this.ctx.bail('session-query/exclude', sessionId)) throw notFound(sessionId)
       const live = this.ctx.sessions.get(sessionId)
       if (live !== undefined) return this.live(live, projectionMode)
       const persistence = this.ctx.get('sessionPersistence')

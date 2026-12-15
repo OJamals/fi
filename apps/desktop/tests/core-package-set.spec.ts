@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { DESKTOP_HOST_PROTOCOL_VERSION } from '../src/host-protocol.ts'
+import { createRuntimeProjectMetadata } from '../src/project-manager.ts'
 import {
   DESKTOP_PACKAGES_DIR,
   DESKTOP_PACKAGE_SET_FILE,
@@ -75,6 +77,15 @@ describe('desktop core package set', () => {
       '@fi/authorization-bundle': 'file:./desktop-packages/fi-authorization-bundle.tgz',
       '@fi/runtime-bundle': 'file:./desktop-packages/fi-runtime-bundle.tgz',
     })
+  })
+
+  it('keeps the bundled OpenTelemetry API within the SDK peer range without adding a core package', () => {
+    const { root } = packageSetProject()
+    createRuntimeProjectMetadata(root, {
+      schemaVersion: 1, version: '1.2.3', hostProtocolVersion: DESKTOP_HOST_PROTOCOL_VERSION, nodeVersion: '24.0.0', pnpmVersion: '11.7.0',
+    })
+    expect(readFileSync(join(root, 'pnpm-workspace.yaml'), 'utf8')).toContain('"@opentelemetry/api": "1.9.1"')
+    expect(readFileSync(join(root, 'package.json'), 'utf8')).not.toContain('@opentelemetry/api')
   })
 
   it('rejects version drift, descriptor disorder, corruption, and extra files', () => {

@@ -760,6 +760,8 @@ The backends that consume this contract are on [persistence.md](persistence.md).
 
 ## Remote catalog and workspace opening
 
+A `SessionForkRequest` can name an earlier user message with `revision.messageSeq` and supply its replacement `text`. The new Session retains the events preceding the selected input and sends the replacement with the original attachments. `SessionRewindPreview` carries the repository-relative `paths`, the reviewed Git `head` and a `token` for that specific interval and Session cursor. Passing the token as `revision.restoreToken` requests [working-tree restoration](deliverables.md) before sending.
+
 `ModelCatalog` is the Host-generation model directory returned by `session/modelCatalog`: it carries the deployment default, routable provider ids, successful provider groups, and isolated provider failures. It is not derived from one Session and remains separate from Session projections.
 
 `SessionOpenWorkspacePathRequest` carries an absolute or workspace-resolved `path`; optional `action: "reveal"` selects file-manager navigation instead of default-application opening. `SessionOpenWorkspacePathValue` confirms that the Host accepted the native handoff. A Session-aware Client resolves relative paths against its current Session cwd when known; the controller hands the path to the opener unchanged and reports invalid requests, cancellation, and opener failures through the Session Remote error vocabulary.
@@ -811,6 +813,12 @@ inspect( sessionId: SessionId, signal?: AbortSignal, ): Promise<SessionInspectio
  * @returns authorized bounded Session search results.
  */
 @Remote('search') search(request: SessionSearchRequest, signal: AbortSignal): Promise<SessionSearchValue>
+
+/**
+ * Permanently remove one chat from the application and notify all connected clients.
+ * @param sessionId - chat selected in the sidebar.
+ */
+@Remote('delete') async delete(sessionId: SessionId): Promise<void>
 
 /**
  * Create or idempotently adopt one ordinary Session.
@@ -881,6 +889,15 @@ workspaceDesktop(): { name: string; available: boolean; fileManager: 'finder' | 
  * @returns the accepted title and durable event sequence.
  */
 @Remote('rename') rename(request: SessionRenameRequest): Promise<SessionRenameValue>
+
+/**
+ * Preview the files that can be restored before a human message without editing the checkout.
+ * @param sessionId - source chat.
+ * @param messageSeq - durable human input.
+ * @param signal - preview cancellation.
+ * @returns the reviewed Git interval, or null when unavailable.
+ */
+@Remote('rewindPreview') rewindPreview(sessionId: SessionId, messageSeq: number, signal: AbortSignal): Promise<SessionRewindPreview | null>
 
 /**
  * Fork one cold-readable exact event prefix into a new Session. An omitted

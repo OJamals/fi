@@ -1,4 +1,5 @@
 /** Client catalog and source-labelled ownership of exact Session generations. */
+import type { SessionRevision } from '../../types.ts'
 import type { Context, Fiber } from '@deepseek-ai/cordis'
 import type { SubagentAddress } from '@deepseek-ai/dsh-subagent/client'
 import { SessionSeq, type SessionId } from '@deepseek-ai/dsh-session/types'
@@ -436,6 +437,15 @@ export class ClientSessions implements ISessions {
   }
 
   /**
+   * Remove a chat from the catalog after Host confirmation.
+   * @param sessionId - chat to remove.
+   */
+  async delete(sessionId: SessionId): Promise<void> {
+    await this.manager.delete(sessionId)
+    this.projectList()
+  }
+
+  /**
    * Fork a session from an exact inclusive prefix of the source (same
    * synchronous-addressability guarantee as {@link ClientSessions.create}:
    * on resolution the child is catalogued and may be explicitly retained).
@@ -451,6 +461,7 @@ export class ClientSessions implements ISessions {
   async fork(opts: {
     sessionId: SessionId
     atSeq?: number
+    revision?: SessionRevision
     increaseTitle?: boolean
     onCreated?: (childId: SessionId) => void
   }): Promise<SessionId> {
@@ -460,6 +471,7 @@ export class ClientSessions implements ISessions {
     const result = await this.manager.fork({
       sessionId: opts.sessionId,
       ...(opts.atSeq === undefined ? {} : { atSeq: SessionSeq(opts.atSeq) }),
+      ...(opts.revision === undefined ? {} : { revision: opts.revision }),
     })
     if (!result.ok) throw new SessionForkError(result.error, opts.sessionId)
     this.projectList()

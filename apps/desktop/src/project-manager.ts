@@ -180,7 +180,8 @@ export function createRuntimeProjectMetadata(projectDir: string, release: Deskto
   writeJson(join(projectDir, 'package.json'), manifest)
   writeFileSync(
     join(projectDir, 'pnpm-workspace.yaml'),
-    workspaceFile(desktopCorePackageOverrides(packageSet)),
+    // The bundled telemetry SDKs require an API below 1.10. Use the workspace lockfile version.
+    workspaceFile({ ...manifest.dependencies, '@opentelemetry/api': '1.9.1' }),
     { mode: 0o600 },
   )
 }

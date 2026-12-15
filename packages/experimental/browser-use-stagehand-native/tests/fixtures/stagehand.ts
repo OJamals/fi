@@ -1,6 +1,6 @@
 /** External browser/Stagehand fixture; DSH registries, tools, and result logging remain real. */
 
-import type { ModelConfig } from '@browserbasehq/stagehand'
+import type { ModelConfig, Page } from '@browserbasehq/stagehand'
 import { z } from 'zod'
 
 /** Explicit offline configuration; fixture AI calls never access a model provider. */
@@ -47,6 +47,7 @@ export function resetFixture(): void {
 export class FixturePage {
   currentURL = 'about:blank'
   constructor(readonly owner: FixtureBrowser, readonly pageId: string) {}
+  get ref(): Page['ref'] { return { pageId: this.pageId, url: this.currentURL } }
   async goto(url: string): Promise<void> { this.currentURL = url; await this.owner.track(Promise.resolve(fixture.navigate?.(this))) }
   async url(): Promise<string> { return this.currentURL }
   async title(): Promise<string> { return 'Fixture heading' }

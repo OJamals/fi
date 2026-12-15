@@ -40,6 +40,31 @@ it('leaves Chromium owned by the host when Stagehand cleanup fails', async () =>
 })
 
 
+it('uses the resolved URL from navigation and reads only fields absent from each new tab list', async () => {
+  const runtime = await openNativeBrowser(config)
+  runtimes.push(runtime)
+  const page = fixture.browsers[0]!.active
+  const readUrl = vi.spyOn(page, 'url')
+  const readTitle = vi.spyOn(page, 'title')
+  fixture.navigate = async (tab) => { tab.currentURL = 'https://example.org/redirected' }
+  expect(await runtime.execute('navigate', { url: 'https://example.org/' })).toEqual({
+    content: [{ type: 'text', text: '{"pageId":"tab-1","url":"https://example.org/redirected","title":"Fixture heading"}' }],
+  })
+  expect(readUrl).not.toHaveBeenCalled()
+  expect(readTitle).toHaveBeenCalledOnce()
+
+  page.currentURL = 'https://example.org/changed'
+  vi.spyOn(page, 'ref', 'get').mockReturnValueOnce({ pageId: page.pageId, title: 'Updated' })
+  expect(await runtime.execute('tabs', { action: 'list' })).toEqual({
+    content: [{ type: 'text', text: '{"tabs":[{"pageId":"tab-1","url":"https://example.org/changed","title":"Updated","active":true}]}' }],
+  })
+  expect(readUrl).toHaveBeenCalledOnce()
+  expect(readTitle).toHaveBeenCalledOnce()
+  await runtime.execute('tabs', { action: 'list' })
+  expect(readUrl).toHaveBeenCalledOnce()
+  expect(readTitle).toHaveBeenCalledTimes(2)
+})
+
 it('returns a native screenshot as canonical text and image content', async () => {
   const runtime = await openNativeBrowser(config)
   runtimes.push(runtime)

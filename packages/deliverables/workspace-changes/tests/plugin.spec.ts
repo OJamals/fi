@@ -1,5 +1,5 @@
 /** The plugin records each top-level turn's file changes from real git snapshots and whole-file captures, and serves their comparisons. */
-import { mkdir, mkdtemp, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -551,4 +551,67 @@ it('captures the source, destination, and deletion of an ignored patch through g
   endTurn(session, 1)
   await settle(ctx, session)
   expect(changes(ctx, session)[0]?.files.map(file => file.path)).toEqual(['.env-delete', '.env-new', '.env-old'])
+})
+
+describe('Git restoration for an earlier message', () => {
+  it('reviews a continuous interval, refuses stale content and restores edits, additions and deletions together', async () => {
+    const cwd = await repository()
+    const { ctx } = await boot()
+    const session = ctx.sessions.create(SessionId('revision'), { meta: { cwd } })
+    const a = join(cwd, 'a.txt')
+    const b = join(cwd, 'b.txt')
+    const added = join(cwd, 'new file.txt')
+    await writeFile(a, 'staged\n')
+    git(cwd, 'add', 'a.txt')
+    await writeFile(a, 'pre-existing work\n')
+    const index = git(cwd, 'write-tree')
+    const head = git(cwd, 'rev-parse', 'HEAD').trim()
+    for (const turn of [1, 2]) {
+      startTurn(session, turn)
+      await mutate(ctx, session, turn, 'bash', {}, async () => {
+        await writeFile(a, 'turn ' + String(turn))
+        if (turn === 1) await rm(b)
+        else await writeFile(added, 'hello')
+      })
+      endTurn(session, turn)
+      await settle(ctx, session)
+    }
+    const review = (token?: string) => ctx.workspaceChanges.rewind(session.id, [1, 2], signal, token)
+    const plan = await review()
+    expect(plan).toMatchObject({ head, paths: ['a.txt', 'b.txt', 'new file.txt'] })
+    expect(await readFile(a, 'utf8')).toBe('turn 2')
+    expect(await review('stale')).toBeUndefined()
+    await writeFile(added, 'manual change')
+    expect(await review(plan!.token)).toBeUndefined()
+    expect(await readFile(a, 'utf8')).toBe('turn 2')
+    await writeFile(added, 'hello')
+    await writeFile(join(cwd, 'other.txt'), 'unrelated')
+    expect(await review(plan!.token)).toEqual(plan)
+    expect(await readFile(a, 'utf8')).toBe('pre-existing work\n')
+    expect(await readFile(b, 'utf8')).toBe('x\n')
+    await expect(stat(added)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await readFile(join(cwd, 'other.txt'), 'utf8')).toBe('unrelated')
+    expect(git(cwd, 'write-tree')).toBe(index)
+    expect(git(cwd, 'rev-parse', 'HEAD').trim()).toBe(head)
+    expect(await review(plan!.token)).toBeUndefined()
+  })
+
+  it('refuses missing turns, a change between turns, and a changed HEAD', async () => {
+    const cwd = await repository()
+    const { ctx } = await boot()
+    const session = ctx.sessions.create(SessionId('gap'), { meta: { cwd } })
+    for (const turn of [1, 2]) {
+      await writeFile(join(cwd, 'a.txt'), 'manual ' + String(turn))
+      startTurn(session, turn)
+      await mutate(ctx, session, turn, 'bash', {}, () => writeFile(join(cwd, 'a.txt'), String(turn)))
+      endTurn(session, turn)
+      await settle(ctx, session)
+    }
+    expect(await ctx.workspaceChanges.rewind(session.id, [1, 2], signal)).toBeUndefined()
+    expect(await ctx.workspaceChanges.rewind(session.id, [3], signal)).toBeUndefined()
+    const plan = await ctx.workspaceChanges.rewind(session.id, [2], signal)
+    expect(plan).toBeDefined()
+    git(cwd, 'commit', '--allow-empty', '-qm', 'move HEAD')
+    expect(await ctx.workspaceChanges.rewind(session.id, [2], signal, plan!.token)).toBeUndefined()
+  })
 })

@@ -95,10 +95,24 @@ export type IntegrationRequest =
   | { readonly action: 'enable'; readonly revision: number; readonly target: ManagedPluginOverrideTarget; readonly enabled: boolean }
   | { readonly action: 'server'; readonly revision: number; readonly change: ServerChange }
 
+/** Status of one running profile or matching session connection. */
+export interface McpConnectionView {
+  readonly profile: boolean
+  readonly serverName: string
+  readonly transport: ManualServer['transport']
+  readonly toolLoading: ManualServer['toolLoading']
+  readonly state: 'connecting' | 'connected' | 'reconnecting' | 'disconnected'
+  readonly tools: readonly string[]
+}
+
 /** Editable global settings, without server environment values or request headers. */
 export interface IntegrationSettings {
   /** Only present in a test response. A numeric result counts advertised tools. */
-  readonly test?: { readonly serverName: string; readonly result: number | 'access' | 'timeout' | 'failed' }
+  readonly test?: {
+    readonly serverName: string
+    readonly result: number | 'access' | 'timeout' | 'failed'
+    readonly tools?: readonly string[]
+  }
   readonly revision: number
   readonly plugins: readonly ManagedPlugin[]
   readonly servers: readonly {

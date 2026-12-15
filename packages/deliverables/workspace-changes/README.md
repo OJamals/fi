@@ -25,6 +25,8 @@ This plugin summarizes which files each top-level turn changed, with per-file li
 <a id="use-this-package"></a>
 ## Use this package
 
+`ctx.workspaceChanges.rewind` previews a reverse patch across consecutive Git snapshots held by the live recorder. Supplying the reviewed token rechecks the repository, HEAD, snapshot interval, affected file contents and modes before applying the patch to the working tree. Paths are relative to the repository root. New files in the patch are removed. Commits, the index, ignored files outside the snapshots and other paths stay intact. Missing snapshots, unsupported file types, an oversized patch or a conflicting edit prevent restoration. A Host restart discards the private snapshots.
+
 The shipped Web bundle mounts this plugin. Mount it in any composition with the `subprocess` capability and a git executable on the Host:
 
 ```yaml

@@ -2032,6 +2032,34 @@ describe('the run_code dispatch bridge', () => {
  * shadow, not a process-wide fact.
  */
 describe('per-agent presentation', () => {
+  it('reads deferred schema fields only when the scope requests the declaration', async () => {
+    const { ctx, systemPrompt } = await setup({ mode: 'native' })
+    onTestFinished(() => ctx.fiber.dispose())
+    const { scope, agent } = await mintAgentScope(ctx)
+    const selected = new Set<string>()
+    scope.ctx.tools.presentAs('ptc', () => selected)
+    const parameters = vi.fn(() => ({ type: 'object', properties: { query: { type: 'string' } } }))
+    const remove = ctx.tools.register({
+      name: 'late_lookup',
+      description: 'Lookup instructions.',
+      get parameters() { return parameters() },
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+      execute: () => Promise.resolve('done'),
+    })
+    const render = async () => {
+      const assembly = await systemPrompt.assemble({ agent, scope: agent })
+      expect(assembly.tools.map(tool => tool.name)).toEqual([RUN_CODE_NAME])
+      return assembly.sections.find(section => section.name === 'tools:sdk')?.text
+    }
+    expect(await render()).toContain('["late_lookup"]')
+    expect(parameters).not.toHaveBeenCalled()
+    selected.add('late_lookup')
+    expect(await render()).toContain('Lookup instructions.')
+    expect(parameters).toHaveBeenCalledTimes(1)
+    remove()
+    expect(await render()).not.toContain('late_lookup')
+  })
+
   it('gives one agent PTC mode while the deployment stays native', async () => {
     const { ctx, systemPrompt } = await setup({ mode: 'native' })
     const calls = registerEcho(ctx)

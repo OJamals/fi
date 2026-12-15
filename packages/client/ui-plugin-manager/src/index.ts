@@ -5,7 +5,7 @@ import type {} from '@deepseek-ai/dsh-config-editor'
 import type {} from '@deepseek-ai/dsh-cua'
 import type { ComputerUseRequest, ComputerUseSettings } from '@deepseek-ai/dsh-cua/access-types'
 import type {} from '@deepseek-ai/dsh-plugin-compat'
-import type { IntegrationRequest, IntegrationSettings } from '@deepseek-ai/dsh-plugin-compat/types'
+import type { IntegrationRequest, IntegrationSettings, McpConnectionView } from '@deepseek-ai/dsh-plugin-compat/types'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
@@ -71,6 +71,18 @@ export default class PluginRegistryProbe extends TypertRemoteService {
   async integrations(request: IntegrationRequest): Promise<IntegrationSettings | null> {
     const registry = this.ctx.get('pluginCompat')
     return registry ? registry.integrations(request) : null
+  }
+
+  /**
+   * Stream the current MCP connections without exposing their credentials or launch settings.
+   * @param revision - the manual server list currently displayed.
+   * @param signal - lifetime of the browser's status view.
+   * @returns the complete live connection list on every change.
+   */
+  @Remote({ mode: 'stream' })
+  async *watchMcp(revision: number, signal: AbortSignal): AsyncIterable<readonly McpConnectionView[]> {
+    const registry = this.ctx.get('pluginCompat')
+    if (registry) yield* registry.watchMcp(revision, AbortSignal.any([signal, this.lifetime.signal]))
   }
 
   /**

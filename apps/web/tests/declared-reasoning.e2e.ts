@@ -108,7 +108,9 @@ describe.skipIf(MODE === 'record').each([
         await assertComposerTargets(targetPage, minimum)
         await targetPage.getByRole('button', { name: /^选择模型/ }).click()
         const heights = await targetPage.getByRole('menuitem').evaluateAll(rows => rows.map(row => row.getBoundingClientRect().height))
-        expect(heights).toHaveLength(2)
+        expect(heights).toHaveLength(3)
+        expect(await targetPage.getByRole('menuitemradio').count()).toBe(0)
+        await targetPage.getByRole('menuitem', { name: /^推理等级/ }).click()
         const group = targetPage.getByRole('group', { name: '推理等级' })
         const sizes = await group.getByRole('menuitemradio').evaluateAll(rows => rows.map((row) => {
           const { width, height } = row.getBoundingClientRect()
@@ -137,13 +139,14 @@ describe.skipIf(MODE === 'record').each([
     // Declared levels, nothing else: the provider-default entry (the route
     // configures no `reasoning`), then Off/High/Max — minimal, low, medium,
     // and xhigh were not declared and must not be offered.
+    const snapshot = await captureStableAria(page, '[role="menu"]', scaffold.workspaceCwd)
+    await compareOrRefreshGolden(UI_EXPECTED, snapshot, MODE)
+    await page.keyboard.press('Tab')
     const levels = page.getByRole('menuitemradio')
     await expect.poll(async () => levels.allTextContents(), { timeout: 10_000 })
       .toEqual(['Default', 'Off', 'High', 'Max'])
-    const snapshot = await captureStableAria(page, '[role="menu"]', scaffold.workspaceCwd)
-    await compareOrRefreshGolden(UI_EXPECTED, snapshot, MODE)
-
-    await page.keyboard.press('Tab')
+    await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'levels.expected.md'),
+      await captureStableAria(page, '[role="menu"]', scaffold.workspaceCwd), MODE)
     await expect.poll(
       () => levels.nth(0).evaluate(element => element === document.activeElement),
       { timeout: 10_000 },
@@ -178,6 +181,8 @@ describe.skipIf(MODE === 'record').each([
       { timeout: 10_000 },
     ).toBe(true)
     await page.keyboard.press('Shift+Tab')
+    await page.getByRole('menuitem', { name: '推理等级 High' }).waitFor()
+    await page.keyboard.press('Escape')
     await expect.poll(() => page.getByRole('menu').count(), { timeout: 10_000 }).toBe(0)
     expect(tripwire.pageErrors).toEqual([])
   }, 60_000)
@@ -226,7 +231,7 @@ describe.skipIf(MODE === 'record').each([
     const search = page.getByRole('searchbox', { name: '搜索模型' })
     await expect.poll(() => search.evaluate(element => element === element.ownerDocument.activeElement)).toBe(true)
     const provider = page.getByRole('menuitem', { name: 'Acme Gateway', exact: true })
-    await provider.click()
+    expect(await provider.getAttribute('aria-expanded')).toBe('true')
     expect(await current.getAttribute('aria-checked')).toBe('true')
     await search.focus()
 
@@ -254,7 +259,7 @@ describe.skipIf(MODE === 'record').each([
 
     await trigger.click()
     await page.getByRole('menuitem', { name: /^模型/ }).click()
-    await provider.click()
+    expect(await provider.getAttribute('aria-expanded')).toBe('true')
     await target.getByText('Acme Swift', { exact: true }).click()
     await menu.waitFor({ state: 'detached' })
     expect(selections).toBe(1)
@@ -262,6 +267,7 @@ describe.skipIf(MODE === 'record').each([
       .toBe('acme-swift')
 
     await trigger.click()
+    await page.getByRole('menuitem', { name: /^推理等级/ }).click()
     await page.getByRole('menuitemradio', { name: 'Max', exact: true }).click()
     await menu.waitFor({ state: 'detached' })
     expect(selections).toBe(2)
@@ -283,7 +289,7 @@ describe.skipIf(MODE === 'record').each([
     await trigger.click()
     await page.getByRole('menuitem', { name: /^模型/ }).click()
     await expect.poll(() => search.evaluate(element => element === element.ownerDocument.activeElement)).toBe(true)
-    await provider.click()
+    expect(await provider.getAttribute('aria-expanded')).toBe('true')
     expect(await target.getAttribute('aria-checked')).toBe('true')
     await current.click()
     await page.getByRole('alert').waitFor()
@@ -311,6 +317,6 @@ describe.skipIf(MODE === 'record').each([
   })
 
   it('keeps its snapshot inventory closed', async () => {
-    await assertFixtureInventory(SNAPSHOT_DIR, ['ui.expected.md', 'pointer-menu.expected.md'])
+    await assertFixtureInventory(SNAPSHOT_DIR, ['ui.expected.md', 'pointer-menu.expected.md', 'levels.expected.md'])
   })
 })

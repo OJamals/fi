@@ -12,12 +12,18 @@
   color: var(--dsw-alias-label-primary);
 }
 
+.stack[hidden] { display: none; }
+
 .box {
   padding: 18px;
-  border: 1px solid var(--dsw-alias-border-l2);
+  border: 0.5px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-radius-lg);
   background: var(--dsw-alias-bg-layer-1);
 }
+
+details.box { display: block; }
+.box > summary { cursor: pointer; font-weight: 500; }
+.box > p:last-child { margin-bottom: 0; }
 
 .transport, .row, .item {
   display: flex;
@@ -31,7 +37,7 @@
 
 .item {
   padding-top: 14px;
-  border-top: 1px solid var(--dsw-alias-border-l2);
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
 }
 
 .grow, .row > input {
@@ -67,9 +73,33 @@
 .field textarea {
   font: 13px/1.5 var(--dsw-font-mono, monospace);
   padding: 8px 12px;
-  border: 1px solid var(--dsw-alias-border-l2);
+  border: 0.5px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-radius-md);
   background: var(--dsw-alias-bg-layer-2);
   color: inherit;
   resize: vertical;
+}
+
+.tools {
+  max-width: 100%;
+  font-size: 13px;
+}
+
+.tools[open] { flex-basis: 100%; }
+
+.tools summary {
+  cursor: pointer;
+  color: var(--dsw-alias-label-primary);
+}
+
+.tools ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  gap: 6px 12px;
+  margin: 10px 0 0;
+  padding: 0;
+  max-height: 280px;
+  overflow: auto;
+  list-style: none;
+  color: var(--dsw-alias-label-secondary);
 }

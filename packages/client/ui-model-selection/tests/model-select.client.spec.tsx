@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { RemoteError } from '@deepseek-ai/dsh-client-test-runtime'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ModelSelection } from '@deepseek-ai/dsh-api-remotes/client'
@@ -53,6 +53,11 @@ function state(overrides: Partial<ModelDirectoryState> = {}): ModelDirectoryStat
   }
 }
 
+// jsdom does not implement native scrolling.
+const scrollIntoView = vi.fn()
+beforeAll(() => {
+  Element.prototype.scrollIntoView = scrollIntoView
+})
 afterEach(cleanup)
 
 describe('ModelSelect reasoning effort', () => {
@@ -75,6 +80,8 @@ describe('ModelSelect reasoning effort', () => {
       name: '选择模型，当前 DeepSeek-V4-Flash，推理等级 High',
     })
     fireEvent.click(trigger)
+    expect(screen.queryByRole('menuitemradio')).toBeNull()
+    fireEvent.click(screen.getByRole('menuitem', { name: /^推理等级/ }))
     expect(screen.getAllByRole('menuitemradio').map(item => item.textContent))
       .toEqual(['Off', 'High', 'Max'])
     expect(screen.queryByText('Largest budget')).toBeNull()
@@ -116,6 +123,8 @@ describe('ModelSelect reasoning effort', () => {
     fireEvent.click(screen.getByRole('button', {
       name: '选择模型，当前 Model，推理等级 Default',
     }))
+    expect(screen.queryByRole('menuitemradio')).toBeNull()
+    fireEvent.click(screen.getByRole('menuitem', { name: /^推理等级/ }))
     expect(screen.getAllByRole('menuitemradio').map(item => item.textContent))
       .toEqual(['Default', 'Standard'])
   })
@@ -132,6 +141,7 @@ describe('ModelSelect reasoning effort', () => {
     render(<ModelSelect locked={false} available directory={directory} load={vi.fn()} select={select} t={t} />)
     const trigger = screen.getByRole('button', { name: /选择模型/ })
     fireEvent.click(trigger)
+    fireEvent.click(screen.getByRole('menuitem', { name: /^推理等级/ }))
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'Default' }))
     await waitFor(() => { expect(screen.queryByRole('menu')).toBeNull() })
     expect(select).toHaveBeenCalledWith(current)
@@ -150,14 +160,20 @@ describe('ModelSelect reasoning effort', () => {
     render(<ModelSelect locked={false} available directory={createSnapshotStore(state())} load={vi.fn()} select={select} t={t} />)
     const trigger = screen.getByRole('button', { name: /选择模型/ })
     fireEvent.click(trigger)
-    expect(screen.getByRole('group', { name: '推理等级' })).toBeTruthy()
-    fireEvent.keyDown(trigger, { key: 'Tab' })
+    const row = screen.getByRole('menuitem', { name: /^推理等级\s*High$/ })
+    fireEvent.keyDown(row, { key: 'ArrowRight' })
     const levels = screen.getAllByRole('menuitemradio')
     expect(document.activeElement).toBe(levels[1])
-    for (const [key, index] of [['ArrowRight', 2], ['ArrowRight', 0], ['ArrowLeft', 2]] as const) {
+    for (const [key, index] of [['ArrowDown', 2], ['ArrowDown', 0], ['ArrowUp', 2]] as const) {
       fireEvent.keyDown(document.activeElement!, { key })
       expect(document.activeElement).toBe(levels[index])
     }
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    const restored = screen.getByRole('menuitem', { name: /^推理等级\s*High$/ })
+    expect(document.activeElement).toBe(restored)
+    fireEvent.click(restored)
+    fireEvent.click(screen.getByRole('menuitem', { name: '返回模型菜单' }))
+    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: /^推理等级\s*High$/ }))
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
     await waitFor(() => { expect(document.activeElement).toBe(trigger) })
     expect(select).not.toHaveBeenCalled()
@@ -177,7 +193,9 @@ describe('ModelSelect reasoning effort', () => {
     />)
 
     fireEvent.click(screen.getByRole('button', { name: /选择模型/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /^推理等级/ }))
     expect(screen.getAllByRole('menuitemradio').every(item => item.hasAttribute('disabled'))).toBe(true)
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
     await waitFor(() => { expect(screen.queryByRole('menu')).toBeNull() })
   })
@@ -277,7 +295,6 @@ describe('ModelSelect reasoning effort', () => {
     const trigger = screen.getByRole('button', { name: /选择模型|当前/ })
     fireEvent.click(trigger)
     fireEvent.click(screen.getByRole('menuitem', { name: /模型/ }))
-    fireEvent.click(screen.getByRole('menuitem', { name: 'DeepSeek' }))
     fireEvent.click(screen.getByRole('menuitemradio', { name: /DeepSeek-V4-Pro/ }))
     const toast = await screen.findByRole('alert')
     expect(document.activeElement).toBe(trigger)
@@ -314,7 +331,6 @@ describe('ModelSelect reasoning effort', () => {
     const trigger = screen.getByRole('button', { name: /选择模型|当前/ })
     fireEvent.click(trigger)
     fireEvent.click(screen.getByRole('menuitem', { name: /模型/ }))
-    fireEvent.click(screen.getByRole('menuitem', { name: 'DeepSeek' }))
     fireEvent.click(screen.getByRole('menuitemradio', { name: /DeepSeek-V4-Pro/ }))
     expect(spinners()).toHaveLength(2)
     expect(screen.getByRole('menuitemradio', { name: /DeepSeek-V4-Pro/ }).querySelector('[data-state="ongoing"]')).not.toBeNull()
@@ -341,6 +357,7 @@ describe('ModelSelect reasoning effort', () => {
     render(<ModelSelect locked={false} available directory={directory} load={vi.fn()} select={select} t={t} />)
 
     fireEvent.click(screen.getByRole('button', { name: /选择模型|当前/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /^推理等级/ }))
     fireEvent.click(screen.getByRole('menuitemradio', { name: /Max/ }))
     expect(screen.getAllByRole('menuitemradio')
       .filter(row => row.querySelector('[data-state="ongoing"]') !== null)
@@ -422,8 +439,7 @@ describe('ModelSelect keyboard walk', () => {
     expect(fireEvent.mouseDown(cell.firstElementChild!)).toBe(false)
     if (pane === 'model') {
       fireEvent.click(cell)
-      fireEvent.click(screen.getByRole('menuitem', { name: 'DeepSeek' }))
-    }
+    } else fireEvent.click(screen.getByRole('menuitem', { name: /^推理等级/ }))
     const rows = screen.getAllByRole('menuitemradio')
     const focused = document.activeElement
     expect(fireEvent.mouseDown(rows[0]!.firstElementChild!)).toBe(false)
@@ -431,7 +447,7 @@ describe('ModelSelect keyboard walk', () => {
     expect(select).not.toHaveBeenCalled()
     fireEvent.keyDown(focused!, { key: 'Escape' })
     if (pane === 'model') expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: /^模型/ }))
-    else expect(screen.queryByRole('menu')).toBeNull()
+    else expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: /^推理等级/ }))
   })
 
   it('↑↓ walk the rows of the shown pane, wrapping, and stay open', () => {
@@ -442,21 +458,21 @@ describe('ModelSelect keyboard walk', () => {
     expect(fireEvent.keyDown(cells[0]!, { key: 'ArrowDown' })).toBe(false)
     expect(document.activeElement).toBe(cells[0])
 
+    fireEvent.keyDown(cells[0]!, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(cells[1])
+    fireEvent.keyDown(cells[1]!, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(cells[0])
+    fireEvent.click(cells[1]!)
     const rows = screen.getAllByRole('menuitemradio')
     expect(rows.map(row => row.textContent)).toEqual(['Off', 'High', 'Max'])
-    fireEvent.keyDown(cells[0]!, { key: 'ArrowDown' })
-    expect(document.activeElement).toBe(rows[0])
-    fireEvent.keyDown(rows[0]!, { key: 'ArrowUp' })
-    expect(document.activeElement).toBe(cells[0])
-    fireEvent.keyDown(cells[0]!, { key: 'ArrowUp' })
-    expect(document.activeElement).toBe(rows[2])
-    fireEvent.keyDown(rows[2]!, { key: 'ArrowDown' })
-    expect(document.activeElement).toBe(cells[0])
+    fireEvent.keyDown(rows[1]!, { key: 'ArrowLeft' })
+    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: /^推理等级/ }))
     expect(screen.getByRole('menu')).toBeTruthy()
   })
 
   it('Tab settles the focused row like Enter and closes the menu', async () => {
     const select = mountOpen()
+    fireEvent.click(screen.getByRole('menuitem', { name: /^推理等级/ }))
     const rows = screen.getAllByRole('menuitemradio')
     rows[1]!.focus()
     fireEvent.keyDown(rows[1]!, { key: 'ArrowDown' })
@@ -470,7 +486,6 @@ describe('ModelSelect keyboard walk', () => {
   it('Shift+Tab leaves the model list and then closes, like Escape', () => {
     mountOpen()
     fireEvent.click(screen.getByRole('menuitem', { name: /^模型/ }))
-    fireEvent.click(screen.getByRole('menuitem', { name: 'DeepSeek' }))
     const row = screen.getAllByRole('menuitemradio')[0]!
     expect(fireEvent.keyDown(row, { key: 'Tab', shiftKey: true })).toBe(false)
     const cell = screen.getByRole('menuitem', { name: /^模型/ })
@@ -498,7 +513,7 @@ describe('ModelSelect keyboard walk', () => {
   it('a backward step from outside the list enters at the last row, and a closed menu leaves Tab native', () => {
     mountOpen()
     const modelRow = screen.getByRole('menuitem', { name: /^模型/ })
-    const effortRow = screen.getByRole('menuitemradio', { name: 'Max' })
+    const effortRow = screen.getByRole('menuitem', { name: /^推理等级/ })
     expect(fireEvent.keyDown(modelRow, { key: 'ArrowUp' })).toBe(false)
     expect(document.activeElement).toBe(effortRow)
     const trigger = screen.getByRole('button', { name: /选择模型/ })
@@ -541,10 +556,8 @@ describe('ModelSelect keyboard walk', () => {
   it('drills into the model list on the selected model', () => {
     mountOpen()
     fireEvent.click(screen.getByRole('menuitem', { name: /^模型/ }))
-    // The model pane opens on its search field; expanding the provider
-    // reveals the row still marked as the current selection.
+    expect(screen.getByRole('menuitem', { name: 'DeepSeek' }).getAttribute('aria-expanded')).toBe('true')
     expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: '搜索模型' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: 'DeepSeek' }))
     const rows = screen.getAllByRole('menuitemradio')
     expect(rows[0]!.getAttribute('aria-checked')).toBe('true')
   })
@@ -552,7 +565,6 @@ describe('ModelSelect keyboard walk', () => {
   it('Escape from the model list lands back on the model cell', () => {
     mountOpen()
     fireEvent.click(screen.getByRole('menuitem', { name: /^模型/ }))
-    fireEvent.click(screen.getByRole('menuitem', { name: 'DeepSeek' }))
     fireEvent.keyDown(screen.getAllByRole('menuitemradio')[0]!, { key: 'Escape' })
     const cells = screen.getAllByRole('menuitem')
     expect(document.activeElement).toBe(cells[0])
@@ -680,18 +692,14 @@ describe('ModelSelect provider disclosure and search', () => {
     return { directory, load, select, trigger }
   }
 
-  it('starts every provider collapsed and toggles a provider without selecting or closing', () => {
+  it('opens the selected provider and allows collapsing it without changing the selection', () => {
     const { select } = renderDirectory()
 
     const dialog = screen.getByRole('dialog')
     expect(dialog.querySelector('[role="menu"]')).not.toBeNull()
     const openRouter = screen.getByRole('menuitem', { name: 'Open Router' })
     const kilo = screen.getByRole('menuitem', { name: 'Kilo Code' })
-    expect(openRouter.getAttribute('aria-expanded')).toBe('false')
     expect(kilo.getAttribute('aria-expanded')).toBe('false')
-    expect(screen.queryAllByRole('menuitemradio')).toHaveLength(0)
-
-    fireEvent.click(openRouter)
     expect(openRouter.getAttribute('aria-expanded')).toBe('true')
     expect(screen.getAllByRole('menuitemradio').map(item => item.textContent))
       .toEqual(['Claude Sonnet', 'Shared from Open Router'])
@@ -702,6 +710,35 @@ describe('ModelSelect provider disclosure and search', () => {
     expect(openRouter.getAttribute('aria-expanded')).toBe('false')
     expect(screen.queryAllByRole('menuitemradio')).toHaveLength(0)
     expect(document.activeElement).toBe(openRouter)
+  })
+
+  it('switches to a neighboring model without a provider click or search', async () => {
+    const { select } = renderDirectory()
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Shared from Open Router' }))
+    await waitFor(() => {
+      expect(select).toHaveBeenCalledWith({ provider: 'openrouter', model: 'shared-model' })
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+  })
+
+  it('shows the active provider for identical model names and ids, including subscriptions', () => {
+    const models = [{ id: 'shared', name: 'Shared model' }]
+    const { trigger } = renderDirectory({
+      groups: groups.map(group => ({ ...group, models })),
+      current: { provider: 'kilo-code', model: 'shared' },
+    }, ['kilo-code'])
+    expect(screen.getByRole('menuitem', { expanded: true }).textContent).toBe('Kilo Code')
+    expect(scrollIntoView.mock.instances.at(-1)).toBe(screen.getByRole('menuitemradio', { checked: true }))
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'shared' } })
+    const checked = screen.getByRole('menuitemradio', { checked: true })
+    expect(screen.getAllByRole('menuitemradio', { name: 'Shared model' })).toHaveLength(2)
+    expect(screen.getByRole('group', { name: 'Kilo Code' }).contains(checked)).toBe(true)
+    fireEvent.keyDown(checked, { key: 'Escape' })
+    const modelRow = screen.getByRole('menuitem', { name: /^模型\s*Shared model$/ })
+    fireEvent.click(modelRow)
+    expect(screen.getByRole<HTMLInputElement>('searchbox').value).toBe('')
+    expect(screen.getByRole('menuitem', { expanded: true }).textContent).toBe('Kilo Code')
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
   })
 
   it('places configured subscription providers after regular providers without changing provider identity', () => {
@@ -720,7 +757,7 @@ describe('ModelSelect provider disclosure and search', () => {
       .toEqual(['Kilo Code', 'Open Router', 'anthropic', 'antigravity', 'openai-codex', 'xai'])
     expect(screen.getByRole('group', { name: '订阅服务' })).toBeTruthy()
     expect(screen.getByText('订阅服务')).toBeTruthy()
-    expect(screen.getAllByRole('menuitem').every(item => item.getAttribute('aria-expanded') === 'false')).toBe(true)
+    expect(screen.getAllByRole('menuitem', { expanded: true }).map(item => item.textContent)).toEqual(['Open Router'])
   })
 
   it('searches provider and model names and ids without case or whitespace sensitivity, then restores browse expansion', () => {
@@ -729,6 +766,7 @@ describe('ModelSelect provider disclosure and search', () => {
     const kilo = screen.getByRole('menuitem', { name: 'Kilo Code' })
     const search = screen.getByRole('searchbox', { name: '搜索模型' })
 
+    fireEvent.click(openRouter)
     fireEvent.click(kilo)
     expect(screen.getByRole('menuitemradio', { name: 'DeepSeek V4' })).toBeTruthy()
 
@@ -819,7 +857,6 @@ describe('ModelSelect provider disclosure and search', () => {
     fireEvent.keyDown(kilo, { key: 'ArrowDown' })
     const openRouter = screen.getByRole('menuitem', { name: 'Open Router' })
     expect(document.activeElement).toBe(openRouter)
-    fireEvent.click(openRouter)
     fireEvent.keyDown(openRouter, { key: 'ArrowDown' })
     expect(document.activeElement).toBe(screen.getByRole('menuitemradio', { name: 'Claude Sonnet' }))
     fireEvent.keyDown(document.activeElement!, { key: 'End' })
@@ -862,7 +899,8 @@ describe('ModelSelect provider disclosure and search', () => {
     const search = screen.getByRole('searchbox', { name: '搜索模型' })
     fireEvent.keyDown(search, { key: 'ArrowDown' })
     const openRouter = screen.getByRole('menuitem', { name: 'Open Router' })
-    fireEvent.click(openRouter)
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(openRouter)
     expect(screen.getAllByRole('menuitemradio').every(row => (row as HTMLButtonElement).disabled)).toBe(true)
 
     fireEvent.keyDown(openRouter, { key: 'ArrowDown' })
@@ -878,9 +916,9 @@ describe('ModelSelect provider disclosure and search', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: /模型/ }))
 
     expect(screen.getByRole<HTMLInputElement>('searchbox', { name: '搜索模型' }).value).toBe('')
-    expect(screen.getByRole('menuitem', { name: 'Open Router' }).getAttribute('aria-expanded')).toBe('false')
+    expect(screen.getByRole('menuitem', { name: 'Open Router' }).getAttribute('aria-expanded')).toBe('true')
     expect(screen.getByRole('menuitem', { name: 'Kilo Code' }).getAttribute('aria-expanded')).toBe('false')
-    expect(screen.queryAllByRole('menuitemradio')).toHaveLength(0)
+    expect(screen.getByRole('menuitemradio', { checked: true }).textContent).toBe('Claude Sonnet')
   })
 
   it('does not mount a large provider model list until disclosure or search requires rows', () => {
@@ -889,10 +927,10 @@ describe('ModelSelect provider disclosure and search', () => {
       name: index === 1_999 ? 'Unique Last Model' : `OpenRouter Model ${String(index)}`,
     }))
     renderDirectory({
-      groups: [{ id: 'openrouter', name: 'OpenRouter', models }],
-      current: { provider: 'openrouter', model: 'openrouter/model-0' },
+      groups: [{ id: 'openrouter', name: 'OpenRouter', models }, groups[1]!],
+      current: { provider: 'kilo-code', model: 'shared-model' },
     })
-    expect(screen.queryAllByRole('menuitemradio')).toHaveLength(0)
+    expect(screen.getAllByRole('menuitemradio')).toHaveLength(2)
 
     fireEvent.change(screen.getByRole('searchbox', { name: '搜索模型' }), { target: { value: 'Unique Last' } })
     expect(screen.getAllByRole('menuitemradio').map(item => item.textContent))

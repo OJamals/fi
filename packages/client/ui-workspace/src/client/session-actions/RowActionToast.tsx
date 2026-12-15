@@ -44,6 +44,9 @@ export function RowActionToast({ useToast, useStore, dismissToast, undoArchive, 
       />
     )
   }
+  if (toast.kind === 'deleted') {
+    return <Toast key={toast.seq} text={t('toast.deleted')} tone="success" onDone={dismissToast} />
+  }
   if (toast.kind === 'createFailed') {
     return (
       <Toast
@@ -67,7 +70,7 @@ export function RowActionToast({ useToast, useStore, dismissToast, undoArchive, 
 
 /** The copy of one plain warning, keyed by the notice kind the union closes over. */
 function plainNoticeText(
-  toast: Exclude<RowToastState, { kind: 'archived' | 'stoppedAndArchived' | 'createFailed' }>,
+  toast: Exclude<RowToastState, { kind: 'archived' | 'stoppedAndArchived' | 'createFailed' | 'deleted' }>,
   t: RowToastProps['t'],
 ): string {
   switch (toast.kind) {

@@ -226,6 +226,17 @@ it('resolves the saved default over the deployment default, and drops a removed 
   expect(ctx.agentPresets.defaultId).toBe('standard')
 })
 
+it('preserves the last picker choice while automatic sessions use the deployment default', async () => {
+  const ctx = await harness({ live: true })
+  contexts.push(ctx)
+  const live = liveRegistries.get(ctx)!
+  await live.replace({ default: 'ptc', selectedDefault: 'standard', allowSelectedDefault: false })
+  expect(ctx.agentPresets.defaultId).toBe('ptc')
+  expect(ctx.agentPresets.config.selectedDefault.get()).toBe('standard')
+  await live.update({ allowSelectedDefault: true })
+  expect(ctx.agentPresets.defaultId).toBe('standard')
+})
+
 it('ignores a retired modeSelectionEnabled field in the user patch', async () => {
   const ctx = await harness({ live: true })
   contexts.push(ctx)

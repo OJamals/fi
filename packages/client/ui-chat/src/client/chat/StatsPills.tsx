@@ -140,7 +140,10 @@ function TimePill({ stats, t, dialog }: {
   dialog: PillDialog
 }) {
   const { open, setOpen, rootRef, panelRef, pos } = useStatDialog(dialog)
-  const counts = t('stats.counts', { turns: stats.turns, steps: stats.steps })
+  const counts = [
+    t(stats.turns === 1 ? 'stats.turns.one' : 'stats.turns.other', { count: stats.turns }),
+    t(stats.steps === 1 ? 'stats.steps.one' : 'stats.steps.other', { count: stats.steps }),
+  ].join(' ')
   const tps = stats.decodeMs > 0
     ? t('message.tokensPerSecond', {
       tps: formatTokensPerSecond(stats.decodeTokens / (stats.decodeMs / 1_000)),
@@ -150,10 +153,10 @@ function TimePill({ stats, t, dialog }: {
     <span className={css.label}>
       {counts}
       {tps !== null && (
-        <>
+        <span className={css.detail}>
           <span className={css.sep} aria-hidden>·</span>
           {tps}
-        </>
+        </span>
       )}
     </span>
   )
@@ -257,10 +260,10 @@ function UsagePill({ usage, t, dialog }: {
         <span className={css.label}>
           {totalText}
           {cacheHitText !== null && (
-            <>
+            <span className={css.detail}>
               <span className={css.sep} aria-hidden>·</span>
               {cacheHitText}
-            </>
+            </span>
           )}
         </span>
       </button>

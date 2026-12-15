@@ -14,7 +14,8 @@ import { PtcRuntime } from '@deepseek-ai/dsh-ptc-runtime'
 import type { PtcRunRequest, PtcRunResult } from '@deepseek-ai/dsh-ptc-runtime'
 import ToolRuntime, { RUN_CODE_NAME, defineTool } from '@deepseek-ai/dsh-tools'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import SessionProjections from '@deepseek-ai/dsh-session-projection'
+import { Session, SessionId } from '@deepseek-ai/dsh-session'
 import { apply, Config, inject, name } from '@deepseek-ai/dsh-agent-tool-presentation'
 
 /** A runtime that never runs anything: presentation never dispatches. */
@@ -47,7 +48,7 @@ async function host(options: { runtime?: boolean } = {}) {
 
 /** Mount the row under one agent's scope, as a preset subtree does. */
 async function mount(ctx: Context, config: Config, id = 'agent') {
-  const agent = { id: SessionId(id) } as Agent
+  const agent = { id: SessionId(id), session: Session.create(SessionId(id)) } as Agent
   let inner!: Context
   const fiber = ctx.plugin(Object.assign((host: Context) => {
     inner = createScope(host, agent).ctx
@@ -55,7 +56,7 @@ async function mount(ctx: Context, config: Config, id = 'agent') {
   await fiber.await()
   const row = inner.plugin({ name, inject: [...inject], Config, apply }, config)
   await row.await()
-  return { agent, fiber, row }
+  return { agent, fiber, row, inner }
 }
 
 describe('the tool-presentation row', () => {
@@ -76,6 +77,37 @@ describe('the tool-presentation row', () => {
     expect(codedAssembly.tools.map(tool => tool.name)).toEqual([RUN_CODE_NAME])
     expect(codedAssembly.sections.find(section => section.name === 'tools:sdk')?.text).toContain('echo')
     expect(plainAssembly.tools.map(tool => tool.name)).toEqual(['echo'])
+  })
+
+  it('keeps automatic documentation local, filters restricted bindings and unwinds on disposal', async () => {
+    const ctx = await host()
+    await ctx.plugin(SessionProjections)
+    const { agent, row, inner } = await mount(ctx, { mode: 'ptc', adaptive: true })
+    const assemble = async () => {
+      const assembly = await ctx.systemPrompt.assemble({ agent, scope: agent })
+      expect(assembly.tools.map(tool => tool.name)).toEqual(['run_code'])
+      return assembly.sections.find(section => section.name === 'tools:sdk')?.text
+    }
+    expect(await assemble()).toContain('  describe_tool: {')
+    expect(await assemble()).toContain('["echo"]')
+    expect(await assemble()).not.toContain('Echo tool.')
+    expect(ctx.tools.get('describe_tool')).toBeUndefined()
+    const lift = inner.tools.restrict({ deny: ['echo'] })
+    expect(await assemble()).not.toContain('echo')
+    lift()
+    expect(await assemble()).toContain('["echo"]')
+    await row.dispose()
+    expect(ctx.tools.get('describe_tool', agent)).toBeUndefined()
+    expect((await ctx.systemPrompt.assemble({ agent, scope: agent })).tools.map(tool => tool.name)).toEqual(['echo'])
+    await ctx.fiber.dispose()
+  })
+
+  it('rejects non-PTC adaptation, invalid windows and paths outside the project root', () => {
+    expect(() => { apply(new Context(), { mode: 'both', adaptive: true }) }).toThrow('requires mode: ptc')
+    expect(() => Config({ mode: 'ptc', adaptive: true, requestWindow: 0 })).toThrow()
+    for (const marker of ['../other', '..', '.', 'a/b', 'a\\b']) {
+      expect(() => Config({ mode: 'ptc', adaptive: true, projectMarkers: [marker] })).toThrow()
+    }
   })
 
   it('presents both forms when asked for both', async () => {

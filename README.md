@@ -10,7 +10,7 @@ Sign in with the AI plans you already have (Claude, ChatGPT/Codex, Grok, GitHub 
 
 [![Latest release](https://img.shields.io/github/v/release/OJamals/fi?label=release)](https://github.com/OJamals/fi/releases/latest) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE) [![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey)](#download)
 
-[Download](#download) · [Features](#features) · [Providers](#supported-providers) · [Get started](#get-started) · [Run from source](#run-from-source) · [Contribute](.github/CONTRIBUTING.md)
+[Download](#download) · [Features](#features) · [Providers](#supported-providers) · [Get started](#get-started) · [Chrome](#fi-for-chrome) · [Run from source](#run-from-source) · [Contribute](.github/CONTRIBUTING.md)
 
 </div>
 
@@ -27,6 +27,7 @@ Connect a ChatGPT subscription, pick a model, then build and test a focus-timer 
 - **Built-in web search.** Uses your subscription's search when available and free Bing search otherwise. [Choose a provider](packages/fi/web-search-preferences/README.md).
 - **Image generation.** Create and edit images with an eligible [Codex, Grok, or Antigravity account](packages/fi/tool-image-generation/README.md).
 - **Plugins and MCP.** Add [MCP servers and plugins](packages/mcp/README.md), or [import Claude Code and Codex contributions](packages/extensions/plugin-compat/README.md); imported servers and hooks start disabled.
+- **[Chrome side panel](#fi-for-chrome).** Continue a live desktop chat or ask about the current tab in a temporary chat. Review each proposed page action before it runs.
 - **Desktop, web, or CLI.** Desktop apps for macOS, Windows, and Linux with automatic updates; the browser app and headless CLI run from source.
 
 ## Supported providers
@@ -63,6 +64,49 @@ On macOS, drag fi from the DMG into Applications. On Linux, make the AppImage ex
 4. Describe a task, approve the permissions it requests, and review the file changes.
 
 Read the [safety guide](docs/SAFETY.md) before granting tools access to local files or commands.
+
+## fi for Chrome
+
+Keep the page open while you ask questions, continue a task from Desktop or fill a field. The current tab appears above the message box. **Select × before sending** to leave the page out of this conversation. **Add current tab** restores it. Removing the tab stops new captures and keeps earlier messages intact.
+
+![The fi side panel reads the weekly report, calculates 15% growth and asks before clicking Show stations](apps/desktop/docs/chrome/proposal.webp)
+
+### Open the side panel
+
+1. Use Chrome 116 or later. In fi Desktop, choose **Show fi Tabs for Chrome** from the app menu. From a checkout, use the [fi-tabs folder](apps/desktop/resources/fi-tabs). If your installed app lacks **Connect Chrome…**, [run Desktop from this checkout](#run-from-source) for paired chats.
+2. Go to `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**, and select the entire `fi-tabs` folder. If you already loaded this folder, click **Reload** on its extension card.
+3. Open an ordinary web page and select **fi for Chrome** from Chrome’s Extensions menu. Pin it for quick access. Clicking the toolbar icon grants access to the current tab. After changing sites, click the icon again or choose **Allow access to this site** when offered.
+4. For desktop chats, choose **Connect Chrome… → Copy pairing code** in fi. Paste the code only into the side panel within two minutes. Pair again after restarting either app. Choose **Disconnect Chrome** to revoke access.
+
+| Choose | What you can do | Where the chat goes |
+|---|---|---|
+| **Desktop chat** | Open the chat title to search existing and running chats. Send a follow-up while fi works, or select **+** and choose a workspace. | The conversation syncs with Desktop. Review desktop agent permissions there. |
+| **Temporary · fi** | Ask about a page with your default fi model. | Your provider receives the request. Closing the panel clears the conversation without creating a desktop chat. |
+| **On device · Chrome** | Use [Chrome’s built-in model](https://developer.chrome.com/docs/ai/prompt-api) without pairing, where available. Chrome may need to download it first. | The conversation stays on the device and clears when you close the panel. |
+
+### Try the bike rental demo
+
+<details>
+<summary>Run the sample report and see the result</summary>
+
+From the repository root, serve the [sample report](apps/desktop/tests/fixtures/chrome/index.html) with Python 3. This command serves only the demo folder on your computer.
+
+```sh
+python3 -m http.server 8073 --bind 127.0.0.1 --directory apps/desktop/tests/fixtures/chrome
+```
+
+1. Open [Harbor Bikes](http://127.0.0.1:8073/) and click the fi toolbar icon. Check that **Harbor Bikes · Weekly report** appears above the message.
+2. Ask “How much did rentals grow in percent? Open the station breakdown.” Rentals rose from 800 to 920, a 15% increase.
+3. Check that the proposed target is **Show stations**, then select **Run on page**. The three stations appear. Ask “Which station gained the most rides?” Garden gained 70.
+4. Select **×** on the tab chip. The composer now says **Add current tab**. Press Ctrl+C in the terminal when you finish the demo.
+
+![The station table is visible, fi identifies Garden as the largest gain, and the tab has been removed from new messages](apps/desktop/docs/chrome/detach.webp)
+
+Both screenshots come from one live Gemini Flash conversation in **Temporary · fi**. Wording varies by model. If you receive instructions without an action to review, ask fi to click **Show stations**.
+
+</details>
+
+On send, fi reads a limited amount of visible text and controls in the main document. It skips input values and editable regions. Visible text can still be sensitive. For page permissions, restricted pages and tab groups, see the [Chrome side panel guide](apps/desktop/README.md#chrome-side-panel).
 
 <a id="run"></a>
 

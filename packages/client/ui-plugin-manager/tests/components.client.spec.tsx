@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { ConfigPageForm } from '../src/client/slot-contract.ts'
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
@@ -10,6 +10,9 @@ import type { ConfigForm, ConfigFormSnapshot, SettingsMirrorSnapshot } from '@de
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { StrictMode, type ReactNode } from 'react'
 import { createNavigationStore } from '../src/client/navigation-store.ts'
+import { IntegrationPage } from '../src/client/IntegrationPage.tsx'
+import type { IntegrationRequest, IntegrationSettings } from '@deepseek-ai/dsh-plugin-compat/types'
+import { LiveMcpStatus, McpCheck } from '../src/client/McpStatus.tsx'
 import { PluginManagerPage } from '../src/client/PluginManagerPage.tsx'
 import { PluginRefreshToast } from '../src/client/PluginRefreshToast.tsx'
 import type { PluginManagerPageProps } from '../src/client/index.ts'
@@ -191,6 +194,66 @@ function renderTab(
     },
   }
 }
+
+describe('MCP connection details', () => {
+  const row = { profile: false, serverName: 'notes', transport: 'stdio', toolLoading: 'on-demand', state: 'connected', tools: ['list'] } as const
+
+  it('lists each live tool once across sessions and drops the list when the connection closes', async () => {
+    const { rerender } = render(<LiveMcpStatus t={t} rows={[row, { ...row, tools: ['add', 'list'] }, { ...row, state: 'reconnecting' }]} />)
+    expect(screen.getByRole('status').textContent).toBe('2 of 3 sessions connected')
+    expect(document.querySelectorAll('li')).toHaveLength(0)
+    fireEvent.click(screen.getByText('2 tools'))
+    await screen.findByText('add')
+    expect(screen.getAllByRole('listitem').map(item => item.textContent)).toEqual(['add', 'list'])
+    fireEvent.click(screen.getByText('2 tools'))
+    await waitFor(() => { expect(document.querySelectorAll('li')).toHaveLength(0) })
+    rerender(<LiveMcpStatus t={t} rows={[{ ...row, state: 'disconnected' }]} />)
+    expect(screen.getByRole('status').textContent).toBe(en.mcpDisconnected)
+    expect(screen.queryByText('list')).toBeNull()
+    rerender(<LiveMcpStatus t={t} rows={[{ ...row, tools: [] }]} />)
+    expect(screen.getByText(en.mcpNoTools)).toBeTruthy()
+  })
+
+  it('reuses the last check after cancellation and waits for refreshed settings before checking again', async () => {
+    const server = { serverName: 'notes', toolLoading: 'eager', toolCallTimeoutMs: 1000, transport: 'stdio', command: 'fixture', args: [], cwd: '' } as const
+    const saved = { revision: 1, plugins: [], servers: [{ server, keys: [], enabled: true }] }
+    const refreshed = Promise.withResolvers<IntegrationSettings>()
+    const request = vi.fn<(action: IntegrationRequest) => Promise<IntegrationSettings>>()
+      .mockResolvedValueOnce(saved)
+      .mockResolvedValue({ ...saved, test: { serverName: 'notes', result: 1 } })
+    const inventory = createSnapshotStore({ revision: 1, rows: [], status: 'ready' } as const)
+    const watchMcp = vi.fn(() => vi.fn())
+    render(<IntegrationPage t={t} kind="mcp" request={request} useMcpInventory={bindSnapshotSelector(inventory)} watchMcp={watchMcp} />)
+    await screen.findByText(en.mcpLastCheck)
+    const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+    for (const action of [en.testConnection, en.edit, en.addServer]) {
+      click(action)
+      click(en.cancel)
+      expect(request).toHaveBeenCalledTimes(2)
+      expect(screen.getByText(en.mcpLastCheck)).toBeTruthy()
+    }
+    request.mockReturnValueOnce(refreshed.promise)
+    click(en.refresh)
+    expect(request).toHaveBeenCalledTimes(3)
+    expect(watchMcp).toHaveBeenCalledOnce()
+    await act(async () => { refreshed.resolve({ ...saved, revision: 2, servers: [] }) })
+    expect(request).toHaveBeenCalledTimes(3)
+    expect(watchMcp).toHaveBeenLastCalledWith(2)
+    expect(screen.queryByText(en.mcpLastCheck)).toBeNull()
+  })
+
+  it('checks only eligible servers and reports a failed request without displaying private diagnostics', async () => {
+    const request = vi.fn().mockRejectedValue(new Error('private-value'))
+    const props = { t, request, serverName: 'notes', revision: 2, test: undefined }
+    const { rerender } = render(<McpCheck {...props} auto={false} />)
+    expect(request).not.toHaveBeenCalled()
+    rerender(<McpCheck {...props} auto />)
+    expect((await screen.findByRole('alert')).textContent).toBe(en.testFailed)
+    expect(request).toHaveBeenCalledExactlyOnceWith({ action: 'test', revision: 2, serverName: 'notes' })
+    rerender(<McpCheck {...props} auto test={{ serverName: 'notes', result: 'timeout' }} />)
+    expect(screen.getByRole('alert').textContent).toBe(en.testTimeout)
+  })
+})
 
 describe('PluginManagerPage', () => {
   it('opens the requested bundle after its inventory arrives and falls back when it is absent', () => {

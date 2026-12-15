@@ -1,0 +1,29 @@
+- text: 更改适用于所有工作区的新会话。 请仅启用可信来源。命令会在此计算机运行，服务器将收到工具输入。
+- strong: 已保存 · 1
+- button "刷新"
+- button "添加服务器"
+- text: 此页会显示实时连接。若已启用的服务器没有活动会话，fi 会运行一次本地命令或连接远程服务器来读取工具列表。
+- strong: notes
+- text: 本地 · 标准输入输出 · 按需加载工具
+- code: <node> --import <tsx> <server>
+- button "测试连接"
+- button "编辑"
+- button "移除"
+- switch "启用 notes" [checked]
+- status: 已连接
+- group:
+  - text: 6 个工具
+  - list:
+    - listitem:
+      - code: add
+    - listitem:
+      - code: admin.reset
+    - listitem:
+      - code: crash
+    - listitem:
+      - code: fail
+    - listitem:
+      - code: greet
+    - listitem:
+      - code: image
+- status: 已保存，将在新会话中生效。

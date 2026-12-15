@@ -11,6 +11,8 @@ import { resolveSlotLabel } from '@deepseek-ai/dsh-client-ui-slots'
 import { TestRemote, usePinnedBrowserLanguages } from '@deepseek-ai/dsh-client-test-runtime'
 import * as settings from '@deepseek-ai/dsh-client-ui-settings/client'
 import { apply, inject, NS, PANEL_ID } from '../src/client/index.ts'
+import type { McpConnectionView } from '@deepseek-ai/dsh-plugin-compat/types'
+import { createMcpMonitor } from '../src/client/mcp-monitor.ts'
 import { PluginManagerPage } from '../src/client/PluginManagerPage.tsx'
 import { PluginRefreshToast, type PluginRefreshToastFace } from '../src/client/PluginRefreshToast.tsx'
 import { PluginsPanelIcon } from '../src/client/PluginsPanelIcon.tsx'
@@ -63,6 +65,51 @@ function declare(slots: SlotRegistry): () => void {
 }
 
 describe('ui-plugin-manager browser plugin', () => {
+  it('drops live MCP tools when the registry changes and ignores late frames from a closed page', async () => {
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    const row = { serverName: 'fixture', transport: 'stdio', toolLoading: 'eager', profile: true, state: 'connected', tools: ['list'] } as const
+    const changed = Promise.withResolvers<undefined>()
+    const accepted = vi.fn()
+    const ended = Promise.withResolvers<undefined>()
+    const opened = vi.fn(async function* (revision: number, signal: AbortSignal) {
+      yield [row]
+      if (revision === 1) await changed.promise
+      else signal.throwIfAborted()
+    })
+    new TestRemote(ctx, {
+      pluginRegistryProbe: { watchMcp: opened },
+      $stream: (options: Parameters<typeof ctx.remote.$stream<readonly McpConnectionView[]>>[0]) => {
+        const lifetime = new AbortController()
+        return {
+          async *[Symbol.asyncIterator]() {
+            try {
+              for await (const value of options.open(lifetime.signal)) yield { value, accept: accepted }
+              throw options.ended(true)
+            } finally {
+              if (lifetime.signal.aborted) ended.resolve(undefined)
+            }
+          },
+          dispose: () => { lifetime.abort() },
+        }
+      },
+    })
+    const monitor = createMcpMonitor(ctx)
+    const state = () => monitor.hooks.mcpInventory.getSnapshot()
+    const stop = monitor.watchMcp(1)
+    expect(state().status).toBe('loading')
+    await vi.waitFor(() => { expect(state()).toEqual({ revision: 1, rows: [row], status: 'ready' }) })
+    changed.resolve(undefined)
+    await vi.waitFor(() => { expect(state()).toEqual({ revision: 1, rows: [], status: 'failed' }) })
+    stop()
+    const close = monitor.watchMcp(2)
+    close()
+    await ended.promise
+    expect(opened.mock.calls[1]?.[1].aborted).toBe(true)
+    expect(accepted).toHaveBeenCalledOnce()
+    expect(state().rows).toEqual([])
+  })
+
   it('resets bundle selection when leaving Plugins and releases its panel observer with the registration', async () => {
     const b = await bench()
     const removeRoot = declare(b.slots)

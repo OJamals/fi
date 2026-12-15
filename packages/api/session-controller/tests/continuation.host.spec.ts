@@ -36,8 +36,28 @@ async function failedGeneration(code: string) {
   const retry = (id: string, continueFrom = ending()) => remote.prompt({
     sessionId: agent.id, requestId: id as SessionRequestId, mode: 'queue', content: [], continueFrom,
   })
-  return { ctx, agent, prompt, requests, ending, retry }
+  return { ctx, agent, prompt, requests, ending, retry, remote }
 }
+
+it('retries a failed instruction from its original position without continuing the failed request', async () => {
+  const { ctx, agent, requests, remote } = await failedGeneration('TIMEOUT')
+  ctx.provide('workspaceRegistry', { list: () => [], archivedSessionIds: [] } as never)
+  const original = agent.session.snapshotEvents()
+  const first = original.find(event => event.type === 'user/message')!
+  for (const text of ['original', 'different direction']) {
+    const result = await remote.fork({ sessionId: agent.id, revision: { messageSeq: first.seq, text } })
+    if (!result.ok) throw result.error
+    const child = ctx.agents.get(result.value.sessionId)!
+    await child.whenIdle()
+    const events = child.session.snapshotEvents()
+    expect(events.filter(event => event.type === 'user/message').map(event => event.data.content))
+      .toEqual([[{ type: 'text', text }]])
+    expect(events.filter(event => event.type === 'turn/end').map(event => event.data.reason.kind))
+      .toEqual([text === 'original' ? 'error' : 'completed'])
+  }
+  expect(requests).toHaveLength(3)
+  expect(agent.session.snapshotEvents()).toEqual(original)
+})
 
 it.each(['SERVER', 'INVALID_TOOL_ARGUMENTS'])('continues %s once per action without duplicating the instructions', async (code) => {
   const { agent, prompt, requests, ending, retry } = await failedGeneration(code)

@@ -20,6 +20,7 @@ export class SessionControlController {
   /** @param ctx - Host context carrying live Agent and projection services. */
   constructor(private readonly ctx: Context) {
     ctx.sessionProjections.onChanged((session, key, value, seq) => {
+      if (ctx.get('workspaceRegistry')?.deletedSessionIds?.has(session.id)) return
       this.broadcast({
         type: 'projection',
         sessionId: session.id,
@@ -64,6 +65,7 @@ export class SessionControlController {
   ): Readonly<Record<SessionId, SessionProjectionBaseline>> {
     const blocks = Object.create(null) as Record<SessionId, SessionProjectionBaseline>
     for (const session of sessions) {
+      if (this.ctx.get('workspaceRegistry')?.deletedSessionIds?.has(session.id)) continue
       const snapshot = this.ctx.sessionProjections.snapshot(session)
       blocks[session.id] = {
         asOfSeq: snapshot.asOfSeq,

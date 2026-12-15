@@ -4,6 +4,8 @@ import { z } from 'zod'
 import type { CuaAppHandle, CuaOperation, CuaWindowInfo } from './types.ts'
 import { NativeError } from './native-client.ts'
 
+const nativeParameters = z.record(z.string(), z.json())
+
 interface Frame {
   width: number
   height: number
@@ -12,6 +14,7 @@ interface Frame {
 
 /** Tracks only the current window geometry and last successfully prepared screenshot. */
 export class CuaCoordinates {
+  private lastCapture: { frame: Frame; digest: string } | undefined
   private readonly applications = new Map<CuaAppHandle, Map<string, Frame>>()
 
   /**
@@ -38,13 +41,29 @@ export class CuaCoordinates {
    * @param windowId - selected native window.
    * @param bounds - capture-time window size in the provider’s native units.
    * @param image - encoded model-request image dimensions.
+   * @param digest - identity of the source frame and model route, when available.
    */
   screenshot(
     appHandle: CuaAppHandle, windowId: string, bounds: { width: number; height: number }, image: { width: number; height: number },
+    digest?: string,
   ): void {
     let frames = this.applications.get(appHandle)
     if (!frames) { frames = new Map(); this.applications.set(appHandle, frames) }
-    frames.set(windowId, { width: bounds.width, height: bounds.height, image: { width: image.width, height: image.height } })
+    const frame = { width: bounds.width, height: bounds.height, image: { width: image.width, height: image.height } }
+    frames.set(windowId, frame)
+    this.lastCapture = digest === undefined ? undefined : { frame, digest }
+  }
+
+  /**
+   * Match only the last delivered image on a still-valid window mapping.
+   * @param appHandle - selected application.
+   * @param windowId - captured window.
+   * @param digest - identity of the new capture and model route.
+   * @returns The prior delivered image size on an exact match.
+   */
+  unchanged(appHandle: CuaAppHandle, windowId: string, digest: string): Frame['image'] {
+    const last = this.lastCapture
+    if (last?.digest === digest && last.frame === this.applications.get(appHandle)?.get(windowId)) return last.frame.image
   }
 
   /**
@@ -54,7 +73,7 @@ export class CuaCoordinates {
    */
   parameters(request: CuaOperation): Record<string, JsonValue> {
     const params = request.params
-    const native = z.record(z.string(), z.json()).parse(params)
+    const native = nativeParameters.parse(params)
     if (!('x' in params) && !('fromX' in params)) return native
     const frame = this.applications.get(params.appHandle as CuaAppHandle)?.get(params.windowId)
     if (!frame || frame.width <= 0 || frame.height <= 0) throw new NativeError('STALE_SNAPSHOT', 'Read fresh window state before coordinate input')

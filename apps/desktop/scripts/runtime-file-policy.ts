@@ -33,6 +33,12 @@ export function desktopRuntimeFileExclusion(
   // standard-schema-spec, types, and the browser field; the Host resolves JavaScript.
   if (thirdParty && /\.[cm]?ts$/u.test(file)) return 'third-party TypeScript source'
   if (name === '@mixmark-io/domino' && (entry === '.yarn' || entry.startsWith('.yarn/'))) return 'Domino build tooling'
+  // Google selects dist/node for import and require. Keep the explicit web and tokenizer subpaths.
+  if (name === '@google/genai' && (entry === 'dist/index.mjs' || entry === 'dist/index.cjs')) return 'Google SDK non-Node fallback'
+  // All Node entry points, including fetch-blob's ponyfill fallback, use the unminified .js builds.
+  if (name === 'web-streams-polyfill' && /^dist\/(?:polyfill|ponyfill)(?:\.es(?:6|2018))?\.(?:mjs|min\.js)$/u.test(entry)) {
+    return 'Web Streams browser and bundler outputs'
+  }
   // Node resolves the default build/src entry. The other trees target bundlers with custom conditions.
   if (name.startsWith('@opentelemetry/') && /^build\/(?:esm|esnext)(?:\/|$)/u.test(entry)) return 'OpenTelemetry bundler outputs'
   if (name === 'zod' && /^src\/.*\/(?:tests|__tests__)(?:\/|$)/u.test(entry)) return 'Zod test sources'

@@ -33,23 +33,24 @@ export const ArchivedSessionGate: Plugin.Object<void> = {
 
 /**
  * Whether the Agent's Session, or a Session above it in its subagent lineage,
- * is archived. Lineage follows the durable header fields through
+ * is archived or deleted. Lineage follows the durable header fields through
  * subagent-origin Sessions only: a fork of an archived Session is an
  * independent conversation.
  * @param ctx - Host context.
  * @param agent - the Agent proposing a step.
- * @returns whether an archived Session owns the step.
+ * @returns whether an archived or deleted Session owns the step.
  */
 export function underArchivedSession(ctx: Context, agent: Agent): boolean {
-  const archived = ctx.workspaceRegistry.archivedSessionIds
+  const { archivedSessionIds, deletedSessionIds } = ctx.workspaceRegistry
+  const blocked = (id: SessionId): boolean => archivedSessionIds.includes(id) || deletedSessionIds?.has(id) === true
   let header = agent.session.header
   const visited = new Set<SessionId>()
   while (!visited.has(header.id)) {
-    if (archived.includes(header.id)) return true
+    if (blocked(header.id)) return true
     visited.add(header.id)
     if (header.origin !== 'subagent' || header.parentSession === undefined) return false
     const parent = ctx.sessions.get(header.parentSession)
-    if (parent === undefined) return archived.includes(header.parentSession)
+    if (parent === undefined) return blocked(header.parentSession)
     header = parent.header
   }
   return false

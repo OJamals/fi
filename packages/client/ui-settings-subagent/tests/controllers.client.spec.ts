@@ -91,6 +91,36 @@ describe('SubagentModelSelectionCardController', () => {
     ])
   })
 
+  it('selects a default across providers independently of granting every currently available route', async () => {
+    const host = stubConfigForm<SubagentModelSelectionSettings>()
+    acceptWrites(host)
+    const flash = { provider: 'google', model: 'gemini-flash' }
+    const other = { provider: 'custom', model: 'orion-pro' }
+    const offline = { provider: 'offline', model: 'old' }
+    const models = modelsApi({ groups: [
+      { id: 'google', name: 'Google', models: [{ id: flash.model, name: 'Gemini Flash' }] },
+      { id: 'custom', name: 'Custom', models: [{ id: other.model, name: 'Orion Pro' }] },
+    ] })
+    const controller = new SubagentModelSelectionCardController(host.scope, models.ctx)
+    host.publish({ status: 'ready', writable: true, revision: 4, user: {},
+      value: { enabled: true, allowedModels: [offline, flash], defaultModel: flash } })
+    const face = controller.inject()
+    const state = () => face.hooks.subagentModelSelectionCard.getSnapshot()
+    await vi.waitFor(() => { expect(state().catalogStatus).toBe('ready') })
+    face.selectDefault('custom\0orion-pro')
+    face.setAvailableModels(false)
+    expect(state().candidates.filter(row => row.selected).map(row => row.model)).toEqual(['old'])
+    face.setAvailableModels(true)
+    face.save()
+    await vi.waitFor(() => { expect(state().dirty).toBe(false) })
+    expect(host.mutate).toHaveBeenCalledWith([
+      { op: 'set', path: ['enabled'], value: true },
+      { op: 'set', path: ['allowedModels'], value: [offline, flash, other] },
+      { op: 'set', path: ['defaultModel'], value: other },
+    ], 4)
+    controller.dispose()
+  })
+
   it('loads adapter models and saves the switch and routes atomically', async () => {
     const host = stubConfigForm<SubagentModelSelectionSettings>()
     acceptWrites(host)

@@ -164,6 +164,28 @@ interface SystemPromptSplit {
   messages: readonly RequestMessage[]
 }
 
+/** OpenCode Free can answer the final user-role catalog instead of the adjacent human prompt. */
+function requestHistory({ provider, model, messages }: GenerateOptions): readonly RequestMessage[] {
+  if (provider !== 'opencode-console' || !model.endsWith('-free')) return messages
+
+  const ordered: RequestMessage[] = []
+  let prompt: RequestMessage | undefined
+  for (const message of messages) {
+    const source = message.role === 'user' ? message.source : undefined
+    if (prompt && source && 'form' in source
+      && (source.form === 'snapshot' || source.form === 'catalog' || source.form === 'instructions')
+      && message.content.every(block => block.type === 'text')) {
+      ordered.push(message)
+      continue
+    }
+    if (prompt) ordered.push(prompt)
+    prompt = source?.kind === 'user' ? message : undefined
+    if (!prompt) ordered.push(message)
+  }
+  if (prompt) ordered.push(prompt)
+  return ordered
+}
+
 /**
  * Select the pi-ai `systemPrompt` source shared by both conversion paths.
  * `options.system` wins when defined and every history message converts,
@@ -172,11 +194,12 @@ interface SystemPromptSplit {
  * and leaves the converted history; empty leading text sends no prompt.
  */
 function splitSystemPrompt(options: GenerateOptions): SystemPromptSplit {
-  if (options.system !== undefined) return { systemPrompt: options.system, messages: options.messages }
-  const first = options.messages[0]
-  if (first?.role !== 'system') return { systemPrompt: undefined, messages: options.messages }
+  const messages = requestHistory(options)
+  if (options.system !== undefined) return { systemPrompt: options.system, messages }
+  const first = messages[0]
+  if (first?.role !== 'system') return { systemPrompt: undefined, messages }
   const text = flattenText(first)
-  return { systemPrompt: text.length > 0 ? text : undefined, messages: options.messages.slice(1) }
+  return { systemPrompt: text.length > 0 ? text : undefined, messages: messages.slice(1) }
 }
 
 /** Assemble the request-level pi-ai context envelope shared by both conversion paths. */

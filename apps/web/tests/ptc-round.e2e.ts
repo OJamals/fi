@@ -35,7 +35,7 @@ describe('web e2e: PTC mode round renders nested sub-calls', () => {
 
   beforeAll(async () => {
     scaffold = await launchWebScaffold({
-      agentPresets: { default: 'ptc' },
+      agentPresets: 'shipped',
       compareReplaySession: true,
       ...(MODE === 'record' ? {} : { replayFixture: FIXTURE, paceMs: 15 }),
     })
@@ -62,6 +62,8 @@ describe('web e2e: PTC mode round renders nested sub-calls', () => {
     }
     const input = page.locator('[data-composer-input]').first()
     await input.waitFor({ timeout: 10_000 })
+    expect(scaffold.ctx.agentPresets.defaultId).toBe('ptc')
+    expect(await page.getByRole('button', { name: /^(Standard|PTC|Creator|Minimal) mode$/ }).count()).toBe(0)
     const settled = scaffold.whenTurnSettled(90_000)
     const gate = Promise.withResolvers<undefined>()
     const waiting = Promise.withResolvers<undefined>()

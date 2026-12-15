@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Choose Agent presets and the new-task default in Web, read what each mode does and what it declares. Authoring is guided to Creator mode.
+Custom Web profiles can enable `ui-agent-preset` and set `agent-preset-registry.config.allowSelectedDefault` to `true` to choose an agent preset, inspect its configuration and change the new-chat default. The shipped Web and Desktop profiles use automatic tool selection and leave this plugin disabled.
 
 ## Table of Contents
 

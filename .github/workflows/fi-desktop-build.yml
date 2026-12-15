@@ -2,6 +2,11 @@ name: FI Desktop release builds
 
 on:
   workflow_dispatch:
+    inputs:
+      tests_only:
+        description: Run Windows and Linux tests without creating installers
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -27,6 +32,8 @@ jobs:
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - name: Check Windows Computer Use before packaging
         if: runner.os == 'Windows'
         run: dotnet build packages/computer-use/cua/windows/entry/CuaWindows.csproj -c Release -r win-x64 --self-contained true -p:EnableWindowsTargeting=true
@@ -40,20 +47,37 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libgtk-3-0 libnss3 libasound2t64 libgbm1 libfuse2t64
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Test desktop updates, Chrome pairing, Computer Use and MCP
+        run: >-
+          pnpm exec vitest run
+          apps/desktop/tests/github-release-feeds.spec.ts
+          apps/desktop/tests/core-package-set.spec.ts
+          apps/desktop/tests/project-manager.spec.ts
+          apps/desktop/tests/runtime-file-policy.spec.ts
+          apps/desktop/tests/update-coordinator.spec.ts
+          apps/desktop-host/tests/chrome-chat.spec.ts
+          packages/computer-use/cua/tests/coordinates.spec.ts
+          packages/computer-use/cua/tests/protocol.spec.ts
+          packages/extensions/plugin-compat/tests/mcp-status.spec.ts
+          packages/mcp/mcp-client/tests/check-server.spec.ts
+          packages/client/ui-plugin-manager/tests/components.client.spec.tsx
       - name: Configure GitHub release feed
-        shell: bash
-        run: |
-          printf 'DSH_DESKTOP_APP_ID=com.fi.app\nDSH_DESKTOP_AUTO_UPDATE_ENV=production\n' > apps/desktop/${{ matrix.envfile }}
+        if: inputs.tests_only != true
+        run: >-
+          node -e "require('node:fs').writeFileSync('apps/desktop/${{ matrix.envfile }}',
+          'DSH_DESKTOP_APP_ID=com.fi.app\nDSH_DESKTOP_AUTO_UPDATE_ENV=production\n')"
       - name: Package and smoke test
+        if: inputs.tests_only != true
         run: pnpm run ${{ matrix.script }}
       - name: Preserve packaging diagnostics
-        if: always()
+        if: always() && inputs.tests_only != true
         uses: actions/upload-artifact@v4
         with:
           name: diagnostics-${{ matrix.target }}
           path: apps/desktop/.desktop-build/packaging-runs/
           retention-days: 7
       - name: Upload installers and update metadata
+        if: inputs.tests_only != true
         uses: actions/upload-artifact@v4
         with:
           name: fi-${{ matrix.target }}

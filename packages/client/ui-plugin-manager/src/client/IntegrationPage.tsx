@@ -1,16 +1,16 @@
 export { ComputerUsePage } from './ComputerUsePage.tsx'
 
 /** Host-owned integrations. Each mutation replaces the displayed revision with the committed snapshot. */
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Button, Input, StateDot, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { IntegrationRequest, IntegrationSettings, ManualServer, ServerChange } from '@deepseek-ai/dsh-plugin-compat/types'
+import type { IntegrationRequest, IntegrationSettings, ManualServer, McpConnectionView, ServerChange } from '@deepseek-ai/dsh-plugin-compat/types'
 import type { IntegrationProps } from './IntegrationCard.tsx'
+import { LiveMcpStatus, McpCheck } from './McpStatus.tsx'
 import type { Translate } from './presentation.ts'
 import css from './IntegrationPage.module.css'
 
 type Saved = IntegrationSettings['servers'][number]
 type Editor = Saved | 'new'
-const checkFailures = { access: 'testAccess', timeout: 'testTimeout', failed: 'testFailed' } as const
 const itemLabels = { skill: 'skillKind', mcp: 'mcpKind', hook: 'hookKind' } as const
 
 /**
@@ -18,7 +18,7 @@ const itemLabels = { skill: 'skillKind', mcp: 'mcpKind', hook: 'hookKind' } as c
  * @param props - host action, card identity and localized copy.
  * @returns one integrations page.
  */
-export function IntegrationPage({ t, request, kind }: IntegrationProps): ReactNode {
+export function IntegrationPage({ t, request, kind, useMcpInventory, watchMcp }: Pick<IntegrationProps, 't' | 'request' | 'kind' | 'useMcpInventory' | 'watchMcp'>): ReactNode {
   const [settings, setSettings] = useState<IntegrationSettings | null>()
   const [error, setError] = useState('')
   const [pending, setPending] = useState<IntegrationRequest>()
@@ -28,6 +28,9 @@ export function IntegrationPage({ t, request, kind }: IntegrationProps): ReactNo
   const [editor, setEditor] = useState<Editor>()
   const [path, setPath] = useState('')
   const serial = useRef(0)
+  const inventory = useMcpInventory(snapshot => snapshot)
+  const [refresh, setRefresh] = useState(0)
+  const [retry, setRetry] = useState(0)
 
   const run = async (action: IntegrationRequest): Promise<void> => {
     const id = ++serial.current
@@ -38,6 +41,10 @@ export function IntegrationPage({ t, request, kind }: IntegrationProps): ReactNo
       const next = await request(action)
       if (serial.current !== id) return
       setSettings(next)
+      if (action.action === 'list' && kind === 'mcp' && settings) {
+        setRefresh(value => value + 1)
+        if (inventory.status === 'failed') setRetry(value => value + 1)
+      }
       if (action.action === 'rescan') setNotice(action.revision === next?.revision ? 'unchanged' : 'rescanned')
       else if (action.action !== 'list' && action.action !== 'test') setNotice('savedIntegration')
       setEditor(undefined)
@@ -53,6 +60,23 @@ export function IntegrationPage({ t, request, kind }: IntegrationProps): ReactNo
     void run({ action: 'list' })
     return () => { serial.current++ }
   }, [request])
+
+  const watched = kind === 'mcp' ? settings?.revision : undefined
+  useEffect(() => {
+    if (watched !== undefined) return watchMcp(watched)
+  }, [watchMcp, watched, retry])
+  const live = useMemo(() => {
+    if (inventory.revision !== watched || inventory.status !== 'ready') return
+    const groups = new Map<string | undefined, McpConnectionView[]>()
+    for (const row of inventory.rows) {
+      const key = row.profile ? undefined : row.serverName
+      const group = groups.get(key)
+      if (group) group.push(row)
+      else groups.set(key, [row])
+    }
+    return groups
+  }, [inventory, watched])
+  const profiles = live?.get(undefined) ?? []
 
   let message: ReactNode = null
   if (notice) message = <div role="status" className={css.status}><StateDot state="done" />{t(notice)}</div>
@@ -87,26 +111,24 @@ export function IntegrationPage({ t, request, kind }: IntegrationProps): ReactNo
       {kind === 'mcp' && editor !== undefined
         ? <ServerEditor editor={editor} busy={busy} t={t} save={change} cancel={() => { edit() }} />
         : null}
-      {kind === 'mcp' && editor === undefined
-        ? <>
+      {kind === 'mcp'
+        ? <div className={css.stack} hidden={editor !== undefined}>
           <div className={css.row}>
             <strong>{servers.length ? t('savedServers', { count: servers.length }) : t('emptyServers')}</strong>
-            <Button variant="primary" size="sm" disabled={busy} onClick={() => { edit('new') }}>{t('addServer')}</Button>
+            <div className={css.row}>
+              <Button size="sm" variant="outline" disabled={busy} onClick={() => { void run({ action: 'list' }) }}>{t('refresh')}</Button>
+              <Button variant="primary" size="sm" disabled={busy} onClick={() => { edit('new') }}>{t('addServer')}</Button>
+            </div>
           </div>
+          {inventory.status === 'failed' && !busy && <div role="alert" className={css.error}>{t('mcpUnavailable')}</div>}
+          {servers.length > 0 && <div className={css.hint}>{t('mcpCheckHint')}</div>}
           {servers.map((entry) => {
             const { server, enabled } = entry
             const { serverName } = server
             const testing = pending?.action === 'test' && pending.serverName === serverName
-            const result = settings.test?.serverName === serverName ? settings.test.result : undefined
-            let status: ReactNode = null
-            if (testing) status = <div role="status" className={css.status}><StateDot state="ongoing" />{t('testing')}</div>
-            else if (confirm === 'test:' + serverName) {
-              status = confirmAction(t(server.transport === 'stdio' ? 'testLocal' : 'testRemote'), t('runTest'), { action: 'test', revision, serverName })
-            } else if (typeof result === 'number') {
-              status = <div role="status" className={css.status}>
-                <StateDot state="done" />{result === 1 ? t('connectedOne') : t('connected', { count: result })}
-              </div>
-            } else if (result) status = <div role="alert" className={css.status}><StateDot state="error" />{t(checkFailures[result])}</div>
+            const confirming = confirm === 'test:' + serverName
+            const connections = live?.get(serverName)
+            const test = settings.test?.serverName === serverName ? settings.test : undefined
             return <section key={serverName} className={css.box}>
               <div className={css.row}>
                 <div className={css.grow}>
@@ -122,10 +144,24 @@ export function IntegrationPage({ t, request, kind }: IntegrationProps): ReactNo
                 <Switch checked={enabled} disabled={busy} label={t('enableServer', { name: serverName })}
                   onChange={(value) => { change({ action: 'toggle', serverName, enabled: value }) }} />
               </div>
-              {status}
+              {!enabled && <div className={css.status}><StateDot state="idle" />{t('mcpDisabled')}</div>}
+              {enabled && connections && <LiveMcpStatus t={t} rows={connections} />}
+              {testing ? <div role="status" className={css.status}><StateDot state="ongoing" />{t('testing')}</div>
+                : confirming && confirmAction(t(server.transport === 'stdio' ? 'testLocal' : 'testRemote'), t('runTest'), { action: 'test', revision, serverName })}
+              {(!connections || test) && <McpCheck key={enabled ? `enabled-${refresh}` : `${revision}-${refresh}`}
+                t={t} request={request} test={test} hidden={testing || confirming}
+                auto={enabled && !!live && !connections} revision={revision} serverName={serverName} />}
             </section>
           })}
-        </>
+          {profiles.length > 0 && <strong>{t('mcpProfile')}</strong>}
+          {profiles.map(row => <section key={row.serverName} className={css.box}>
+            <div className={css.grow}>
+              <strong>{row.serverName}</strong>
+              <div className={css.hint}>{t(row.transport === 'stdio' ? 'localProcess' : 'remoteHttp')} · {t(row.toolLoading === 'on-demand' ? 'onDemand' : 'always')}</div>
+            </div>
+            <LiveMcpStatus t={t} rows={[row]} />
+          </section>)}
+        </div>
         : null}
       {kind === 'localPlugins' ? <>
         <form className={css.box} onSubmit={(event) => {

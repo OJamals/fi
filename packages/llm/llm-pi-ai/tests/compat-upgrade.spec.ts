@@ -13,6 +13,24 @@ function resolved(compat: Record<string, unknown>, api = 'openai-completions') {
 }
 
 describe('pi-ai gateway compatibility declarations', () => {
+  it('defaults only uRouter Chat Completions to omitting store, regardless of route name', () => {
+    const baseURL = 'https://urouter.net/gateway/v1'
+    const gateway = { baseURL, api: 'openai-completions', models: [{ id: 'deepseek-v4.1-flash-1214' }] }
+    const routes = resolveProfiles({
+      relay: { ...gateway, baseURL: baseURL + '/', compat: { supportsDeveloperRole: false } },
+      urouter: { ...gateway, baseURL: 'https://urouter.net.example/gateway/v1' },
+      responses: { ...gateway, api: 'openai-responses' },
+      explicit: { ...gateway, compat: { supportsStore: true } },
+      override: { ...gateway, models: [{ id: 'another', compat: { supportsStore: true } }] },
+    })
+    const compat = (id: string) => routes.get(id)?.piProvider?.getModels()[0]?.compat
+    expect(compat('relay')).toEqual({ supportsStore: false, supportsDeveloperRole: false })
+    expect(compat('urouter')).toBeUndefined()
+    expect(compat('responses')).toBeUndefined()
+    expect(compat('explicit')).toEqual({ supportsStore: true })
+    expect(compat('override')).toEqual({ supportsStore: true })
+  })
+
   it.each(THINKING_TOKEN_BUDGET_FIELDS)('preserves reasoning-budget field %s', (field) => {
     expect(resolved({ thinkingTokenBudgetField: field })).toMatchObject({ thinkingTokenBudgetField: field })
   })

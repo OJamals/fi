@@ -69,7 +69,7 @@ When you launch `fi-cli --profile web` over SSH, the URL line still prints but t
 
 ### Per-session agent setup
 
-Each browser session selects a shipped preset (`standard` by default). The Agent presets settings page changes the default and edits preset child plugins; saves persist in `$FI_HOME/profiles/web/cordis.patch.yml`. Creator's plugin-management tool is enabled only when the Host provides an editable profile.
+New Web and Desktop chats use [adaptive PTC](../../core/agent-tool-presentation/README.md). The model calls only `run_code` directly. Short continuations can refer back through six user messages, including the current one. A new task immediately changes which tool instructions appear. Existing chats reopen with their recorded preset. The registry ignores saved picker choices. Custom profiles can enable `ui-agent-preset` and set `agent-preset-registry.config.allowSelectedDefault` to `true` for manual selection. The plugin manager still requires an editable profile and checks permission on each operation.
 
 -----
 

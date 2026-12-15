@@ -50,7 +50,7 @@ export class WorkspaceUnknownSessionError extends Error {
    * @param sessionId - The unknown session id.
    * @param verb - The registry operation that named the session.
    */
-  constructor(readonly sessionId: SessionId, verb: 'archive' | 'pin') {
+  constructor(readonly sessionId: SessionId, verb: 'archive' | 'pin' | 'delete') {
     super(`cannot ${verb} session '${sessionId}': live sessions and session persistence hold no such session`)
     this.name = 'WorkspaceUnknownSessionError'
   }
@@ -214,6 +214,7 @@ export class WorkspaceRegistry extends Service {
   private table?: KvTable<WorkspaceId, WorkspaceRecord>
   private global?: DomainGlobal<WorkspaceDomainState>
   private state?: WorkspaceDomainState
+  private deleted?: ReadonlySet<SessionId>
   private readonly entities = new Map<WorkspaceId, WorkspaceEntity>()
   private readonly headers = new Map<SessionId, SessionHeader>()
   private readonly sessionPaths = new Map<SessionId, string>()
@@ -223,7 +224,8 @@ export class WorkspaceRegistry extends Service {
 
   private readonly host: WorkspaceEntityHost = {
     table: () => this.requireTable(),
-    candidateMatches: (id, path) => this.sessionPaths.get(id) === path || this.missingSessionPaths.has(id),
+    candidateMatches: (id, path) => !this.deletedSessionIds?.has(id)
+      && (this.sessionPaths.get(id) === path || this.missingSessionPaths.has(id)),
     readSessionHeader: id => this.readSessionHeader(id),
     rememberSessionPath: (id, path) => {
       this.sessionPaths.set(id, path)
@@ -244,6 +246,7 @@ export class WorkspaceRegistry extends Service {
     this.table = domain.table('workspaces')
     this.global = domain.global
     this.state = domain.global.get()
+    if (this.state.deletedSessionIds !== undefined) this.deleted = new Set(this.state.deletedSessionIds)
 
     await this.recoverPendingMutation()
     this.validateStoredState(this.state)
@@ -374,6 +377,35 @@ export class WorkspaceRegistry extends Service {
       if (sameIds(workspaceIds, state.workspaceIds)) return state.workspaceIds
       await this.setState({ ...state, workspaceIds })
       return workspaceIds
+    })
+  }
+
+  /** Chat ids permanently removed from the application, absent until the first deletion. */
+  get deletedSessionIds(): ReadonlySet<SessionId> | undefined {
+    return this.deleted
+  }
+
+  /**
+   * Remove a chat from every workspace view and stop its work. Session generations stay intact.
+   * @param sessionId - ordinary chat to remove.
+   * @returns after the removal is durable and activity owners have received stop requests.
+   */
+  deleteSession(sessionId: SessionId): Promise<void> {
+    return this.enqueueOperation(async () => {
+      if (this.deleted?.has(sessionId)) return
+      if (!(await this.sessionKnown(sessionId))) throw new WorkspaceUnknownSessionError(sessionId, 'delete')
+      const header = this.ctx.get('sessions')?.get(sessionId)?.header ?? this.headers.get(sessionId)
+      if (header?.origin === 'subagent') throw new Error('A subagent belongs to its parent chat')
+      const state = this.requireState()
+      const deleted = new Set(this.deleted).add(sessionId)
+      await this.setState({
+        ...state,
+        deletedSessionIds: [...deleted],
+        archivedSessionIds: state.archivedSessionIds.filter(id => id !== sessionId),
+        pinnedSessionIds: state.pinnedSessionIds.filter(id => id !== sessionId),
+      })
+      this.deleted = deleted
+      await this.stopSessionActivity(sessionId)
     })
   }
 
@@ -514,6 +546,7 @@ export class WorkspaceRegistry extends Service {
    * masquerade as an unknown session.
    */
   private async sessionKnown(id: SessionId): Promise<boolean> {
+    if (this.deleted?.has(id)) return false
     if (this.ctx.get('sessions')?.get(id) !== undefined) return true
     if (this.headers.has(id)) return true
     await this.indexHeaders(await this.listStoredHeaders())
@@ -529,7 +562,7 @@ export class WorkspaceRegistry extends Service {
       /* v8 ignore next -- the plain arm guards a rethrowing dispatcher. */
       const failures = error instanceof AggregateError ? error.errors : [error]
       for (const failure of failures) {
-        this.ctx.logger.warn(`workspace: stopping session '${sessionId}' for archive failed: ${String(failure)}`)
+        this.ctx.logger.warn(`workspace: stopping session '${sessionId}' failed: ${String(failure)}`)
       }
     }
   }
@@ -887,7 +920,7 @@ export class WorkspaceRegistry extends Service {
     for (const entity of this.entities.values()) {
       const record = this.requireTable().get(entity.id) as WorkspaceRecord
       for (const sessionId of record.sessionIds) {
-        if (this.host.candidateMatches(sessionId, record.path)) continue
+        if (this.deleted?.has(sessionId) || this.host.candidateMatches(sessionId, record.path)) continue
         const path = this.sessionPaths.get(sessionId)
         const reason = this.invalidSessionPaths.get(sessionId)
           ?? (this.headers.has(sessionId)

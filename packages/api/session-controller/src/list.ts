@@ -129,7 +129,9 @@ export class ApiSessionList {
     signal?.throwIfAborted()
     const items: SessionSummary[] = []
     const cold: SessionHeader[] = []
+    const deleted = this.ctx.get('workspaceRegistry')?.deletedSessionIds
     for (const record of records) {
+      if (deleted?.has(record.header.id)) continue
       const live = this.ctx.sessions.get(record.header.id)
       if (live !== undefined) {
         items.push(this.summaryFor(live))
@@ -233,7 +235,7 @@ export class ApiSessionList {
         }
         for (const hit of page.items) {
           if (authorized.length > SESSION_SEARCH_RESULT_LIMIT) continue
-          if (!visibleIds.has(hit.header.id)
+          if (!visibleIds.has(hit.header.id) || this.ctx.get('workspaceRegistry')?.deletedSessionIds?.has(hit.header.id)
             || hit.bestMatch.sessionId !== hit.header.id
             || hit.bestMatch.surface !== 'current'
             || !MESSAGE_TYPES.has(hit.bestMatch.type)

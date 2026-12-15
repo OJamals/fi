@@ -76,6 +76,9 @@ export function apply(ctx: ClientContext): void {
     () => ctx.remote.$on('settings/document-updated', () => { models.refreshCatalog() }),
     'ui-settings-subagent: settings invalidations',
   )
+  for (const event of ['credentials/record-updated', 'credentials/reference-updated'] as const) {
+    ctx.effect(() => ctx.remote.$on(event, () => { models.refreshCatalog() }), `ui-settings-subagent: ${event}`)
+  }
   ctx.effect(
     () => ctx.on('connection/reset', () => { models.resetConnection() }),
     'ui-settings-subagent: connection generation',

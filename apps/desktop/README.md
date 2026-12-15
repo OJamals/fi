@@ -22,6 +22,24 @@ Desktop microphone access is restricted to audio requests from the primary `dsh-
 
 Press F12 (Fn+F12 on media-key keyboards), Command+Option+I on macOS, or Ctrl+Shift+I on Windows to toggle DevTools for the focused application page, including in packaged builds. These native shortcuts use hidden application-menu items. Update overlays and packaged embedded browser guests disable DevTools.
 
+## Chrome side panel
+
+In the fi application menu, choose **Show fi Tabs for Chrome**. Open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**, and select the revealed `fi-tabs` folder. Open **fi for Chrome** from Chrome’s toolbar. If you used an older copy, reload it in Chrome and review the new permissions.
+
+Choose **Connect Chrome…** in fi and copy the pairing code. Paste it only in the extension within two minutes. Pairing gives this Chrome session access to your desktop chats, including sending messages and stopping tasks. The one-time code becomes invalid on use. To revoke access, choose **Disconnect Chrome** in either menu, generate another code, or quit fi. Pair again after restarting fi or Chrome.
+
+Open the chat title to search recent chats or follow a running one. The plus button starts a new chat in the selected mode. For desktop chats, choose a workspace before sending. Follow-ups queue behind an active turn. The panel groups incoming text by animation frame and shows the full reply as soon as it arrives. Use Desktop for agent approvals. **Temporary · fi** sends requests to your default fi model without creating a desktop chat. **On device · Chrome** runs independently with Chrome’s built-in language model. When a page is attached, Chrome returns the answer or proposed action together so fi can validate it before showing the review. Closing the panel clears temporary conversations.
+
+The composer includes the active tab. Remove the chip to exclude the page from future messages, or choose **Add current tab** to resume sharing. This does not erase previous messages. On send, Chrome reads a bounded sample of visible text and controls in the main document. It skips editable content and input values. Review sensitive pages before sending. Click the fi toolbar icon to grant access to the current tab. If a different site cannot be read, click the icon there or choose **Allow access to this site**, then resend. Restricted pages support chat without page context.
+
+For a page task, review the proposed click, field edit, scroll or focus change before choosing **Run on page**. Choose **Check the result on this page** to send a follow-up with fresh page context. Switching tabs or navigating cancels a pending proposal. The panel never needs macOS Computer Use permission for these actions.
+
+Open the [bike rental demo](../../README.md#try-the-bike-rental-demo) and ask fi to click **Show stations**. The [action preview](docs/chrome/proposal.webp) shows the target awaiting approval. The [result](docs/chrome/detach.webp) shows the station totals and the composer after removing the tab.
+
+If a desktop reply fails, open the same chat in fi for the provider details. For a rate limit, retry later or switch models. For an output limit, ask fi to continue. While Chrome prepares the on-device model, press Stop to cancel setup and keep your unsent question.
+
+The tab menu keeps **New fi tab** (Command+Shift+Y on macOS, Ctrl+Shift+Y elsewhere) and **Next fi tab** (Option+Shift+Y on macOS, Alt+Shift+Y elsewhere). It can assign or release existing tabs and leaves pinned tabs and personal groups alone. The blue **fi** group labels work independently of the page chip.
+
 ## Terminal command
 
 fi Desktop does not ship a terminal command or command-management menu. Use the standalone [CLI](../cli/README.md) for terminal workflows and the application’s Plugins page for Desktop plugins. Before upgrading an older installation, use **Manage dsh Command… → Remove** to unregister its command. Desktop does not delete CLI or Desktop user data.
@@ -224,7 +242,7 @@ The private FI closure requires the repository-reviewed `@earendil-works/pi-ai` 
 
 ### Runtime file selection
 
-Desktop packs workspace packages locally and installs external dependencies through the target's bundled Node and pnpm. [Desktop's file policy](scripts/runtime-file-policy.ts) then filters the immutable `resources/app.asar/dsh/node_modules` copy before signing and integrity sealing. It omits TypeScript declarations, recognized JavaScript/CSS/TypeScript source maps, TypeScript build caches, Domino's test directory, selected native compiler outputs, and node-pty prebuilds for other platforms. Electron-builder also excludes declarations, recognized source maps, and TypeScript build caches from its separately collected `resources/app.asar/node_modules` dependencies. Both copies preserve runtime JavaScript, native modules and their DLL/EXE helpers, WASM, unknown assets, licenses, and notices. Dependency manifests pass through electron-builder's metadata cleanup before integrity sealing, so archiving preserves their recorded bytes. The policy does not alter npm tarballs, the bundled package manager, or user-installed plugin files.
+Desktop packs workspace packages locally and installs external dependencies through the target's bundled Node and pnpm. The build uses OpenTelemetry API 1.9.1 to satisfy the bundled SDKs’ peer requirements. [Desktop's file policy](scripts/runtime-file-policy.ts) then filters the immutable `resources/app.asar/dsh/node_modules` copy before signing and integrity sealing. It omits TypeScript declarations, recognized JavaScript/CSS/TypeScript source maps, TypeScript build caches, Domino's test directory, selected native compiler outputs, and node-pty prebuilds for other platforms. Desktop skips the Google SDK’s non-Node fallback bundles and the Web Streams polyfill’s browser and bundler outputs. It retains the Google SDK’s Node entries and explicit web export and the Web Streams Node entries. Electron-builder also excludes declarations, recognized source maps, and TypeScript build caches from its separately collected `resources/app.asar/node_modules` dependencies. Both copies preserve runtime JavaScript, native modules and their DLL/EXE helpers, WASM, unknown assets, licenses, and notices. Dependency manifests pass through electron-builder's metadata cleanup before integrity sealing, so archiving preserves their recorded bytes. The policy does not alter npm tarballs, the bundled package manager, or user-installed plugin files.
 
 The [Office conversion provider](../../packages/document/office-to-pdf/README.md) carries the target’s declared native engine, or WASM when the kit declares no matching native target. Preparation rejects a missing target engine before packaging. The complete Office dependencies, including CLI, JavaScript libraries, and the selected engine’s executables, data, licenses, and notices, are unpacked under `resources/app.asar.unpacked/dsh/node_modules/`. The Desktop Host loads the Office adapter and engines from these physical directories so Linux engine probes do not use ASAR filesystem semantics and supplies loaded skills with absolute standalone Node and unpacked CLI paths. Node comes from the extracted primary runtime for archive carriers and the bundled directory otherwise; the CLI is the unpacked `@deepseek-ai/libreoffice-kit/lib/cli.js`. On macOS, the native helper receives the JIT entitlement required by [LibreOffice’s UNO bridge](https://github.com/LibreOffice/core/blob/master/sysui/desktop/macosx/hardened_runtime.xcent.in).
 
@@ -241,6 +259,8 @@ The Windows installer checks for a running application at startup and after dest
 When extraction fails, the installer writes a report with the 7-Zip result and its complete error output to the updater cache directory as `%LOCALAPPDATA%\fi-updater\installer-logs\extract-failure-<timestamp>.log` and shows the first error line with a **Copy error details** button; silent installs write only the report. Unsigned Windows builds (`DSH_DESKTOP_UNSIGNED=1`) name their installer `fi-<version>-win-x64-unsigned.exe` so they cannot be mistaken for release artifacts.
 
 ### Publish updates
+
+The [Desktop build workflow](../../.github/workflows/fi-desktop-build.yml) tests updates, Chrome pairing, Computer Use and MCP on Windows and Linux. Select `tests_only` to run the tests without building installers. A full run also checks the packaged runtimes and uploads the installers and update files as workflow artifacts.
 
 `DSH_DESKTOP_AUTO_UPDATE_ENV` selects `test` or `production`; an absent value selects `test`. Set `DSH_DESKTOP_AUTO_UPDATE_ENV=production` before producing signed artifacts for a GitHub Release. Packaging then embeds the source-owned public GitHub provider for [`OJamals/fi`](https://github.com/OJamals/fi), gives it an explicit channel derived from the Desktop version because electron-builder does not infer prerelease channels for GitHub, and keeps electron-builder publishing disabled; publication remains an explicit release action, and the COS upload commands below reject the `production` environment outright. A published stable release is the official update stream for stable installations, a preview installation follows published preview prereleases, and draft releases never reach the updater. Each release carries the platform update metadata and every artifact it references; `fi Preview 04` publishes only macOS arm64, so its `preview-mac.yml` contains the arm64 ZIP entry and no x64 entry.
 
@@ -320,7 +340,7 @@ The command uses the source-owned `com.fi.app` identifier and requires the norma
 
 ### Unsigned macOS test build
 
-Desktop packaging stages the platform [Computer Use helper](../../packages/computer-use/cua/README.md) outside the Electron archive. The helper is signed as an application after the main runtime files on macOS.
+Desktop packaging stages the platform [Computer Use helper](../../packages/computer-use/cua/README.md) outside the Electron archive. The helper is signed as an application after the main runtime files on macOS. Packing checks each harness package for its declared main file. The prepared and packaged runtime checks import the Computer Use provider and verify that it starts disabled.
 
 On Apple Silicon, use the complete unsigned packaging command for local installation testing:
 

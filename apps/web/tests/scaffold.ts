@@ -413,7 +413,7 @@ export interface LaunchOptions {
     apiKeyEnv: string
   }
   /** Preset selection default and additional declarative definitions for this scenario. */
-  agentPresets?: {
+  agentPresets?: 'shipped' | {
     default: string
     definitions?: import('@deepseek-ai/dsh-agent-preset-registry').PresetDefinition[]
   }
@@ -574,7 +574,11 @@ export async function launchWebScaffold(options: LaunchOptions = {}): Promise<We
       ? []
       : [{ id: 'agent-default-model', config: { provider: 'deepseek-official', model: 'deepseek-v4-flash' } }],
     ...extraOverlayPatches,
-    { id: 'agent-preset-registry', config: { default: 'standard' } },
+    // Native recordings and explicit manual-preset scenarios use their original composition.
+    ...options.agentPresets === 'shipped' ? [] : [
+      { id: 'agent-preset-registry', config: { default: 'standard', allowSelectedDefault: true } },
+      { id: 'ui-agent-preset', disabled: false },
+    ],
     { id: 'session-persistence-jsonl', config: { root: persistenceRoot } },
     // Content search is enabled here although the shipped bundles default it
     // off (`openAt: never`, pinned by apps/cli/tests/lazy-search-startup):
@@ -664,7 +668,7 @@ export async function launchWebScaffold(options: LaunchOptions = {}): Promise<We
     // Open In scenario supplies launch facts that suppress every native probe.
     { id: 'open-in-app', disabled: options.openInAppEnvironment === undefined },
     { id: 'ui-open-in-app', disabled: options.openInAppEnvironment === undefined },
-    ...options.agentPresets === undefined ? [] : [
+    ...options.agentPresets === undefined || options.agentPresets === 'shipped' ? [] : [
       { id: 'agent-preset-registry', config: { default: options.agentPresets.default } },
       { insert: (options.agentPresets.definitions ?? []).map(config => ({ id: `preset-${config.id}`, name: '@deepseek-ai/dsh-agent-preset', config })) },
     ],

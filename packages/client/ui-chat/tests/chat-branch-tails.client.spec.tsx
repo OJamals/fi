@@ -2,7 +2,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { bindSnapshotSelector, makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
+import { bindSnapshotSelector, makeTranslate, sessionSnapshot } from '@deepseek-ai/dsh-client-test-runtime'
+import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
 import type {
   ChatConversationViewNode, ConversationNode,
@@ -19,6 +20,7 @@ import { AssistantMarkdown, type AssistantMarkdownProps } from '../src/client/ch
 import { useDetailedPresentation } from './presentation-fixture.client.ts'
 import { useDisclosure } from '../src/client/chat/use-disclosure.ts'
 import { useSearchableHidden } from '../src/client/chat/searchable-hidden.ts'
+import { MessageEditor } from '../src/client/chat/MessageEditor.tsx'
 import { StatsPills } from '../src/client/chat/StatsPills.tsx'
 import { zh } from '../src/client/locale.ts'
 import { chatSnapshotFixture } from './chat-snapshot-fixture.client.ts'
@@ -30,14 +32,46 @@ afterEach(() => {
 })
 
 const t: ChatNodeViewProps['t'] = makeTranslate(zh, commonZh)
+
+describe('returning to an earlier human message', () => {
+  it('retries the unchanged message and preserves edits after a failed attempt', async () => {
+    const revise = vi.fn().mockRejectedValueOnce(new Error('busy')).mockResolvedValue(undefined)
+    const dismiss = vi.fn()
+    render(<MessageEditor seq={7} text="old" attachments={false} t={t} dismiss={dismiss}
+      review={async () => null} revise={revise} />)
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+    await screen.findByRole('alert')
+    expect(revise).toHaveBeenCalledWith({ messageSeq: 7, text: 'old' })
+    expect(dismiss).not.toHaveBeenCalled()
+    const input = screen.getByRole('textbox')
+    fireEvent.change(input, { target: { value: '  ' } })
+    expect(screen.getByRole('button', { name: '发送' }).hasAttribute('disabled')).toBe(true)
+    fireEvent.change(input, { target: { value: 'new' } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '发送' })) })
+    expect(revise).toHaveBeenLastCalledWith({ messageSeq: 7, text: 'new' })
+    expect(dismiss).toHaveBeenCalledOnce()
+  })
+
+  it('requests file restoration only after explicit selection', async () => {
+    const revise = vi.fn().mockResolvedValue(undefined)
+    render(<MessageEditor seq={4} text="again" attachments t={t} dismiss={vi.fn()}
+      review={async () => ({ token: 'reviewed', head: '', paths: ['a.txt'] })} revise={revise} />)
+    const checkbox = await screen.findByRole('checkbox')
+    expect((checkbox as HTMLInputElement).checked).toBe(false)
+    fireEvent.click(checkbox)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '发送' })) })
+    expect(revise).toHaveBeenCalledWith({ messageSeq: 4, text: 'again', restoreToken: 'reviewed' })
+  })
+})
+
 const renderMessageImages: AssistantMarkdownProps['renderMessageImages'] = () => null
 const RETRY_ID = 'retry-fixture' as Extract<ConversationNode, { kind: 'model-retry' }>['retryId']
 
 // Recency scans the whole transcript; a detached fixture is its own latest row.
-const useDetachedChat: ChatNodeViewProps['useChat'] = bindSnapshotSelector({
-  subscribe: () => () => {},
-  getSnapshot: () => ({ order: [], nodes: new Map() }),
-} as never)
+const detachedChat = chatSnapshotFixture()
+const detachedSession = sessionSnapshot(SessionId('detached'))
+const useDetachedChat: ChatNodeViewProps['useChat'] = selector => selector(detachedChat)
+const useDetachedSession: ChatNodeViewProps['useSession'] = selector => selector(detachedSession)
 
 interface MessageItemProps {
   readonly node: ConversationNode
@@ -67,13 +101,15 @@ function MessageItem({ node, t: translate, referenceLabels, skillNames }: Messag
         }
         : node,
   }
-  const props = {
-    node: viewNode, t: translate, renderMessageImages, openFile: vi.fn(), openSkill: vi.fn(), useChat: useDetachedChat,
-  } as unknown as ChatNodeViewProps
+  type RendererProps = Pick<ChatNodeViewProps, 't' | 'renderMessageImages' | 'openFile' | 'openSkill' | 'useChat' | 'useSession'>
+  const props: RendererProps & { node: ChatConversationViewNode } = {
+    node: viewNode, t: translate, renderMessageImages, openFile: vi.fn(), openSkill: vi.fn(),
+    useChat: useDetachedChat, useSession: useDetachedSession,
+  }
   switch (node.kind) {
     case 'user':
     case 'steering':
-      return <UserMessageNodeView {...props as ChatNodeViewProps<'user' | 'steering'>} />
+      return <UserMessageNodeView {...props as ChatNodeViewProps<'user' | 'steering'>} revise={vi.fn()} review={vi.fn()} />
     case 'context':
       return <ContextMessageNodeView {...props as ChatNodeViewProps<'context'>} />
     case 'compaction':
@@ -159,7 +195,7 @@ describe('MessageItem arms', () => {
     expect(resolved.container.textContent).toContain('/123 then ')
   })
 
-  it('user bubbles expose clock / copy and neither branch nor edit; copy writes the text', () => {
+  it('user bubbles expose the clock, copy and edit controls', () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
@@ -179,7 +215,7 @@ describe('MessageItem arms', () => {
     expect(screen.getByText('14:24')).toBeTruthy()
     expect(screen.getByRole('button', { name: '复制' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: '在新对话中分支' })).toBeNull()
-    expect(screen.queryByRole('button', { name: '编辑' })).toBeNull()
+    expect(screen.getByRole('button', { name: '编辑消息' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '复制' }))
     expect(writeText).toHaveBeenCalledWith('hello bubble')
   })

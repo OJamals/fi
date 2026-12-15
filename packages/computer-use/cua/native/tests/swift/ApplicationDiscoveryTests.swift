@@ -210,10 +210,13 @@ func launchRejectsInstallationsWhoseBundleMetadataChanged(change: String) throws
     let matches = try ApplicationDiscovery.applications(matching: "fixture editor", exact: true, limit: 2,
                                                        cancellation: CancellationLatch(), roots: [root])
     #expect(matches == [app])
-    #expect(app.json(catalog: ApplicationCatalogSnapshot(applications: [], frontPID: nil))["isRunning"] == .bool(false))
+    let stopped = try ApplicationDiscovery.rows(for: matches, catalog: ApplicationCatalogSnapshot(applications: [], frontPID: nil),
+                                                cancellation: CancellationLatch())
+    #expect(stopped[0]["isRunning"] == .bool(false))
     let process = ApplicationInfo(pid: 123, name: app.name, bundleID: app.bundleID, path: app.path,
                                   executablePath: app.executablePath, regular: true)
-    let running = app.json(catalog: ApplicationCatalogSnapshot(applications: [process], frontPID: nil))
+    let running = try ApplicationDiscovery.rows(for: matches, catalog: ApplicationCatalogSnapshot(applications: [process], frontPID: nil),
+                                                cancellation: CancellationLatch())[0]
     #expect(running["isRunning"] == .bool(true))
     #expect(running["pid"] == .number(123))
     #expect(running["identity"] == .string(app.path))
@@ -225,18 +228,30 @@ func launchRejectsInstallationsWhoseBundleMetadataChanged(change: String) throws
     let identifier = "test.dsh.cua.installations." + UUID().uuidString
     let first = try fixtureApplication(root.appendingPathComponent("One"), name: "Editor", identifier: identifier)
     let second = try fixtureApplication(root.appendingPathComponent("Two"), name: "Editor", identifier: identifier)
-    let catalog = ApplicationCatalogSnapshot(applications: [], frontPID: nil)
-    let firstRow = first.json(catalog: catalog)
-    let secondRow = second.json(catalog: catalog)
+    let alias = root.appendingPathComponent("Alias.app")
+    try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: URL(fileURLWithPath: first.path))
+    let linked = try #require(InstalledApplication.read(alias))
+    let instances = [123, 456].map { pid in
+        ApplicationInfo(pid: Int32(pid), name: first.name, bundleID: identifier, path: alias.path,
+                        executablePath: alias.appendingPathComponent("Contents/MacOS/app").path, regular: true)
+    }
+    let catalog = ApplicationCatalogSnapshot(applications: instances, frontPID: nil)
+    let rows = try ApplicationDiscovery.rows(for: [first, second, linked], catalog: catalog, cancellation: CancellationLatch())
+    let firstRow = rows[0]
+    let secondRow = rows[1]
+    #expect(firstRow["pid"] == .number(123))
+    #expect(secondRow["isRunning"] == .bool(false))
+    #expect(rows[2] == firstRow)
     #expect(firstRow["id"] == secondRow["id"])
     #expect(firstRow["identity"] == .string(first.path))
     #expect(secondRow["identity"] == .string(second.path))
     #expect(firstRow["identity"] != secondRow["identity"])
     #expect(firstRow["path"] == .null)
-    let alias = root.appendingPathComponent("Alias.app")
-    try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: URL(fileURLWithPath: first.path))
-    let linked = try #require(InstalledApplication.read(alias))
-    #expect(linked.json(catalog: catalog)["identity"] == firstRow["identity"])
+    let cancelled = CancellationLatch()
+    cancelled.cancel()
+    #expect(throws: NativeFailure.self) {
+        try ApplicationDiscovery.rows(for: [first], catalog: catalog, cancellation: cancelled)
+    }
 }
 
 @Test func listAppsReportsIdentityAndAcceptsTheBundlePathAsASelector() async throws {

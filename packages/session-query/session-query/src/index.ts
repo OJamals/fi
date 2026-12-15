@@ -86,6 +86,15 @@ declare module '@deepseek-ai/cordis' {
   interface Context {
     sessionQuery: SessionQueryEngine
   }
+
+  interface Events {
+    /**
+     * Exclude a removed Session from discovery, indexed search and direct reads.
+     * @param sessionId - candidate Session identity.
+     * @mode bail
+     */
+    'session-query/exclude'(sessionId: SessionId): true | undefined
+  }
 }
 
 /**

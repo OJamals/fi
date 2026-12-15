@@ -33,7 +33,11 @@ async function composed(workspaces: readonly Workspace[] = []): Promise<Context>
   await ctx.plugin(SystemPrompt, { personaPrefix: '' })
   await ctx.plugin(AgentRegistry)
   installSessionReadTestServices(ctx)
-  ctx.provide('workspaceRegistry', { list: () => workspaces, archivedSessionIds: [] } as never)
+  const deletedSessionIds = new Set<SessionId>()
+  ctx.provide('workspaceRegistry', {
+    list: () => workspaces, archivedSessionIds: [], deletedSessionIds,
+    deleteSession: async (id: SessionId) => { deletedSessionIds.add(id) },
+  } as never)
   ctx.agents.setFactory({
     createAgent: async (ownerCtx: Context, options: CreateAgentOptions): Promise<AgentHandle> => {
       const session = ctx.sessions.create(options.sessionId, {
@@ -95,6 +99,60 @@ const remote = (ctx: Context) => createSessionTestRemote(ctx, {
 })
 
 describe('sessions.fork', () => {
+  it('keeps an independent branch accessible after deleting its original chat', async () => {
+    const ctx = await composed()
+    try {
+      const source = await liveAgent(ctx, 'source', 1)
+      const api = remote(ctx)
+      const branch = await api.fork({ sessionId: source.id })
+      if (!branch.ok) throw branch.error
+      const sessionId = source.id
+      await expect(api.delete(sessionId)).resolves.toMatchObject({ ok: true })
+      const missing = { ok: false, error: { code: 'session/not-found' } }
+      await expect(api.fork({ sessionId })).resolves.toMatchObject(missing)
+      await expect(api.rewindPreview(sessionId, 1)).resolves.toMatchObject(missing)
+      await expect(api.projections({ sessionId })).resolves.toEqual({ ok: true, value: null })
+      await expect(api.list({})).resolves.toMatchObject({ ok: true, value: { items: [{ sessionId: branch.value.sessionId }] } })
+      expect(ctx.agents.get(branch.value.sessionId)?.session.deriveMessages()).toEqual(source.deriveMessages())
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it.each([0, 1, 2])('replaces input %i once without inheriting the queued tail', async (position) => {
+    const ctx = new Context()
+    try {
+      await mountAgentLoopTestDependencies(ctx)
+      const harness = await mountAgentLoopTestHarness(ctx)
+      const adapter = new MockAdapter(Array.from({ length: 4 }, () => textResponse('reply')))
+      ctx.llm.registerAdapter(['mock'], adapter)
+      vi.spyOn(ctx.llm, 'listModels').mockResolvedValue([{ id: 'mock', name: 'mock', provider: 'mock' }])
+      ctx.provide('workspaceRegistry', { list: () => [], archivedSessionIds: [] } as never)
+      const source = await harness.create(sid('original'), { provider: 'mock', model: 'mock' })
+      const prompts = ['one', 'two', 'three']
+      for (const text of prompts) source.followup(message(text))
+      await source.whenIdle()
+      const original = source.session.snapshotEvents()
+      const messageSeq = original.filter(event => event.type === 'user/message')[position]!.seq
+      const api = createSessionTestRemote(ctx, { defaultModelSelection: () => ({ provider: 'mock', model: 'mock' }), cwd: '/tmp' })
+      const response = await api.fork({ sessionId: source.id, revision: { messageSeq, text: 'instead' } })
+      if (!response.ok) throw response.error
+      const child = ctx.agents.get(response.value.sessionId)!
+      await child.whenIdle()
+      expect(child.session.deriveMessages().flatMap(item => item.role === 'user'
+        ? item.content.flatMap(block => block.type === 'text' ? [block.text] : []) : []))
+        .toEqual([...prompts.slice(0, position), 'instead'])
+      expect(child.inbox.nextTurn).toEqual([])
+      expect(adapter.requests).toHaveLength(4)
+      expect(source.session.snapshotEvents()).toEqual(original)
+      for (const revision of [{ messageSeq: -1, text: 'no' }, { messageSeq, text: '  ' }, { messageSeq, text: 'no', restoreToken: 'stale' }]) {
+        expect(await api.fork({ sessionId: source.id, revision })).toMatchObject({ ok: false })
+      }
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('keeps the completed manual compaction checkpoint when atSeq is omitted', async () => {
     const ctx = new Context()
     try {

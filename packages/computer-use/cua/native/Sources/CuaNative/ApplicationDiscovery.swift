@@ -26,13 +26,12 @@ struct InstalledApplication: Sendable, Equatable {
         return values.contains { exact ? $0.caseInsensitiveCompare(query) == .orderedSame : $0.localizedCaseInsensitiveContains(query) }
     }
     func matchesProcess(_ process: ApplicationInfo) -> Bool {
-        process.executablePath.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path } == executablePath
+        process.canonicalExecutablePath == executablePath
     }
-    func json(catalog: ApplicationCatalogSnapshot) -> JSONValue {
-        let process = catalog.applications.first(where: matchesProcess)
+    fileprivate func json(pid: Int32?) -> JSONValue {
         var value: [String: JSONValue] = ["id": .string(bundleID ?? path), "displayName": .string(name), "identity": .string(path),
-                                        "isRunning": .bool(process != nil)]
-        if let process { value["pid"] = .number(Double(process.pid)) }
+                                        "isRunning": .bool(pid != nil)]
+        if let pid { value["pid"] = .number(Double(pid)) }
         return .object(value)
     }
 }
@@ -68,6 +67,21 @@ struct InstalledApplication: Sendable, Equatable {
         if !all, roots.isEmpty || apps.isEmpty, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: query),
            let app = InstalledApplication.read(url), app.matches(query, exact: exact) { apps[app.path] = app }
         return apps.values.sorted { $0.path < $1.path }
+    }
+
+    /// Each discovery resolves a process path at most once. The first PID for an installation wins.
+    nonisolated static func rows(for installed: [InstalledApplication], catalog: ApplicationCatalogSnapshot,
+                                 cancellation: CancellationLatch) throws -> [JSONValue] {
+        var pending = Set(installed.map(\.executablePath))
+        var running: [String: Int32] = [:]
+        for process in catalog.applications {
+            guard !pending.isEmpty else { break }
+            try cancellation.check()
+            if let path = process.canonicalExecutablePath, pending.remove(path) != nil {
+                running[path] = process.pid
+            }
+        }
+        return installed.map { $0.json(pid: running[$0.executablePath]) }
     }
 
     static func launch(_ app: InstalledApplication, newInstance: Bool, cancellation: CancellationLatch) async throws -> Int32 {

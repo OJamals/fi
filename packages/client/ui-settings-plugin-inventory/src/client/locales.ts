@@ -2,6 +2,10 @@
 
 /** Simplified Chinese dictionary and key source of truth. */
 export const zh = {
+  presetStandardName: '标准模式',
+  presetPtcName: '自动',
+  presetMinimalName: '极简模式',
+  presetCordisName: '创造模式',
   tab: '插件列表',
   loading: '正在读取插件…',
   clientSyncing: '正在同步本页面的插件…',
@@ -49,6 +53,10 @@ export type PluginInventoryLocaleKey = keyof typeof zh
 
 /** English dictionary checked against the Chinese key set. */
 export const en = {
+  presetStandardName: 'Standard mode',
+  presetPtcName: 'Automatic',
+  presetMinimalName: 'Minimal mode',
+  presetCordisName: 'Creator mode',
   tab: 'Plugin list',
   loading: 'Reading plugins…',
   clientSyncing: 'Syncing plugins on this page…',

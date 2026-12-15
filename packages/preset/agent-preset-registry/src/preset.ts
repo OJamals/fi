@@ -13,6 +13,8 @@ export interface AgentPreset {
 export interface Config {
   /** Deployment default when the caller omits a preset. */
   default: string
-  /** User-selected default; edited through Settings. */
+  /** Whether saved picker choices can override the deployment default for new sessions. */
+  allowSelectedDefault?: boolean
+  /** User-selected default, retained even if the deployment disables the picker. */
   selectedDefault: Volatile<string | undefined>
 }

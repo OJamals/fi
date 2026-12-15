@@ -18,6 +18,15 @@
       "path": "../../../vendor/schemastery"
     },
     {
+      "path": "../../core/agent"
+    },
+    {
+      "path": "../../fs/fs"
+    },
+    {
+      "path": "../../session/session-projection"
+    },
+    {
       "path": "../../core/tools"
     }
   ]

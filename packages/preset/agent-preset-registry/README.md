@@ -43,9 +43,9 @@ Choose an Agent’s tools, prompt sections and skills through declarative preset
 |---|---|---|
 | `default` | required | Preset ID used when none is requested |
 
-The Web definitions come from the `dsh-web-app` bundle. Definitions are ordinary plugin rows; the registry neither scans directories nor accepts preset paths. The `selectedDefault` volatile field of the `agent-preset-registry` entry retains the user default, which new sessions resolve over the deployment `default`. A profile patch may still carry the retired `modeSelectionEnabled` field; the registry declares no such field and neither reads nor rewrites it.
+The Web definitions come from the `dsh-web-app` bundle. Definitions are ordinary plugin rows; the registry neither scans directories nor accepts preset paths. The `selectedDefault` field retains the last picker choice. By default it overrides `default` for new sessions. Web and Desktop set `allowSelectedDefault: false` so new sessions use the deployment default without erasing the saved choice. A profile patch may still carry the retired `modeSelectionEnabled` field; the registry declares no such field and neither reads nor rewrites it.
 
-The registry writes no declarations. The `read` Remote renders one declaration’s child list back as entry-list YAML (`!!js` conditions included) so a client can show what a preset composes; nothing accepts YAML back. A new preset or an override of a shipped one is a bundle patch: an `insert` of a `@deepseek-ai/dsh-agent-preset` row, or a patch keyed by that row’s id, installed into the profile with `plugin_manager`; Creator mode authors such bundles in conversation.
+The registry writes no declarations. The `read` Remote renders a declaration's child list as entry-list YAML with its `!!js` conditions. Profiles supply new presets and overrides through bundle patches. The browser-safe `presetDisplayName` helper resolves a localized built-in label or the declaration's own name for the plugin inventory.
 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation

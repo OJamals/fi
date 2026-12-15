@@ -32,7 +32,7 @@ describe('web e2e: PTC program sandbox escalation', () => {
 
   beforeAll(async () => {
     scaffold = await launchWebScaffold({
-      agentPresets: { default: 'ptc' },
+      agentPresets: 'shipped',
       compareReplaySession: true,
       ...(MODE === 'record' ? {} : { replayFixture: FIXTURE, paceMs: 15 }),
     })

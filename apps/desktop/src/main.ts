@@ -3,6 +3,7 @@ import type { ProductEventMap, ProductEvent } from '@deepseek-ai/dsh-client-prod
 import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
 /** Electron shell: desktop project ownership, custom protocol, windows, and lifecycle. */
 
+import { randomBytes } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -481,6 +482,7 @@ async function main(): Promise<void> {
       },
       updateTasks: (action: 'inspect' | 'lock' | 'unlock') => host.updateTasks(action),
       inspectQuit: () => host.inspectQuit(),
+      pairChrome: (key: string | null) => host.pairChrome(key),
     }
   }, (state) => {
     if (state.phase === 'error') reportFatal(state.failure, 'host')
@@ -918,6 +920,19 @@ async function main(): Promise<void> {
       { role: 'hideOthers', label: currentDesktopLocale().messages.hideOtherApplications },
       { role: 'unhide', label: currentDesktopLocale().messages.showAllApplications }, { type: 'separator' }]
     : []
+  const connectChrome = async (): Promise<void> => {
+    const messages = currentDesktopLocale().messages
+    const { response } = await ordinaryMessageBox({ type: 'info', title: messages.chromeConnect, message: messages.chromeAccess,
+      detail: messages.chromeDetail, buttons: [messages.chromeCopy, messages.chromeRevoke, messages.cancel], cancelId: 2 })
+    if (response !== 0 && response !== 1) return
+    const host = backend.host
+    if (!host || !hostUrl) throw new Error('Desktop Host is unavailable')
+    if (response === 1) return host.pairChrome(null)
+    const key = randomBytes(32).toString('hex')
+    await host.pairChrome(key)
+    const code = `fi-${new URL(hostUrl).port}-${key}`
+    await clipboard.writeText(code)
+  }
   const applicationItems = (): MenuItemConstructorOptions[] => [
     // Windows has no system About panel; Electron's fallback is a plain
     // message box, so the shell shows its own dimmed dialog instead.
@@ -927,6 +942,13 @@ async function main(): Promise<void> {
       : { label: currentDesktopLocale().messages.aboutMenu, role: 'about' },
     { type: 'separator' },
     { label: currentDesktopLocale().messages.checkUpdatesMenu, click: () => { void openUpdatePrompt(true) } },
+    { label: currentDesktopLocale().messages.chromeConnect, click: () => {
+      void connectChrome().catch(() => { dialog.showErrorBox(locale.messages.chromeConnect, locale.messages.chromeUnavailable) })
+    } },
+    { label: currentDesktopLocale().messages.chromeTabsMenu, click: () => {
+      const resources = development ? join(app.getAppPath(), 'resources') : process.resourcesPath
+      shell.showItemInFolder(join(resources, 'fi-tabs'))
+    } },
     ...development ? [
       { type: 'separator' as const },
       { label: currentDesktopLocale().messages.reloadPageMenu, role: 'reload' as const },

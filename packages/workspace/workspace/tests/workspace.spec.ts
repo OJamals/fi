@@ -1100,6 +1100,28 @@ describe('workspace mutation and status', () => {
   })
 })
 
+describe('chat deletion', () => {
+  it('removes archived and pinned chats across restarts without touching their stored sessions', async () => {
+    const dir = await makeDir('delete-chat')
+    const sessions = [header('kept', dir), header('archived', dir), header('pinned', dir)]
+    const { registry, pool, ctx } = await harness({ sessions })
+    const stopped: SessionId[] = []
+    ctx.on('workspace/session-stop', ({ sessionId }) => { stopped.push(sessionId) })
+    await registry.archiveSession(SessionId('archived'))
+    await registry.pinSession(SessionId('pinned'))
+    for (const id of ['archived', 'pinned', 'pinned']) await registry.deleteSession(SessionId(id))
+    expect(stopped).toEqual(['archived', 'pinned'])
+    expect(registry.list()[0]?.sessionIds).toEqual(['kept'])
+    const restarted = await harness({ sessions, pool })
+    expect(restarted.registry.list()[0]?.sessionIds).toEqual(['kept'])
+    expect(restarted.registry.archivedSessionIds).toEqual([])
+    expect(restarted.registry.pinnedSessionIds).toEqual([])
+    await expect(restarted.registry.pinSession(SessionId('pinned'))).rejects.toThrow()
+    await expect(restarted.registry.archiveSession(SessionId('archived'))).rejects.toThrow()
+    await expect(restarted.registry.deleteSession(SessionId('missing'))).rejects.toThrow()
+  })
+})
+
 describe('registry-global session archive', () => {
   it('archives durably in order, idempotently skips repeats, and leaves accounting untouched', async () => {
     const dir = await makeDir('archive-home')

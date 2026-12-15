@@ -496,11 +496,12 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     indexed: ReadonlyMap<SessionId, IndexedPersistedRow>,
     signal: AbortSignal | undefined,
   ): Promise<Observation> {
+    const visible = (id: SessionId) => !this.ctx.bail('session-query/exclude', id)
     for (let attempt = 0; attempt < STABLE_OBSERVATION_ATTEMPTS; attempt += 1) {
       assertNotAborted(signal)
       const persistenceBinding = this._persistenceBinding
       const persistence = persistenceBinding.service
-      const initiallyLive = new Set(this.ctx.sessions.list().map(session => session.id))
+      const initiallyLive = new Set(this.ctx.sessions.list().map(session => session.id).filter(visible))
       let persisted = new Map<SessionId, ObservedPersistedSession>()
       if (persistence !== undefined) {
         try {
@@ -509,7 +510,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
           const listOptions = signal === undefined ? undefined : { signal }
           const before = await persistence.list(listOptions)
           assertNotAborted(signal)
-          persisted = materializePersistenceSnapshots(before)
+          persisted = materializePersistenceSnapshots(before, visible)
           for (const entry of persisted.values()) {
             if (canReuseIndexed && indexed.get(entry.header.id)?.revision === entry.revision) continue
             // Skip work already shadowed by a live owner. The cold read is
@@ -527,7 +528,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
           assertNotAborted(signal)
           const afterSnapshots = await persistence.list(listOptions)
           assertNotAborted(signal)
-          const after = materializePersistenceSnapshots(afterSnapshots)
+          const after = materializePersistenceSnapshots(afterSnapshots, visible)
           if (!samePersistenceSnapshots(persisted, after)) continue
           if (this._persistenceBinding !== persistenceBinding) continue
         } catch (error: unknown) {
@@ -547,6 +548,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
       }
       const live = new Map<SessionId, ObservedSession>()
       for (const session of this.ctx.sessions.list()) {
+        if (!visible(session.id)) continue
         const observed = observeLive(session)
         const durable = persisted.get(session.id)
         if (durable !== undefined) assertSessionHeadersCompatible(observed.header, durable.header)
@@ -892,6 +894,7 @@ function observeSession(
 
 function materializePersistenceSnapshots(
   snapshots: readonly SessionPersistenceSnapshot[],
+  visible: (id: SessionId) => boolean,
 ): Map<SessionId, ObservedPersistedSession> {
   if (!isRuntimeArray(snapshots)) throw new Error('persistence snapshots must be an array')
   const result = new Map<SessionId, ObservedPersistedSession>()
@@ -903,7 +906,7 @@ function materializePersistenceSnapshots(
     if (result.has(header.id)) {
       throw new Error(`persistence listed duplicate session "${header.id}"`)
     }
-    result.set(header.id, { header, revision: snapshot.revision })
+    if (visible(header.id)) result.set(header.id, { header, revision: snapshot.revision })
   }
   return result
 }

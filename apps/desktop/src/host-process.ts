@@ -257,6 +257,19 @@ export class DesktopHostProcess {
     return { activeTasks: response.activeTasks, scheduledTasks: response.scheduledTasks }
   }
 
+  /**
+   * Rotate or revoke the temporary Chrome pairing secret over private IPC.
+   * @param key Random one-time code, or null to revoke every panel.
+   * @returns Completion once the message reaches the child process channel.
+   */
+  async pairChrome(key: string | null): Promise<void> {
+    const child = this.child
+    if (!child?.connected || this.failureReported || this.stopping) throw new Error('Desktop Host is unavailable')
+    await new Promise<void>((resolve, reject) => {
+      child.send({ type: 'chrome-pair', key }, (error) => { if (error === null) resolve(); else reject(error) })
+    })
+  }
+
   private async control(
     request: { readonly type: 'update-tasks'; readonly action: 'inspect' | 'lock' | 'unlock' } | { readonly type: 'quit-inspection' },
     deadlineMs: number, deadlineMessage: string,

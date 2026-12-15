@@ -202,6 +202,14 @@ Compares public registry responses on the Host; the Client owns the initial sele
 @Remote async integrations(request: IntegrationRequest): Promise<IntegrationSettings | null>
 
 /**
+ * Stream the current MCP connections without exposing their credentials or launch settings.
+ * @param revision - the manual server list currently displayed.
+ * @param signal - lifetime of the browser's status view.
+ * @returns the complete live connection list on every change.
+ */
+@Remote({ mode: 'stream' }) async *watchMcp(revision: number, signal: AbortSignal): AsyncIterable<readonly McpConnectionView[]>
+
+/**
  * Manage the active profile's native provider and its saved application decisions.
  * @param request Explicit settings action. Only a permission request can prompt the operating system.
  * @returns Current controls, or null for an unsupported host or a profile without an editable provider.
