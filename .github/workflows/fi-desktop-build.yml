@@ -52,9 +52,17 @@ jobs:
           pnpm exec vitest run
           apps/desktop/tests/github-release-feeds.spec.ts
           apps/desktop/tests/core-package-set.spec.ts
+          apps/desktop/tests/desktop-auto-update-environment.spec.ts
+          apps/desktop/tests/desktop-package-environment.spec.ts
+          apps/desktop/tests/installed-update-
+          apps/desktop/tests/installer-packaging.spec.ts
+          apps/desktop/tests/packaged-runtime-verification.spec.ts
           apps/desktop/tests/project-manager.spec.ts
           apps/desktop/tests/runtime-file-policy.spec.ts
-          apps/desktop/tests/update-coordinator.spec.ts
+          apps/desktop/tests/update-
+          apps/desktop/tests/windows-asar-unpack.spec.ts
+          apps/desktop/tests/windows-directory-installer.spec.ts
+          apps/desktop/tests/windows-update-publisher.spec.ts
           apps/desktop-host/tests/chrome-chat.spec.ts
           packages/computer-use/cua/tests/coordinates.spec.ts
           packages/computer-use/cua/tests/protocol.spec.ts

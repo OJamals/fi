@@ -45,6 +45,7 @@ describe('GitHub Desktop update feeds', () => {
     expect(await readFile(join(f.output, 'latest.yml'), 'utf8')).toContain('fi-1.0.0-win-x64-unsigned.exe')
     expect(await readFile(join(f.output, 'latest-linux.yml'), 'utf8')).toContain('fi-1.0.0-linux-x64.AppImage')
   })
+
   it('stages a published release through the workflow script without running its payloads', async () => {
     const f = await fixture()
     const releasePath = join(f.directory, 'release.json')
@@ -77,17 +78,20 @@ describe('GitHub Desktop update feeds', () => {
     expect(contents).not.toContain('mac-x64')
   })
 
-  it('retains builder metadata and rollout restrictions after validating its payloads', async () => {
-    const f = await fixture('1.2.3', ['win-x64.exe'])
+  it.each([
+    ['win-x64.exe', 'latest.yml', { stagingPercentage: 25, minimumSystemVersion: '10.0.0' }],
+    ['linux-x64.AppImage', 'latest-linux.yml', { stagingPercentage: 25 }],
+  ] as const)('retains builder metadata and rollout restrictions for %s', async (target, name, rollout) => {
+    const f = await fixture('1.2.3', [target])
     await prepareGitHubReleaseFeeds(f.release, f.directory, f.output)
-    const metadata = load(await readFile(join(f.output, 'latest.yml'), 'utf8')) as Record<string, unknown>
-    const contents = dump({ ...metadata, stagingPercentage: 25, minimumSystemVersion: '10.0.0' })
-    await writeFile(join(f.directory, 'latest.yml'), contents)
-    f.release.assets.push({ name: 'latest.yml', state: 'uploaded', size: Buffer.byteLength(contents),
+    const metadata = load(await readFile(join(f.output, name), 'utf8')) as Record<string, unknown>
+    const contents = dump({ ...metadata, ...rollout })
+    await writeFile(join(f.directory, name), contents)
+    f.release.assets.push({ name, state: 'uploaded', size: Buffer.byteLength(contents),
       digest: `sha256:${createHash('sha256').update(contents).digest('hex')}` })
     const second = join(f.directory, 'second')
     await prepareGitHubReleaseFeeds(f.release, f.directory, second)
-    expect(await readFile(join(second, 'latest.yml'), 'utf8')).toBe(contents)
+    expect(await readFile(join(second, name), 'utf8')).toBe(contents)
   })
 
   it.each([

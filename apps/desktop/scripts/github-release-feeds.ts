@@ -100,7 +100,7 @@ function validateMetadata(contents: string, version: string, files: Payload[]): 
 
 /**
  * Generate missing channel files and retain valid builder metadata, including rollout settings.
- * Only exact fi-version macOS ZIPs and Windows x64 installers become update payloads. Payload bytes
+ * Only version-matched macOS ZIPs, Windows x64 installers and Linux x64 AppImages become update payloads. Payload bytes
  * must match the release's sizes and optional SHA-256 digests; existing metadata must match SHA-512.
  * All validation completes before output files are written. Signing remains the packaging pipeline's
  * responsibility and is checked again by the installed platform updater.
@@ -146,7 +146,7 @@ export async function prepareGitHubReleaseFeeds(
     }
     outputs.push({ filename: group.filename, contents })
   }
-  if (outputs.length === 0) throw new Error('GitHub update feed: release has no fi macOS ZIP or Windows installer payloads')
+  if (outputs.length === 0) throw new Error('GitHub update feed: no matching macOS ZIP, Windows installer or Linux AppImage')
   await mkdir(outputDirectory, { recursive: true })
   for (const output of outputs) await writeFile(join(outputDirectory, output.filename), output.contents, { flag: 'wx' })
   return { version: release.version, filenames: outputs.map(output => output.filename) }
