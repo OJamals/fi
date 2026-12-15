@@ -1187,11 +1187,11 @@ Source: [`packages/llm/llm/src/index.ts`](../../packages/llm/llm/src/index.ts)
 
 #### `llm-pi-ai/live-models` — waterfall
 
-Supply live model ids/names for a full-catalog OAuth-subscription provider route, merged into (never replacing) that route's installed catalog. Called only after this package's own `Models.getAuth` has resolved the route to a stored `OAuth` grant, so a listener needs no credential check of its own; `request.apiKey` is that resolved token, handed over because listing is a side call the listener originates itself rather than a transform of an already-authenticated one.
+Supply model ids, names and native reasoning levels for a full-catalog OAuth-subscription provider route, merged into (never replacing) that route's installed catalog. Called only after this package's own `Models.getAuth` has resolved the route to a stored `OAuth` grant, so a listener needs no credential check of its own; `request.apiKey` is that resolved token, handed over because listing is a side call the listener originates itself rather than a transform of an already-authenticated one.
 
 ```ts cordis-catalog
 /**
- * Supply live model ids/names for a full-catalog OAuth-subscription
+ * Supply model ids, names and native reasoning levels for a full-catalog OAuth-subscription
  * provider route, merged into (never replacing) that route's installed
  * catalog. Called only after this package's own `Models.getAuth` has
  * resolved the route to a stored `OAuth` grant, so a listener needs no

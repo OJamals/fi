@@ -4375,8 +4375,8 @@ export const EVENT_API: readonly EventApiEntry[] = [
     name: 'llm-pi-ai/live-models',
     mode: 'waterfall',
     signature: '\'llm-pi-ai/live-models\'( request: PiAiLiveModelsContext, next: () => Promise<readonly PiAiLiveModel[]>, ): Promise<readonly PiAiLiveModel[]>',
-    summary: 'Supply live model ids/names for a full-catalog OAuth-subscription provider route, merged into (never replacing) that route\'s installed catalog.',
-    description: 'Supply live model ids/names for a full-catalog OAuth-subscription provider route, merged into (never replacing) that route\'s installed catalog. Called only after this package\'s own `Models.getAuth` has resolved the route to a stored `OAuth` grant, so a listener needs no credential check of its own; `request.apiKey` is that resolved token, handed over because listing is a side call the listener originates itself rather than a transform of an already-authenticated one.',
+    summary: 'Supply model ids, names and native reasoning levels for a full-catalog OAuth-subscription provider route, merged into (never replacing) that route\'s installed catalog.',
+    description: 'Supply model ids, names and native reasoning levels for a full-catalog OAuth-subscription provider route, merged into (never replacing) that route\'s installed catalog. Called only after this package\'s own `Models.getAuth` has resolved the route to a stored `OAuth` grant, so a listener needs no credential check of its own; `request.apiKey` is that resolved token, handed over because listing is a side call the listener originates itself rather than a transform of an already-authenticated one.',
     parameters: [{ name: 'request', description: 'the route, its resolved OAuth token, and cancellation.' }, { name: 'next', description: 'continue to the next live-models listener.' }],
   },
   {
@@ -6357,7 +6357,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PiAiLiveModel',
-    declaration: 'export interface PiAiLiveModel {\n    id: string;\n    name?: string;\n}',
+    declaration: 'export interface PiAiLiveModel {\n    id: string;\n    name?: string;\n    reasoning?: {\n        levels: readonly string[];\n        defaultLevel?: string;\n    };\n}',
   },
   {
     name: 'PiAiLiveModelsContext',
