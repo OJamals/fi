@@ -399,6 +399,21 @@ it('publishes CLI runtime declarations and rejects a payload that omits them', (
     .toEqual([expect.stringContaining('@deepseek-ai/dsh: package.json files must be ["lib/*.js","lib/types/*.d.ts"]')])
 })
 
+it.each([
+  ['apps/desktop-host', ['lib/index.js']],
+  ['packages/client/ui-plugin-manager', ['lib/client.*.js']],
+  ['packages/extensions/plugin-compat', ['lib/command.js', 'lib/manifest-*.js', 'lib/document-*.js', 'lib/types/types.js']],
+  ['packages/computer-use/cua', ['lib/*.js', 'lib/types/access-types.js', 'native/bin', 'windows/bin', 'native/LICENSE.*']],
+] as const)('checks the runtime files in %s and rejects missing or extraneous files', (dir, required) => {
+  const manifest = JSON.parse(readFileSync(new URL(`../${dir}/package.json`, import.meta.url), 'utf8')) as WorkspaceManifest['manifest']
+  expect(checkWorkspaceManifest({ dir, manifest })).toEqual([])
+  const files = manifest.files!
+  for (const changed of [...required.map(item => files.filter(file => file !== item)), [...files, 'lib/cli.js']]) {
+    expect(checkWorkspaceManifest({ dir, manifest: { ...manifest, files: changed } }))
+      .toContainEqual(expect.stringContaining('package.json files must be'))
+  }
+})
+
 it('requires the shared Web injection entry in the published payload', () => {
   const manifest = JSON.parse(readFileSync(new URL('../packages/client/web/package.json', import.meta.url), 'utf8')) as WorkspaceManifest['manifest']
   expect(checkWorkspaceManifest({ dir: 'packages/client/web', manifest })).toEqual([])

@@ -7,6 +7,12 @@ const ANCHOR = '\n## Sync procedure'
 const INSERTED = `\n15. **rescope**: one log entry.\n${ANCHOR}`
 
 describe('rescope file selection', () => {
+  it('preserves the upstream names in the generated notices and checks the generator', () => {
+    expect(isRescopeExcluded('docs/THIRD_PARTY_NOTICES.md')).toBe(true)
+    expect(isRescopeExcluded('scripts/gen-third-party-notices.ts')).toBe(false)
+    expect(isRescopeExcluded('docs/other/THIRD_PARTY_NOTICES.md')).toBe(false)
+  })
+
   it('preserves the recorded npm resolution', () => {
     expect(isRescopeExcluded('scripts/dependency-catalog/package-lock.json')).toBe(true)
   })

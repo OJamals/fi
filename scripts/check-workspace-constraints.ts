@@ -64,9 +64,7 @@ const desktopApplicationDirectory = 'apps/desktop'
 const localArtifactDirs = new Set(['node_modules'])
 const appPackageFiles: Readonly<Record<string, readonly string[]>> = {
   '@deepseek-ai/dsh': ['lib/*.js', 'lib/types/*.d.ts'],
-  '@deepseek-ai/dsh-desktop-host': [
-    'lib/index.js', 'lib/cli.js',
-  ],
+  '@deepseek-ai/dsh-desktop-host': ['lib/index.js'],
   // Sourcemaps stay out by payload policy; the worker-preview surface
   // (dist/preview.html and dist/preview/) backs opt-in experimental
   // packages and is not published.
@@ -178,9 +176,9 @@ export function readWorkspaceManifests(repositoryRoot: string): WorkspaceManifes
 const packageFileExtras: Readonly<Record<string, readonly string[]>> = {
   // Owned Worker bundles import this public bootstrap before their business entry.
   '@deepseek-ai/dsh-app-boot': ['lib/worker/profile-resolution-bootstrap.js'],
-  // The bounded consent commands mount as their own row (`./command`), separate
-  // from the `PluginCompatService` row, so they publish their own bundle.
-  '@deepseek-ai/dsh-plugin-compat': ['lib/command.js'],
+  // The settings pages load on demand. The command and service share two parser chunks.
+  '@deepseek-ai/dsh-client-ui-plugin-manager': ['lib/client.*.js'],
+  '@deepseek-ai/dsh-plugin-compat': ['lib/manifest-*.js', 'lib/document-*.js', 'lib/command.js'],
   // Statically linked client libraries keep their stylesheets next to the emitted
   // JavaScript, which imports them by relative path: the compile shell runs
   // them through its own CSS pipeline, so the sheets are published artifacts.
@@ -245,11 +243,12 @@ function sameStringList(actual: readonly string[] | undefined, expected: readonl
 }
 
 /**
- * Compute canonical publication patterns, including the declared icon and exported locale JSON resources.
+ * Compute canonical publication patterns for bundles, runtime resources and declarations.
  * @param manifest - workspace package manifest.
  * @returns the icon and deduplicated locale targets followed by runtime and declaration payloads.
  */
 export function expectedDshPackageFiles(manifest: PackageManifest): readonly string[] {
+  const computerUse = manifest.name === '@deepseek-ai/dsh-cua'
   const localeFiles = new Set<string>()
   for (const resource of Object.keys(manifest.exports ?? {})) {
     if (!/^\.\/(?:.+\/)?locale\/[^/]+\.json$/u.test(resource)) continue
@@ -265,7 +264,7 @@ export function expectedDshPackageFiles(manifest: PackageManifest): readonly str
   return [
     ...typeof manifest.icon === 'string' ? [manifest.icon.replace(/^\.\//u, '')] : [],
     ...[...localeFiles].sort(),
-    'lib/index.js',
+    computerUse ? 'lib/*.js' : 'lib/index.js',
     // Packages with an invariant export publish its runtime as a separate
     // bundle; the package-invariant gate validates the source/export pairing.
     ...manifest.exports?.['./invariant'] ? ['lib/invariant.js'] : [],
@@ -288,12 +287,9 @@ export function expectedDshPackageFiles(manifest: PackageManifest): readonly str
     // as a row module, so it cannot ride inside the package entry.
     ...exportDefault(manifest, './startup') === './lib/startup.js' ? ['lib/startup.js'] : [],
     ...extras,
-    // Subpaths whose runtime default is the tsc-emitted tree (lib/types/*.js —
-    // browser-safe source channels rehomed off src so plain Node can import
-    // them without type stripping) publish the emitted JS alongside the
-    // declarations.
-    ...usesEmittedTreeDefaults(manifest) ? ['lib/types/**/*.js'] : [],
+    ...emittedRuntimeFiles(manifest),
     'lib/types/**/*.d.ts',
+    ...computerUse ? ['native/bin', 'windows/bin', 'native/LICENSE.*'] : [],
     ...hasExportPair(manifest, './typert', './lib/typert.host.d.ts', './lib/typert.host.js')
       ? ['lib/typert.host.js', 'lib/typert.host.d.ts']
       : [],
@@ -328,10 +324,12 @@ function exportDefault(manifest: PackageManifest, subpath: string): string | und
   return undefined
 }
 
-/** Whether any export's runtime default points into the tsc-emitted lib/types tree. */
-function usesEmittedTreeDefaults(manifest: PackageManifest): boolean {
+/** Type-only entrypoints import no siblings. Other emitted modules need their transitive imports. */
+function emittedRuntimeFiles(manifest: PackageManifest): readonly string[] {
+  if (manifest.name === '@deepseek-ai/dsh-cua') return ['lib/types/access-types.js']
+  if (manifest.name === '@deepseek-ai/dsh-plugin-compat') return ['lib/types/types.js']
   return Object.keys(manifest.exports ?? {}).some(subpath =>
-    exportDefault(manifest, subpath)?.startsWith('./lib/types/') === true)
+    exportDefault(manifest, subpath)?.startsWith('./lib/types/') === true) ? ['lib/types/**/*.js'] : []
 }
 
 /** Experimental manifest requirements, including explicit private exceptions. */
