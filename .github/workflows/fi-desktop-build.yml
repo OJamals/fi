@@ -48,6 +48,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Test desktop updates, Chrome pairing, Computer Use and MCP
+        env:
+          # Match the native CI workers. A cold PowerShell process can outlast Vitest's five-second default.
+          DSH_COVERAGE_TEST_TIMEOUT_MS: '90000'
         run: >-
           pnpm exec vitest run
           apps/desktop/tests/github-release-feeds.spec.ts
