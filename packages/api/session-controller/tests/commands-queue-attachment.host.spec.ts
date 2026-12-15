@@ -368,7 +368,8 @@ describe('Session attachment authorization', () => {
     const data = field === 'message' ? { message } : { [field]: content }
     const events = [event(type, SessionSeq(0), data)]
     const saved = JSON.stringify(events)
-    const readImage = vi.fn((image: ImageAttachmentRef) => Promise.resolve({ ref: image, data: Uint8Array.of(1) }))
+    const slice = Uint8Array.of(3, 1, 2).subarray(1, 2)
+    const readImage = vi.fn((image: ImageAttachmentRef) => Promise.resolve({ ref: image, data: slice }))
     const fixture = await persistedController(events, readImage)
     try {
       await expect(fixture.controller.attachment({ sessionId: fixture.sessionId, attachmentId: ref.attachmentId }))

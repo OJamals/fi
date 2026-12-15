@@ -34,7 +34,8 @@ const statFailure = vi.hoisted(() => ({
   error: undefined as Error | undefined,
 }))
 
-const readdirFailure = vi.hoisted(() => ({
+const directoryReads = vi.hoisted(() => ({
+  paths: undefined as string[] | undefined,
   path: undefined as string | undefined,
   error: undefined as Error | undefined,
 }))
@@ -95,8 +96,9 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       }
     }) as typeof actual.readFile,
     readdir: (async (...args: Parameters<typeof actual.readdir>) => {
-      if (String(args[0]) === readdirFailure.path && readdirFailure.error !== undefined) {
-        throw readdirFailure.error
+      directoryReads.paths?.push(String(args[0]))
+      if (String(args[0]) === directoryReads.path && directoryReads.error !== undefined) {
+        throw directoryReads.error
       }
       return actual.readdir(...args)
     }) as typeof actual.readdir,
@@ -300,8 +302,9 @@ afterEach(async () => {
   pausedRead.finished = undefined
   statFailure.path = undefined
   statFailure.error = undefined
-  readdirFailure.path = undefined
-  readdirFailure.error = undefined
+  directoryReads.path = undefined
+  directoryReads.error = undefined
+  directoryReads.paths = undefined
   vi.restoreAllMocks()
   const results = await Promise.allSettled(contexts.map(ctx => ctx.fiber.dispose()))
   for (const d of directories) await rm(d, { recursive: true, force: true })
@@ -1248,6 +1251,23 @@ describe('JsonlSessionPersistence: immutable format generations', () => {
     })
   })
 
+  it('checks root encoding in the first listing scan and discovers later changes', async () => {
+    const header = meta('first-scan', '/work')
+    const path = rawLogPath(root, header.cwd, header.id)
+    const dir = dirname(path)
+    await mkdir(dir, { recursive: true })
+    await writeFile(path, `${JSON.stringify(toHeaderLine(header))}\n`)
+
+    directoryReads.paths = []
+    expect((await ctx.sessionPersistence.list()).map(entry => entry.header.id)).toEqual([header.id])
+    expect(directoryReads.paths).toEqual([root, dirname(dir), dir])
+
+    await rm(dir, { recursive: true })
+    directoryReads.paths = []
+    expect(await ctx.sessionPersistence.list()).toEqual([])
+    expect(directoryReads.paths).toEqual([root, dirname(dir)])
+  })
+
   it('selects the highest opposite-encoding generation for its refusal', async () => {
     const header = meta('opposite-generations', '/work')
     const dir = sessionDir(root, header.cwd, header.id)
@@ -1263,8 +1283,8 @@ describe('JsonlSessionPersistence: immutable format generations', () => {
     const header = meta('opposite-generation-scan-failure', '/work')
     const handle = await ctx.sessionPersistence.create(header)
     const failure = Object.assign(new Error('opposite-generation scan denied'), { code: 'EACCES' })
-    readdirFailure.path = sessionDir(root, header.cwd, header.id)
-    readdirFailure.error = failure
+    directoryReads.path = sessionDir(root, header.cwd, header.id)
+    directoryReads.error = failure
 
     try {
       await expect(handle.flush()).rejects.toBe(failure)

@@ -46,6 +46,8 @@ Saved model selections override the composition default. The settings card accep
 
 ### Configuration
 
+The Web and Desktop profiles include [Computer Use](../../computer-use/cua/README.md). It stays disabled until the profile owner enables it in Plugins.
+
 Most users never set these; the command-line flags feed the four settings below — `--host`, `--port`, and `--trusted-host` come from the invocation, and `--no-open` turns the browser handoff off for that invocation:
 
 | Field | Default | Meaning |

@@ -52,7 +52,7 @@ it.each([null, { providers: null }, { providers: {} }])('accepts missing profile
 
 it('unsets a cleared name and retains newly selected model ids', async () => {
   const { operations, ns } = mount('antigravity', { displayName: 'Saved', models: ['first'] })
-  await screen.findByRole('checkbox', { name: 'first' })
+  await screen.findByRole('checkbox', { name: 'First (first)' })
   operations.discover.mockResolvedValue([{ id: 'first' }, { id: 'second' }])
   fireEvent.click(screen.getByRole('button', { name: en.fetchModels }))
   await screen.findByRole('checkbox', { name: 'second' })

@@ -103,7 +103,7 @@ describe('session-telemetry-otel through the production headless profile', () =>
     expect(stderr).not.toContain('UNHANDLED')
 
     const records = allRecords(output.captures)
-    expect(records.length).toBeGreaterThan(0)
+    expect(records.length, stderr).toBeGreaterThan(0)
     for (const { record } of records) {
       expect(record.eventName).toBe('session-log')
       expect(record.attributes?.find(attribute => attribute.key === 'sessionId')?.value.stringValue).toBeTypeOf('string')

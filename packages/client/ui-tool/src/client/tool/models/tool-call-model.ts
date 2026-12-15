@@ -58,6 +58,7 @@ const TOOL_VARIANTS: Record<string, ToolRowVariant> = {
   glob: 'search',
   write: 'write',
   edit: 'edit',
+  apply_patch: 'edit',
   run_code: 'code',
   cordis_package_inspect: 'read',
   cordis_runtime_inspect: 'read',
@@ -72,6 +73,7 @@ const TOOL_VARIANTS: Record<string, ToolRowVariant> = {
 
 /** Tool-owned titles that refine a generic row variant without replacing it. */
 const TOOL_TITLE_KEYS: Record<string, ToolTitleKey> = {
+  apply_patch: 'tool.title.applyPatch',
   cordis_package_inspect: 'tool.title.inspect',
   cordis_runtime_inspect: 'tool.title.inspect',
   cordis_run: 'tool.title.runCordis',
@@ -138,6 +140,28 @@ export function toolTitleKey(toolName: string): ToolTitleKey {
   return TOOL_TITLE_KEYS[toolName] ?? VARIANT_TITLE_KEYS[classifyTool(toolName)]
 }
 
+/** Applied patch paths. Deletions have no remaining file to open. */
+export interface PatchTarget {
+  label: string
+  from?: string
+  path?: string
+}
+
+function patchTargets(meta: unknown, cwd?: string, home?: string): PatchTarget[] | undefined {
+  if (typeof meta !== 'object' || meta === null || !('targets' in meta) || !Array.isArray(meta.targets)) return undefined
+  const display = (path: string) => abbreviateHomePath(relativizeToCwd(path, cwd), home)
+  const targets: PatchTarget[] = []
+  const entries: readonly unknown[] = meta.targets
+  for (const target of entries) {
+    if (typeof target !== 'object' || target === null || !('path' in target) || typeof target.path !== 'string') return undefined
+    const item: PatchTarget = { label: display(target.path) }
+    if ('from' in target && typeof target.from === 'string') item.from = display(target.from)
+    if (!('removed' in target)) item.path = target.path
+    targets.push(item)
+  }
+  return targets
+}
+
 /** Everything ToolRow needs, derived once from the frozen slice. */
 export interface ToolRowModel {
   variant: ToolRowVariant
@@ -150,6 +174,7 @@ export interface ToolRowModel {
    * relative values against the session cwd before opening.
    */
   filePath: string | undefined
+  targets?: PatchTarget[]
   /** Original argument JSON retained for expansion-time body formatting. */
   bodyRaw: string | null
   /** Flattened result text ({@link resultText}); null while running or when the result carries no text. */
@@ -285,12 +310,17 @@ export function toolRowModel(toolName: string, block: ToolCallBlock, cwd?: strin
   const titleKey = toolTitleKey(toolName)
   const done = 'kind' in block
   const argsRaw = done ? block.call?.argsRaw ?? '' : block.phase === 'start' ? block.argsRaw : null
+  const patch = toolName === 'apply_patch'
+  const stopped = patch && done && typeof block.meta === 'object' && block.meta !== null
+    && 'stopped' in block.meta && block.meta.stopped === true
   const state: ToolRowState = !done ? block.phase === 'preparing' ? 'preparing' : 'running'
     : block.error?.code === 'interrupted' ? 'stopped'
-      : block.isError ? 'error' : 'ok'
-  const base = argsRaw === null ? ''
-    : argsRaw === '' ? block.callId
-      : abbreviateHomePath(relativizeToCwd(deriveSummary(variant, argsRaw), cwd), home)
+      : block.isError || stopped ? 'error' : 'ok'
+  const targets = patch && done && state === 'ok' ? patchTargets(block.meta, cwd, home) : undefined
+  const base = patch ? targets?.map(t => t.from === undefined ? t.label : `${t.from} → ${t.label}`).join(', ') ?? ''
+    : argsRaw === null ? ''
+      : argsRaw === '' ? block.callId
+        : abbreviateHomePath(relativizeToCwd(deriveSummary(variant, argsRaw), cwd), home)
   const summary = [titleKey === 'tool.title.generic' ? toolName : '', base].filter(Boolean).join(' · ')
   // The empty string is "no text" for both derived result fields: a settled
   // call with blank content has nothing to expand, and a blank first line
@@ -302,7 +332,8 @@ export function toolRowModel(toolName: string, block: ToolCallBlock, cwd?: strin
     variant,
     titleKey,
     summary,
-    filePath: argsRaw === null ? undefined : deriveFilePath(variant, argsRaw),
+    ...(targets === undefined ? {} : { targets }),
+    filePath: patch || argsRaw === null ? undefined : deriveFilePath(variant, argsRaw),
     bodyRaw,
     output,
     errorSummary,

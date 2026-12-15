@@ -5,7 +5,7 @@ import { createUserMessage, createSystemMessage, CONTEXT_WINDOW_EXCEEDED_CODE, L
 import type { ContentBlock, GenerateOptions, LlmResolvedModelInfo, ResolvedRetryPolicy, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { ToolCallId, LlmAdapter } from '@deepseek-ai/dsh-llm'
 import { defineContentToolFixture } from '@deepseek-ai/dsh-tools'
-import type { Agent } from '@deepseek-ai/dsh-agent'
+import { installModelSelection, type Agent, type ModelSelectionRef } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import InvariantRegistry from '@deepseek-ai/dsh-invariants'
@@ -501,6 +501,71 @@ describe('context-overflow recovery across the real loop and compaction-basic', 
         type: 'turn/end',
         data: { reason: { kind: 'completed' } },
       })
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+})
+
+describe('accepted model selection before step/start', () => {
+  it.each([
+    { destination: 'small', requestOptions: undefined },
+    { destination: 'small', requestOptions: {} },
+    { destination: 'small', requestOptions: { maxTokens: 2_048 } },
+    { destination: 'large', requestOptions: { maxTokens: 224_000 } },
+    { destination: 'disconnected', requestOptions: undefined },
+  ])('checks $destination pressure for $requestOptions with the original prompt still recoverable', async ({ destination, requestOptions }) => {
+    const ctx = new Context()
+    try {
+      await mountAgentLoopTestDependencies(ctx)
+      await ctx.plugin(AgentLoop, { agents: [] })
+      await ctx.plugin(TokenMeter)
+      await ctx.plugin(BasicCompactionEngine)
+      const requests: GenerateOptions[] = []
+      const adapter = new class extends StepwiseToolAdapter {
+        override resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
+          return Promise.resolve({
+            provider, id: model, name: model,
+            context: { contextWindow: provider === 'large' ? 256_000 : 32_768 },
+            defaultMaxTokens: provider === 'large' ? 48_000 : 8_192,
+          })
+        }
+        override async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+          requests.push(options)
+          yield* super.stream(options)
+        }
+      }(0)
+      ctx.llm.registerAdapter(['large', 'small'], adapter)
+      const initial = { provider: 'large', model: 'shared' }
+      const agent = await ctx.agentLoop.create(SessionId('switch'), initial)
+      const selection: ModelSelectionRef = {
+        current: requestOptions === undefined ? initial : { ...initial, requestOptions: { maxTokens: 65_536 } },
+        assembled: undefined,
+      }
+      installModelSelection(agent.ctx, selection)
+      for (let i = 0; i < 4; i += 1) {
+        agent.followup(createUserMessage({ content: [{ type: 'text', text: 'history '.repeat(4_500) }], source: { kind: 'user' } }))
+        await agent.whenIdle()
+      }
+      expect(requests).toHaveLength(4)
+      expect(requests[3]?.maxTokens).toBe(requestOptions === undefined ? 48_000 : 65_536)
+      selection.current = { provider: destination, model: 'shared', ...requestOptions === undefined ? {} : { requestOptions } }
+      const next = createUserMessage({ content: [{ type: 'text', text: 'next' }], source: { kind: 'user' } })
+      agent.followup(next)
+      await agent.whenIdle()
+      if (destination !== 'disconnected') {
+        expect(requests.slice(4).map(request => request.provider)).toEqual(['large', destination])
+        expect(requests[4]?.purpose).toBe('compaction')
+        expect(requests[5]?.maxTokens).toBe(requestOptions?.maxTokens ?? 8_192)
+        expect(agent.inbox.nextTurn).toEqual([])
+      } else {
+        expect(agent.session.requestHeader()?.config.provider).toBe('large')
+        expect(agent.inbox.nextTurn).toEqual([next])
+        expect(agent.session.snapshotEvents().at(-1)).toMatchObject({
+          type: 'turn/end', data: { reason: { kind: 'error', error: { code: 'MODEL_SWITCH_COMPACTION_FAILED' } } },
+        })
+        expect(requests).toHaveLength(4)
+      }
     } finally {
       await ctx.fiber.dispose()
     }

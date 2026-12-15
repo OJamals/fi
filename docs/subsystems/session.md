@@ -820,6 +820,12 @@ inspect( sessionId: SessionId, signal?: AbortSignal, ): Promise<SessionInspectio
 @Remote('create') create(request: SessionCreateRequest): Promise<SessionCreateValue>
 
 /**
+ * Replace one chat's request overrides. An empty object resets them.
+ * @param request - target chat and complete overrides.
+ */
+@Remote('setChatOptions') setChatOptions(request: SessionChatOptionsRequest): Promise<void>
+
+/**
  * Select one Session-local model after explicitly resuming the Session; save the default in the background.
  * @param request - Session identity and requested model selection.
  * @returns the normalized selection installed for the Session, without waiting for default persistence.
@@ -837,7 +843,7 @@ inspect( sessionId: SessionId, signal?: AbortSignal, ): Promise<SessionInspectio
  * Describe every currently routable model for Host-generation selectors.
  * @returns provider-grouped models, the deployment default, and isolated provider failures.
  */
-@Remote('modelCatalog') modelCatalog(): Promise<ModelCatalog>
+@Remote('modelCatalog') async modelCatalog(): Promise<ModelCatalog>
 
 /**
  * Report whether this deployment can hand a Session workspace path to a native desktop.

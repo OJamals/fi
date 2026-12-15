@@ -5,12 +5,19 @@
  */
 
 import type { Branded } from '@deepseek-ai/dsh-brand'
-import type { FileAttachmentRef, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
+import type { FileAttachmentRef, ImageAttachmentRef, ImageRequestTarget } from '@deepseek-ai/dsh-attachment'
 import type { MessageId, ToolCallId, ProviderRequestId, ReasoningEffortId } from './brand.ts'
 import type { Message, UserMessage } from './message.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
+    /**
+     * Refresh saved provider catalogs in the background for active model pickers.
+     * @mode parallel
+     * @param signal - aborted on superseding settings, timeout or Host disposal.
+     * @param changed - report a changed directory after committing it locally.
+     */
+    'llm/refresh-models'(signal: AbortSignal, changed: () => void): Promise<void>
     /**
      * The provider topology changed: an adapter registered or unregistered
      * routes, or the configurable-provider directory gained or lost entries.
@@ -210,6 +217,12 @@ export interface LlmImageRequestPrice {
  * perform I/O.
  */
 export interface LlmImageRequestPricing {
+  /**
+   * Project a screenshot to the pixel grid used in the request before mapping pointer coordinates.
+   * @param image Normalized source image.
+   * @returns Request dimensions and encoded byte budget.
+   */
+  target?(image: ImageAttachmentRef): ImageRequestTarget
   /**
    * Price every image occurrence of one request projection.
    * @param images - surface image blocks in request order, one entry per occurrence; an `offloaded` block

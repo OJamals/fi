@@ -3,23 +3,23 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/fi/llm-subscriptions/README.md
 /:
-  en: ebf1ef13eac3e707
-  zh: 21945cb1ea8562ad
+  en: 88c61e168df5b523
+  zh: 5db35e39909a4473
 /fi-llm-subscriptions:
   en: 1d9c1528ca787e6d
   zh: 61fba3760506c5e6
 /fi-llm-subscriptions/summary:
-  en: 86cbef92f42df8ee
-  zh: e484fc7e123e9334
+  en: 987feb377c8bc358
+  zh: b30462e960dc37d8
 /fi-llm-subscriptions/table-of-contents:
   en: b7e2f55197654055
   zh: d0dd062d6c570784
 /fi-llm-subscriptions/authorization-and-configuration:
-  en: 39b5c9871619b538
-  zh: ac715bc0590dd002
+  en: 079bd9169e358b8d
+  zh: 82c2ef1a2311021d
 /fi-llm-subscriptions/protocol-sources:
-  en: b5e3eff9b8db0520
-  zh: 1c06c741631d3342
+  en: cb1c4a1a8f016040
+  zh: e1c521395c3af323
 /fi-llm-subscriptions/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -27,8 +27,8 @@
   en: 2835eef9a46c9bf8
   zh: abad818cdd067b7e
 /fi-llm-subscriptions/model-experience/subscription-requests/what-the-model-sees:
-  en: 5cbad63c459e9369
-  zh: fe322beb6a30ddf6
+  en: 0dcff30c193d3a23
+  zh: e9e569b17588adc3
 /fi-llm-subscriptions/model-experience/subscription-requests/token-effect:
   en: 8fef609da20f9916
   zh: d6f501d18a373008
@@ -36,8 +36,8 @@
   en: 017298fae6cf35ef
   zh: 03aed37babcf7bc8
 /fi-llm-subscriptions/known-limitations-and-deferred-work:
-  en: 9b3647a1e81ca9cf
-  zh: 36e692f0b5fca27e
+  en: 0dc275dae6d35fdb
+  zh: 340c5b67150e3d93
 /fi-llm-subscriptions/known-limitations-and-deferred-work/dev-note:
   en: 0a1253c6f7b5e8b9
   zh: 9f56528562c7c914

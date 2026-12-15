@@ -16,7 +16,7 @@ import type { ConsoleGrant, ConsoleOptions } from '../src/protocol.ts'
 import { REGISTRY_URL } from '../src/registry.ts'
 
 const config: ConsoleOptions = {
-  server: 'https://opencode.ai/console', clientId: 'opencode-cli', userAgent: 'opencode/latest/2.2.5/cli',
+  server: 'https://opencode.ai/console', clientId: 'opencode-cli', userAgent: 'opencode/latest/2.5.1/cli',
   requestTimeoutMs: 5000, streamIdleTimeoutMs: 5000, refreshMarginMs: 120_000,
   catalogRetryCount: 0, catalogRetryDelayMs: 250, catalogCacheMs: 0, registryCacheMs: 300_000, registryStaleMs: 86_400_000,
   defaultContextWindow: 128_000, defaultMaxTokens: 8192,

@@ -122,6 +122,8 @@ Prompt admission uses the actual `prepareCall()` result, not the preceding `requ
 
 ### Failure and cancellation
 
+Before `step/start`, a preparation error or cancellation with `keepInbox: true` returns claimed messages to the front of `next-turn` in order. Restoration skips queued IDs and does not wake the driver. Rejection, empty admission, explicit clearing and ordinary cancellation discard the claim. Resume restores an interrupted local claim once and ignores inherited claims. The Host reads `queues` and `claim` from the `inbox` projection. Even if clearing fails, cancellation aborts the active signal and disposal waits for idle before releasing the scope.
+
 `turn/end` declares `TurnEndCancelCause`; cancellation records a fresh `AgentCancelCause` there, retaining the caller's `kind` and the hook's `reason` text. The live `AbortSignal.reason` remains the caller's object, which a transport may extend — Node's fetch assigns a `stack` onto it — so the copy keeps that trace out of the log and keeps the ending appendable.
 
 Final adapter selection, dispatch, and iteration failures arrive as terminal finishes and enter `agent/request-error`; a handling listener returns `{ kind: 'retry' }` without calling `next()`, while an unhandled failure is terminal. Middleware, result-processing, tool, and other extension failures remain thrown and close the turn directly — plugin failure ends the turn, not the loop. Undispatched model tool calls after cancellation receive synthetic `tool/call` plus `ABORTED_BEFORE_DISPATCH` result pairs. The [explicit-cancellation decision](../../../.agents/notes/implemented/architecture/2026-07-16-explicit-turn-cancellation.md) owns the signal lifecycle.

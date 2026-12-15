@@ -86,6 +86,18 @@ describe('SubagentModelSelectionConfig', () => {
     await ctx.fiber.dispose()
   })
 
+  it('applies saved route changes to future delegations independently of the opt-in', async () => {
+    const ctx = new Context()
+    const preferences = await liveConfig(ctx, SubagentModelSelectionConfig)
+    expect(ctx.subagentModelSelection.defaultRoute()).toBeUndefined()
+    await preferences.update({ defaultModel: { provider: 'alpha', model: 'fast-model' } })
+    expect(ctx.subagentModelSelection.defaultRoute()).toEqual({ provider: 'alpha', model: 'fast-model' })
+    expect(ctx.subagentModelSelection.current().enabled).toBe(false)
+    await preferences.update({ defaultModel: 'parent' })
+    expect(ctx.subagentModelSelection.defaultRoute()).toBeUndefined()
+    await ctx.fiber.dispose()
+  })
+
   it('defaults off and follows the validated user layer', async () => {
     const ctx = new Context()
 

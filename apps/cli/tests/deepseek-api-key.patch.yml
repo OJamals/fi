@@ -1,0 +1,7 @@
+# The built CLI tests route the shipped adapter to a loopback provider.
+- id: llm-deepseek
+  disabled: false
+- id: agent-default-model
+  config:
+    provider: deepseek-official
+    model: deepseek-flash

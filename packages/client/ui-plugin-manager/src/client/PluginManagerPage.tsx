@@ -150,6 +150,7 @@ const ROW_ARTWORK_SIZE = 30
 /** The artwork of the official plugins that registered their configuration, by registration id. */
 const ITEM_ARTWORK = new Map<string, (props: IconProps) => ReactNode>([
   ['shell', PluginArtworkTerminal],
+  ['mcp', PluginArtworkLoop],
   ['agent-loop', PluginArtworkLoop],
   ['subagent', PluginArtworkSubagent],
   ['web-search', PluginArtworkSearch],
@@ -1342,10 +1343,13 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
       onSetEnabled={(enabled) => { setActivation(enabled ? pkg.name : null); props.setEnabled(pkg.name, enabled) }}
     />
   )
-  const basicCards = ledger.items.map(item => (
+  const isIntegration = (item: OfficialItem): boolean => item.id === 'mcp' || item.id === 'localPlugins' || item.id === 'computerUse'
+  const itemCard = (item: OfficialItem): ReactNode => (
     <ItemCard key={`item:${item.id}`} item={item} t={t} renderSlot={renderSlot} onOpen={() => { setView({ kind: 'item', id: item.id }) }} />
-  ))
-  const renderGroup = (id: 'basic' | 'extensions' | 'bundles', heading: string, cards: readonly ReactNode[]): ReactNode => {
+  )
+  const basicCards = ledger.items.filter(item => !isIntegration(item)).map(itemCard)
+  const integrations = ledger.items.filter(isIntegration).map(itemCard)
+  const renderGroup = (id: 'integrations' | 'basic' | 'extensions' | 'bundles', heading: string, cards: readonly ReactNode[]): ReactNode => {
     const offersMore = id === 'extensions' && more.length > 0
     if (cards.length === 0) return null
     return (
@@ -1403,6 +1407,7 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
           <h1 className={css.pageTitle}>{t('moreTitle')}</h1>
         </header>
       ) : null}
+      {showsMainList && state.status !== 'unavailable' ? renderGroup('integrations', t('integrationTitle'), integrations) : null}
       {showsCards && state.status === 'loading' ? <ListSkeleton label={t('loading')} /> : null}
       {showsCards && state.status === 'unavailable' ? (
         <p className={`${css.status} ${css.statusWithDot}`} role="status">
@@ -1462,11 +1467,11 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
           />
         )
         : null}
-      {loaded && openItem !== undefined
+      {openItem !== undefined && (loaded || isIntegration(openItem))
         ? <ItemDetail form={formFor(openItem.id)} item={openItem} t={t} renderSlot={renderSlot} onBack={() => { setView({ kind: 'list' }) }} />
         : null}
       {loaded && showsCards
-        ? basicCards.length === 0 && official.length === 0 && mine.length === 0 && state.status !== 'error'
+        ? basicCards.length === 0 && integrations.length === 0 && official.length === 0 && mine.length === 0 && state.status !== 'error'
           ? <p className={css.empty}>{t('empty')}</p>
           : (
             <>

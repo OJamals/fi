@@ -24,6 +24,7 @@ import { SessionHistoryController } from './history.ts'
 import { SessionFileReferences } from './file-references.ts'
 import { ApiSessionList } from './list.ts'
 import { buildModelCatalog, hasProviderApiKey } from './catalog.ts'
+import { continuationProjectionDefinition } from './continuation.ts'
 import { installModelSelectionProjection } from './model-selection-projection.ts'
 import { SessionSkillCatalog } from './skill-catalog.ts'
 import { SessionMediaReferences } from './media-references.ts'
@@ -54,6 +55,7 @@ import type {
   SessionRenameValue,
   SessionSearchRequest,
   SessionSearchValue,
+  SessionChatOptionsRequest,
   SessionSelectModelRequest,
   SessionSelectModelValue,
   SessionProjectionsRequest,
@@ -79,6 +81,43 @@ declare module '@deepseek-ai/cordis' {
 export interface Config {
   /** Override platform desktop-opener detection. */
   readonly nativeOpen?: boolean
+  /** Foreground model refresh interval in milliseconds. Zero disables periodic discovery. */
+  readonly modelRefreshMs?: number
+  /** Maximum time for one background discovery pass. */
+  readonly modelRefreshTimeoutMs?: number
+}
+
+/** Share discovery across windows without delaying the initial picker or model requests. */
+function catalogRefresh(ctx: Context, config: Config): () => void {
+  const { modelRefreshMs, modelRefreshTimeoutMs } = config
+  if (!modelRefreshMs || !modelRefreshTimeoutMs) return () => {}
+  let next = 0
+  let current: AbortController | undefined
+  const invalidate = (): void => {
+    next = 0
+    current?.abort()
+    current = undefined
+  }
+  ctx.on('credentials/reference-updated', invalidate)
+  ctx.on('settings/document-updated', (ns) => {
+    if (ctx.llm.listConfigurableProviders().some(entry => entry.settingsNs === ns)) invalidate()
+  })
+  ctx.effect(() => invalidate, 'session: stop model discovery')
+  return () => {
+    if (current !== undefined || Date.now() < next) return
+    next = Date.now() + modelRefreshMs
+    current = new AbortController()
+    const pass = current
+    const signal = AbortSignal.any([pass.signal, AbortSignal.timeout(modelRefreshTimeoutMs)])
+    let updated = false
+    void ctx.parallel('llm/refresh-models', signal, () => { updated = true }).catch(() => {
+      if (!signal.aborted) ctx.logger.warn('Model refresh failed. Keeping the previous catalog.')
+    }).finally(() => {
+      if (current !== pass) return
+      current = undefined
+      if (updated) ctx.emit('llm/adapters-updated')
+    })
+  }
 }
 
 /** Host integrations replaceable by direct unit tests. */
@@ -113,8 +152,12 @@ export class SessionController extends TypertRemoteService {
 
   static Config: z<Config> = z.object({
     nativeOpen: z.boolean(),
+    modelRefreshMs: z.union([z.const(0), z.natural().min(1000).max(2147483647)]).default(300000),
+    modelRefreshTimeoutMs: z.natural().min(1).max(2147483647).default(10000),
   })
 
+  private readonly modelRefreshMs: number | undefined
+  private readonly refreshCatalog: () => void
   private readonly agents: ApiSessionAgentController
   private readonly commands: SessionCommandController
   private readonly controlState: SessionControlController
@@ -134,7 +177,10 @@ export class SessionController extends TypertRemoteService {
    */
   constructor(ctx: Context, config: Config, internals: SessionControllerInternals = {}) {
     super(ctx, 'sessionController', { namespace: 'session' })
+    this.modelRefreshMs = config.modelRefreshMs
+    this.refreshCatalog = catalogRefresh(ctx, config)
     installModelSelectionProjection(ctx)
+    ctx.sessionProjections.register(continuationProjectionDefinition)
     this.agents = new ApiSessionAgentController(ctx)
     this.commands = new SessionCommandController(ctx, this.agents, process.cwd())
     ctx.effect(() => ctx.fileUploads.registerAgentResolver(async (sessionId) => {
@@ -275,6 +321,15 @@ export class SessionController extends TypertRemoteService {
   }
 
   /**
+   * Replace one chat's request overrides. An empty object resets them.
+   * @param request - target chat and complete overrides.
+   */
+  @Remote('setChatOptions')
+  setChatOptions(request: SessionChatOptionsRequest): Promise<void> {
+    return this.commands.setChatOptions(request)
+  }
+
+  /**
    * Select one Session-local model after explicitly resuming the Session; save the default in the background.
    * @param request - Session identity and requested model selection.
    * @returns the normalized selection installed for the Session, without waiting for default persistence.
@@ -296,6 +351,7 @@ export class SessionController extends TypertRemoteService {
       return
     }
     if (await hasProviderApiKey(this.ctx)) return
+    this.refreshCatalog()
     const catalog = await buildModelCatalog(this.ctx)
     const model = catalog.groups.find(group => group.id === provider)?.models[0]
     if (model === undefined) throw new RemoteError('session/provider-models-unavailable',
@@ -311,8 +367,10 @@ export class SessionController extends TypertRemoteService {
    * @returns provider-grouped models, the deployment default, and isolated provider failures.
    */
   @Remote('modelCatalog')
-  modelCatalog(): Promise<ModelCatalog> {
-    return buildModelCatalog(this.ctx)
+  async modelCatalog(): Promise<ModelCatalog> {
+    this.refreshCatalog()
+    const catalog = await buildModelCatalog(this.ctx)
+    return this.modelRefreshMs === undefined ? catalog : { ...catalog, refreshAfterMs: this.modelRefreshMs }
   }
 
   /**

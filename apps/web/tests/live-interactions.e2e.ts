@@ -421,8 +421,9 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
     // jitter-free instead of walking the shared default's five backed-off
     // attempts.
     const failure: ReplayEntry = { kind: 'throw', chunks: [], message: 'upstream 503', code: 'SERVER' }
+    const derived = deriveReplayScript(parseSessionLog(await readFile(FIXTURE, 'utf8')))
     await launch(
-      () => [failure, failure, failure],
+      () => [failure, failure, failure, ...derived],
       { mode: 'normal', maxRetries: 2, retryableCodes: ['SERVER'], backoff: { initialDelayMs: 25, maxDelayMs: 50, jitterRatio: 0 } },
     )
     onTestFailed(() => saveFailureShot(page, 'web-e2e-retry-exhausted'))
@@ -443,6 +444,18 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
     // context; the golden pins both.
     const snapshot = await captureStableAria(page, '[class*="centerCol"]', scaffold!.workspaceCwd)
     await compareOrRefreshGolden(RETRY_EXHAUSTED_EXPECTED, snapshot, MODE)
+    await page.reload({ waitUntil: 'load' })
+    const resume = page.getByRole('button', { name: 'Continue generating', exact: true })
+    await resume.waitFor()
+    const continued = scaffold!.whenTurnSettled()
+    await resume.click()
+    await continued
+    await page.locator('[data-generation-continuation]').waitFor()
+    expect(turnEndReasons(sessionEvents)).toEqual(['error', 'completed'])
+    expect(sessionEvents.flatMap(event =>
+      event.type === 'user/message' && event.data.source.kind === 'user' ? [event.data.content] : []))
+      .toEqual([[{ type: 'text', text: PROMPT }], []])
+    expect(await resume.count()).toBe(0)
     expect(tripwire.pageErrors).toEqual([])
     expect(tripwire.warnings).toEqual([])
   }, 120_000)

@@ -1,6 +1,6 @@
 /** The subscription adapter over scripted provider endpoints: catalogs, Kiro thinking, quota hints, and Cursor rounds. */
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
-import { BlockAssembler, createToolResultMessage } from '@deepseek-ai/dsh-llm'
+import { BlockAssembler, createToolResultMessage, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { SubscriptionAdapter } from '../src/adapter.ts'
 import type { SubscriptionGrant, SubscriptionOptions } from '../src/protocol.ts'
@@ -20,10 +20,6 @@ const options: SubscriptionOptions = {
   defaultContextWindow: 32768,
   defaultMaxTokens: 1024,
   kiroRegion: 'us-east-1',
-  geminiProjectId: '',
-  geminiClientId: 'client',
-  geminiClientSecret: 'secret',
-  geminiCallbackPort: 45289,
 }
 const grantOf = (provider: SubscriptionGrant['provider'], extra: Partial<SubscriptionGrant> = {}): SubscriptionGrant => ({
   provider, accessToken: `${provider}-token`, refreshToken: '', expiresAt: '2099-01-01T00:00:00.000Z', ...extra,
@@ -107,7 +103,7 @@ it('streams Kiro reasoning and text, sends the thinking tag for a chosen effort,
   })
   const adapter = adapterFor(grantOf('kiro', { subscriptionAuth: { clientId: 'client' } }))
   const chunks = await run(adapter, 'kiro', 'claude-sonnet-4.5', {
-    reasoningEffort: 'high' as NonNullable<GenerateOptions['reasoningEffort']>, temperature: 0.2, signal: AbortSignal.timeout(10_000),
+    reasoningEffort: ReasoningEffortId('high'), temperature: 0.2, signal: AbortSignal.timeout(10_000),
   })
   expect(text(chunks)).toBe('FI_READY')
   expect(chunks.some(chunk => chunk.type === 'reasoning-delta' && chunk.text === 'plan')).toBe(true)
@@ -121,17 +117,17 @@ it('streams Kiro reasoning and text, sends the thinking tag for a chosen effort,
   expect(text(plain)).toBe('FI_READY')
   expect(bodies[1]).not.toContain('thinking_mode')
   for (const [model, extra] of [
-    ['deepseek-3.2', { reasoningEffort: 'high' }],
-    ['claude-sonnet-4.5', { reasoningEffort: 'extreme' }],
+    ['deepseek-3.2', { reasoningEffort: ReasoningEffortId('high') }],
+    ['claude-sonnet-4.5', { reasoningEffort: ReasoningEffortId('extreme') }],
     ['claude-sonnet-4.5', { stop: ['x'] }],
-  ] as const)
-    await expect(run(adapter, 'kiro', model, extra as unknown as Partial<GenerateOptions>)).rejects.toMatchObject({ code: 'UNSUPPORTED_OPTION' })
+  ] satisfies [string, Partial<GenerateOptions>][])
+    await expect(run(adapter, 'kiro', model, extra)).rejects.toMatchObject({ code: 'UNSUPPORTED_OPTION' })
   const cline = adapterFor(grantOf('cline'))
   script(() => Response.json({ free: [{ id: 'cline-free/a' }], clinePass: [] }))
-  await expect(run(cline, 'cline', 'cline-free/a', { reasoningEffort: 'high' as NonNullable<GenerateOptions['reasoningEffort']> })).rejects.toMatchObject({ code: 'UNSUPPORTED_OPTION' })
+  await expect(run(cline, 'cline', 'cline-free/a', { reasoningEffort: ReasoningEffortId('high') })).rejects.toMatchObject({ code: 'UNSUPPORTED_OPTION' })
 })
 
-it('reports a failed Kiro tool result as an error to the service', async () => {
+it('pairs interleaved Kiro tool calls with their own results and error flags', async () => {
   interface Sent {
     conversationState: { currentMessage: { userInputMessage: { userInputMessageContext?: { toolResults?: { status: string }[] } } } }
   }
@@ -141,7 +137,11 @@ it('reports a failed Kiro tool result as an error to the service', async () => {
     if (request.url.includes('ListAvailableModels')) return Response.json(kiroModels)
     bodies.push(JSON.parse(await request.text()) as (typeof bodies)[number])
     return ++turn === 1
-      ? kiroReply(awsFrame('toolUseEvent', { toolUseId: 'tool-1', name: 'get_status', input: '{}' }))
+      ? kiroReply(
+        awsFrame('toolUseEvent', { toolUseId: 'tool-1', name: 'get_status', input: '{' }),
+        awsFrame('toolUseEvent', { toolUseId: 'tool-2', name: 'get_status', input: '{}', stop: true }),
+        awsFrame('toolUseEvent', { toolUseId: 'tool-1', input: '}', stop: true }),
+      )
       : kiroReply(awsFrame('assistantResponseEvent', { content: 'done' }))
   })
   const adapter = adapterFor(grantOf('kiro'))
@@ -149,21 +149,25 @@ it('reports a failed Kiro tool result as an error to the service', async () => {
   const assembler = new BlockAssembler()
   for await (const chunk of adapter.stream({ provider: 'kiro', model: 'claude-sonnet-4.5', messages: [user('go')], tools })) assembler.push(chunk)
   const assistant = assembler.message({ provider: 'kiro', model: 'claude-sonnet-4.5', replayState: assembler.replayState })
-  const call = assistant.content.find(block => block.type === 'tool-call')
-  if (call?.type !== 'tool-call') throw new Error('Kiro returned no tool call')
+  const [call, other] = assistant.content.filter(block => block.type === 'tool-call')
+  if (!call || !other) throw new Error('Kiro returned fewer than two tool calls')
+  const ready = createToolResultMessage({ callId: other.id, isError: false, content: [{ type: 'text', text: 'ready' }] })
   const result = createToolResultMessage({ callId: call.id, isError: true, content: [{ type: 'text', text: 'boom' }] })
-  const second = await collect(adapter.stream({ provider: 'kiro', model: 'claude-sonnet-4.5', messages: [user('go'), assistant, result], tools }))
+  const second = await collect(adapter.stream({ provider: 'kiro', model: 'claude-sonnet-4.5', messages: [user('go'), assistant, result, ready], tools }))
   expect(text(second)).toBe('done')
-  expect(bodies[1]?.conversationState.currentMessage.userInputMessage.userInputMessageContext?.toolResults?.map(entry => entry.status)).toEqual(['error'])
+  expect(bodies[1]?.conversationState.currentMessage.userInputMessage.userInputMessageContext?.toolResults).toEqual([
+    { toolUseId: 'tool-1', status: 'error', content: [{ text: 'boom' }] },
+    { toolUseId: 'tool-2', status: 'success', content: [{ text: 'ready' }] },
+  ])
   // A result that does not say it failed, and one that says it did not, are successes.
   turn = 0
   for (const isError of [undefined, false]) {
     const { isError: _flag, ...unflagged } = createToolResultMessage({ callId: call.id, isError: false, content: [{ type: 'text', text: 'fine' }] })
     const message = isError === undefined ? unflagged : { ...unflagged, isError }
     turn = 1
-    await collect(adapter.stream({ provider: 'kiro', model: 'claude-sonnet-4.5', messages: [user('go'), assistant, message], tools }))
+    await collect(adapter.stream({ provider: 'kiro', model: 'claude-sonnet-4.5', messages: [user('go'), assistant, message, ready], tools }))
   }
-  expect(bodies.slice(2).map(body => body.conversationState.currentMessage.userInputMessage.userInputMessageContext?.toolResults?.map(entry => entry.status))).toEqual([['success'], ['success']])
+  expect(bodies.slice(2).map(body => body.conversationState.currentMessage.userInputMessage.userInputMessageContext?.toolResults?.map(entry => entry.status))).toEqual([['success', 'success'], ['success', 'success']])
 })
 
 it('carries provider reset hints on rate-limit failures and reports revoked credentials', async () => {
@@ -172,11 +176,17 @@ it('carries provider reset hints on rate-limit failures and reports revoked cred
     if (request.url.endsWith('recommended-models')) return Response.json({ free: [{ id: 'cline-free/a' }], clinePass: [] })
     return new Response('{"error":{"message":"nope"}}', { status, headers: { 'content-type': 'application/json', ...headers } })
   })
-  const failure = async () => (finish(await run(adapter, 'cline', 'cline-free/a')) as unknown as { reason: { kind: string; failure: Record<string, unknown> } }).reason.failure
+  const failure = async () => {
+    const end = finish(await run(adapter, 'cline', 'cline-free/a'))
+    if (end?.type !== 'finish' || end.reason.kind !== 'error') throw new Error('Expected a failed Cline request')
+    return end.reason.failure
+  }
+  respond(429, { 'retry-after-ms': '700', 'x-request-id': 'attempt' })
+  expect(await failure()).toMatchObject({ code: 'RATE_LIMIT', status: 429, providerRetryAfterMs: 700, requestId: 'attempt' })
   respond(429, { 'retry-after': '7' })
   expect(await failure()).toMatchObject({ code: 'RATE_LIMIT', status: 429, providerRetryAfterMs: 7000 })
   respond(429, { 'retry-after': new Date(Date.now() + 90_000).toUTCString() })
-  expect(((await failure()).providerRetryAfterMs as number)).toBeGreaterThan(60_000)
+  expect((await failure()).providerRetryAfterMs).toBeGreaterThan(60_000)
   respond(429)
   expect(await failure()).not.toHaveProperty('providerRetryAfterMs')
   respond(429, { 'retry-after': 'soon' })
@@ -215,7 +225,7 @@ it('streams Copilot with conversation identity and turns premium quota exhaustio
   const completion = seen.find(request => request.url.endsWith('/chat/completions'))
   expect(completion?.headers.get('x-initiator')).toBe('user')
   expect(completion?.headers.get('x-interaction-id')).toMatch(/^[0-9a-f-]{36}$/)
-  expect(completion?.headers.get('editor-version')).toBe('vscode/1.144.0')
+  expect(completion?.headers.get('editor-version')).toBe('vscode/1.150.0')
   // A tool round continues the agent turn rather than starting a user one.
   calling = true
   const tools = [{ name: 'get_status', description: 'Read status', parameters: { type: 'object', properties: {} } }]

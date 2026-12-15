@@ -160,7 +160,14 @@ export class TurnRecorder {
    */
   capture(name: string, args: unknown): void {
     const path = mutationPath(name, args)
-    if (path === undefined) return
+    if (path !== undefined) this.capturePath(path)
+  }
+
+  /**
+   * Queue the first capture of a resolved mutation target in this turn.
+   * @param path - file or patch endpoint, relative to the Session or absolute.
+   */
+  capturePath(path: string): void {
     const state = this.state
     void this.enqueue(async () => {
       const paths = this.paths

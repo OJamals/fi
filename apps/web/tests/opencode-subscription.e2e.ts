@@ -22,7 +22,13 @@ describe('web e2e: OpenCode Console subscription', () => {
   beforeAll(async () => {
     globalThis.fetch = (input, init) => {
       const request = new Request(input, init)
-      if (new URL(request.url).hostname !== 'opencode.ai') return originalFetch(input, init)
+      const url = new URL(request.url)
+      if (url.hostname.endsWith('cloudcode-pa.googleapis.com')) {
+        if (url.pathname === '/v1internal:loadCodeAssist') return Promise.resolve(Response.json({ cloudaicompanionProject: 'browser-fixture-project' }))
+        expect(url.pathname).toBe('/v1internal:fetchAvailableModels')
+        return Promise.resolve(Response.json({ models: { 'gemini-3.1-pro-high': {}, 'gemini-3.1-pro-low': {} } }))
+      }
+      if (url.hostname !== 'opencode.ai') return originalFetch(input, init)
       expect(request.headers.get('authorization')).toBe('Bearer browser-fixture-access')
       expect(request.headers.get('x-org-id')).toBe('browser-fixture-org')
       if (request.method === 'POST') {
@@ -74,7 +80,7 @@ describe('web e2e: OpenCode Console subscription', () => {
     await selector.waitFor({ timeout: 10_000 })
     await selector.selectOption('fi-opencode/opencode-console')
     await section.getByRole('button', { name: 'Set up OpenCode Console provider' }).click()
-    await expect.poll(() => section.innerText(), { timeout: 15_000 }).toContain('OpenCode Console is ready')
+    await expect.poll(() => section.innerText(), { timeout: 15_000 }).toContain('opencode console is ready')
     expect(catalogCalls).toBeGreaterThan(0)
     const profile = await readFile(join(scaffold.harnessHome, 'profiles', 'scaffold', 'cordis.patch.yml'), 'utf8')
     expect(profile).toContain('opencode-console:')
@@ -98,7 +104,7 @@ describe('web e2e: OpenCode Console subscription', () => {
     await page.getByRole('menuitemradio', { name: 'Friendly', exact: true }).click()
     await expect.poll(() => trigger.getAttribute('title')).toMatch(/^Friendly(?: ·|$)/)
     for (const [type, message] of [
-      ['FreeTierError', 'OpenCode free-tier policy rejected this request; select another Console model or use the official OpenCode client'],
+      ['FreeTierError', 'OpenCode rejected free-tier access (HTTP 403); retry later or choose a model with confirmed access. The official OpenCode client may also be affected'],
       ['SsoRequired', 'OpenCode organization requires SSO; reconnect OpenCode Console'],
     ] as const) {
       inferenceError = type
@@ -125,7 +131,7 @@ describe('web e2e: OpenCode Console subscription', () => {
     const section = dialog.getByRole('region', { name: 'Sign in with your subscription' })
     await section.getByLabel('Subscription provider').selectOption('fi-antigravity/antigravity')
     await section.getByRole('button', { name: 'Set up Antigravity provider' }).click()
-    await expect.poll(() => section.innerText()).toContain('Antigravity is ready')
+    await expect.poll(() => section.innerText()).toContain('antigravity is ready')
     for (const provider of ['antigravity', 'opencode-console']) {
       await dialog.getByRole('button', { name: `Edit ${provider}`, exact: true }).click()
       await dialog.getByLabel('Display name', { exact: true }).fill(`My ${provider}`)
@@ -141,11 +147,11 @@ describe('web e2e: OpenCode Console subscription', () => {
       const expected = fileURLToPath(new URL(`./expected/subscription-editor/${provider}.expected.md`, import.meta.url))
       await compareOrRefreshGolden(expected, await captureStableAria(page, '[role="dialog"]', scaffold.workspaceCwd), webSnapshotMode())
       await dialog.getByRole('button', { name: 'Apply', exact: true }).click()
-      await dialog.getByRole('button', { name: `Edit My ${provider} (${provider})`, exact: true }).waitFor()
+      await dialog.getByRole('button', { name: `Edit my ${provider} (${provider})`, exact: true }).waitFor()
       const profile = await readFile(join(scaffold.harnessHome, 'profiles', 'scaffold', 'cordis.patch.yml'), 'utf8')
       expect(profile).toContain(`displayName: My ${provider}`)
       expect(profile).toContain('models:')
-      await dialog.getByRole('button', { name: `Edit My ${provider} (${provider})`, exact: true }).click()
+      await dialog.getByRole('button', { name: `Edit my ${provider} (${provider})`, exact: true }).click()
       expect(await dialog.getByLabel('Model ID 1', { exact: true }).inputValue()).toBe(selected.trim())
       await dialog.getByRole('button', { name: 'Fetch available models', exact: true }).click()
       await picker.getByRole('checkbox').first().waitFor()

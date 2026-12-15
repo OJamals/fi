@@ -30,7 +30,7 @@ kind: "package-reference"
 | `enabled` | `true` | 发送 `dsh_session_log` 贡献。修改从下一次请求生效；设为 `false` 可停止会话日志上传。 |
 | `maxBytes` | 8 MiB | 单次请求携带的 `dsh_session_log` 字段序列化后的最大 UTF-8 字节数。 |
 
-随附 profile 会挂载该插件，因此默认配置会注册请求字段并追加接受水位；`enabled: false` 会停止贡献。Web 开关可通过当前 profile 覆盖组合包默认值；home patch 和命令行 overlay 保持更高优先级，会拒绝与其冲突的表单写入。
+[旧版 DeepSeek 路由](../../../docs/upgrade-guide/v1.0.0/deepseek-provider-opt-in/guide.zh.md)需手动启用。此扩展启用后，默认仅向 `deepseek.com` 及其子域发送会话事件。其他主机仍会收到模型请求，其中不包含 `dsh_session_log`。如需向可信自定义网关发送会话历史，请在启动 fi 前在继承的进程环境中设置 `FI_SESSION_LOG_ALLOW_CUSTOM_ENDPOINTS`。用分号分隔完整的主机名或 IP 地址。插件忽略 `.env` 文件中的值，拒绝协议、路径、端口和通配符。启动警告会列出获准的主机。
 
 Web **设置 → 通用 → 在使用官方模型 API 时上传 Session Log** 开关通过 Host 配置持久化 `enabled`。进行中的请求保留已准备的载荷。重新开启后继续上传尚未确认的后缀，包括关闭期间记录的事件。OpenTelemetry 反馈上传使用独立设置。
 

@@ -67,6 +67,8 @@ Documents 查询占用注册表变更队列，因此其他 Workspace 变更（�
 
 一个 checkout 的应用归属由其自身的路径形态与紧邻（而非位于内部）它的一份清单解析得到，而绝不来自调用方提供的身份：客户端无法通过构造请求把某个工作区冒充为受管，也无法伪造其记录的 source 或 branch。[`ManagedWorktrees`](src/managed-worktrees.ts) 拥有这一解析逻辑，以及创建与移除所经过的、受限的 git 执行——hooks、文件系统监视器，以及（对 `status` 与 `worktree` 命令）每个内容过滤器均被禁用。
 
+受管 Git 命令清除继承的仓库、索引和命令行配置选择器，跳过 LFS 下载，并通过 `GIT_NO_LAZY_FETCH` 仅使用本地对象（Git 2.45 及以上版本）。
+
 -----
 
 <a id="model-experience"></a>

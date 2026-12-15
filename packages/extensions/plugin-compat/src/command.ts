@@ -1,10 +1,6 @@
 /**
- * Human-facing `/plugin-*` commands over the global {@link PluginCompatService}
- * plane. This is the only shipped consent surface for importing a local Claude
- * or Codex plugin: every mutation is a command a person typed, never an
- * automatic action taken on discovery. Workspace-scoped selection remains a
- * programmatic {@link PluginCompatService} capability that a future settings
- * surface can drive directly; these commands only ever pass `{ kind: 'global' }`.
+ * The slash commands manage the global registry shared with Plugins → Connections.
+ * Workspace-scoped imports use the service directly.
  * @module @deepseek-ai/dsh-plugin-compat/command
  */
 

@@ -26,6 +26,7 @@ kind: "package-group"
 
 | 包 | 职责 | ctx 键 |
 |---|---|---|
+| [`cua`](cua/README.zh.md) | 原生应用授权、访问和输入 | `ctx.cuaAccess` |
 | [`computer-use`](computer-use/README.zh.md) | 按名称独占注册提供方 | `ctx.computerUse` |
 
 <a id="related-documentation"></a>

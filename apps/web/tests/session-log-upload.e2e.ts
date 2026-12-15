@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
 import yaml from 'js-yaml'
-import { expect, it, onTestFinished } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { startMockLlmServer } from '@deepseek-ai/dsh-llm-mock-server'
 import { launchWebScaffold, webSnapshotMode } from './scaffold.ts'
@@ -15,6 +15,8 @@ it.skipIf(webSnapshotMode() === 'record')('persists the upload switch and omits 
   onTestFinished(() => rm(root, { recursive: true, force: true }))
   const server = await startMockLlmServer({ sequence: ['success', 'success', 'success'], successText: 'UPLOAD_SETTING_DONE' })
   onTestFinished(() => server.close())
+  vi.stubEnv('FI_SESSION_LOG_ALLOW_CUSTOM_ENDPOINTS', new URL(server.baseURL).hostname)
+  onTestFinished(() => { vi.unstubAllEnvs() })
   const key = credentialRef('DSH_UPLOAD_BROWSER_KEY')
   const overlay = join(root, 'upload.yml')
   await writeFile(overlay, JSON.stringify([

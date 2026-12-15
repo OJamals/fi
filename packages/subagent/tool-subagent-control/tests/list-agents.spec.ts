@@ -115,10 +115,10 @@ describe('dsh-tool-subagent-control/list-agents', () => {
       required?: string[]
     }
     expect(Object.keys(parameters.properties ?? {})).toEqual(['scope'])
-    expect(parameters.properties?.scope?.enum).toEqual(['children', 'descendants'])
+    expect(parameters.properties?.scope?.enum).toEqual(['children', 'descendants', 'host'])
     expect(parameters.required ?? []).toEqual([])
-    expect(parameters.properties?.scope?.description).toContain('accept send_message in any status')
-    expect(parameters.properties?.scope?.description).toContain('accept only interrupt_agent')
+    expect(parameters.properties?.scope?.description).toContain('children (default)')
+    expect(parameters.properties?.scope?.description).toContain('host lists live IDs')
   })
 
   it('renders the empty result as (no subagents)', async () => {
@@ -217,16 +217,17 @@ describe('dsh-tool-subagent-control/list-agents', () => {
     expect(text(result)).toBe(`${started.childId} [inactive] — summarize the doc`)
   })
 
-  it('describes inactive as turn availability and pins the status vocabulary', async () => {
+  it('describes automatic completion notices and distinguishes live status from catalog status', async () => {
     const { ctx } = await setup([])
     const schema = ctx.tools.schemas().find(candidate => candidate.name === 'list_agents')
     // Completion reaches the parent through its notice; listing is discovery,
     // so its inactive status must not send the model looking for a result.
-    expect(schema?.description).toContain('You will be notified when a subagent finishes')
-    expect(schema?.description).toContain('inactive means it is not currently working')
+    expect(schema?.description).toContain('Child completion is announced automatically')
     // The enum is the closed vocabulary the model renders, so pin it rather than
     // scanning prose that legitimately reads "not to poll for completion".
     const variants = ctx.tools.get('list_agents')?.output.schema.items?.oneOf ?? []
+    const live = variants.find(variant => variant.properties?.kind?.enum?.includes('agent'))
+    expect(live?.properties?.status?.enum).toEqual(['running', 'idle'])
     const child = variants.find(variant => variant.properties?.kind?.enum?.includes('child'))
     expect(child?.properties?.status?.enum).toEqual(['running', 'inactive'])
   })

@@ -66,7 +66,6 @@ export function apply(ctx: ClientContext): void {
     ctx,
   )
   const limitsFace = limits.inject()
-  const modelsFace = models.inject()
   // The model catalogue is not part of any settings section: adapters come and
   // go, and a document commit elsewhere can change which routes are stored.
   ctx.effect(
@@ -88,6 +87,6 @@ export function apply(ctx: ClientContext): void {
     order: 10,
     label: () => t('subagentTitle'),
     locale: NS,
-    inject: () => subagentCardFace(limitsFace, modelsFace),
+    inject: () => subagentCardFace(limitsFace, models.inject()),
   }, SubagentCard))), 'ui-settings-subagent: page')
 }

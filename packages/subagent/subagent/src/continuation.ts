@@ -41,6 +41,7 @@ import { assertSubagentMaxDepth } from './depth.ts'
 import { foldSubagentDescriptor, snapshotSubagentDescriptor } from './descriptor.ts'
 import { establishCatalogChild } from './catalog.ts'
 import { SubagentError } from './error.ts'
+import { LiveAgentPeers } from './peers.ts'
 import { isAdjacentAgentSendMessageTool } from './internal.ts'
 import type { ActivationObserver } from './lifecycle.ts'
 import type {
@@ -81,6 +82,8 @@ interface ContinuationHost {
  */
 export class SubagentContinuationManager {
   private readonly activations: ContinuableActivationRegistry
+  /** Live peer delivery shares the Activation disposal cutoff. */
+  readonly peers: LiveAgentPeers
 
   constructor(
     private readonly ctx: Context,
@@ -92,6 +95,7 @@ export class SubagentContinuationManager {
       (provider, childId, parent) => host.observeActivation(provider, childId, parent),
       maxActiveSubagents,
     )
+    this.peers = new LiveAgentPeers(ctx, this.activations)
   }
 
   /**

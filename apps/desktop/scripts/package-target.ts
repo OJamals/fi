@@ -400,7 +400,7 @@ async function main(): Promise<void> {
         ? packageTarget(invocation, environment, run)
         : withMacOSSigningKeychain(environment, signingEnvironment => packageTarget(invocation, signingEnvironment, run)), secrets)
     } else {
-      await packagingStep(run.directory, `${target.platform}-package`, () => packageTarget(invocation, environment, run), secrets)
+      await packagingStep(run.directory, target.platform === 'win32' ? 'windows-package' : 'linux-package', () => packageTarget(invocation, environment, run), secrets)
     }
     success = true
   } catch (error) {

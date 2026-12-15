@@ -58,7 +58,13 @@ export interface InboxWireState {
 declare module '@deepseek-ai/dsh-session-projection/types' {
   interface SessionProjectionStateMap {
     /** Pending agent input reconstructed from durable inbox splices. */
-    inbox: InboxState
+    inbox: {
+      readonly queues: InboxState
+      readonly claim: {
+        readonly pending: readonly UserMessage[]
+        readonly interrupted: readonly UserMessage[]
+      }
+    }
   }
   interface SessionProjectionMap {
     /** Pending agent input reconstructed from durable inbox splices. */

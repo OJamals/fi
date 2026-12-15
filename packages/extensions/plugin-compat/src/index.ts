@@ -2,57 +2,20 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync } from 'node:fs'
 import { mkdir, readFile, realpath } from 'node:fs/promises'
-import { basename, join, resolve } from 'node:path'
+import { basename, isAbsolute, join, resolve } from 'node:path'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import schema from '@deepseek-ai/schemastery'
-import z from 'zod'
-import { inspectLocalPlugin, scanPluginRoot, type PluginInventory } from './manifest.ts'
-import { mountManagedPlugins } from './runtime.ts'
+import type { PluginInventory } from './manifest.ts'
+import type { Document, StoredPlugin, StoredWorkspace } from './document.ts'
+import type { IntegrationRequest, IntegrationSettings } from './types.ts'
+import { manualConfig, mountServers, mountManagedPlugins } from './runtime.ts'
 import type { ManagedPlugin, ManagedPluginId, ManagedPluginItemId, ManagedPluginMutation, ManagedPluginOverrideTarget, ManagedPluginScope, ManagedPluginSnapshot } from './types.ts'
 export type * from './types.ts'
 export { mountManagedPlugins } from './runtime.ts'
 
-const diagnostic = z.object({
-  code: z.enum(['unsupported-component', 'unsupported-hook', 'invalid-configuration', 'activation-failed']),
-  message: z.string(),
-}).strict()
-const item = z.object({
-  id: z.string().min(1),
-  kind: z.enum(['skill', 'mcp', 'hook']),
-  name: z.string(),
-  enabled: z.boolean(),
-  diagnostics: z.array(diagnostic),
-}).strict()
-const plugin = z.object({
-  id: z.uuid(),
-  identity: z.string().min(1),
-  name: z.string(),
-  origin: z.enum(['claude', 'codex']),
-  path: z.string(),
-  fingerprint: z.string(),
-  enabled: z.boolean(),
-  items: z.array(item),
-  diagnostics: z.array(diagnostic),
-}).strict()
-const workspace = z.object({
-  plugins: z.array(plugin),
-  overrides: z.record(z.string(), z.object({
-    enabled: z.boolean().optional(),
-    items: z.record(z.string(), z.boolean()).optional(),
-  }).strict()),
-}).strict()
-const documentSchema = z.object({
-  version: z.literal(1),
-  revision: z.number().int().min(0),
-  global: z.array(plugin),
-  workspaces: z.record(z.string(), workspace),
-}).strict()
-type StoredPlugin = z.infer<typeof plugin>
-type StoredWorkspace = z.infer<typeof workspace>
-type Document = z.infer<typeof documentSchema>
 /** Resolve an opaque workspace id to its canonical filesystem path. */
 export type WorkspacePathResolver = (workspaceId: WorkspaceId) => string | undefined | Promise<string | undefined>
 /** Host configuration for the compatibility document and bounded scans. */
@@ -94,7 +57,8 @@ export class PluginCompatService extends Service {
   private readonly path: string
   private readonly scanBounds: Pick<Config, 'maxFiles' | 'maxFileBytes' | 'maxTotalBytes' | 'maxEntries'>
   private tail = Promise.resolve()
-  private disposed = false
+  private readonly lifetime = new AbortController()
+  private readonly checks = new Map<string, Promise<IntegrationSettings>>()
   constructor(ctx: Context, config: Config = {}) {
     super(ctx, 'pluginCompat')
     let parsed: Config
@@ -107,11 +71,17 @@ export class PluginCompatService extends Service {
       ...(parsed.maxEntries === undefined ? {} : { maxEntries: parsed.maxEntries }),
     }
     ctx.effect(() => async () => {
-      this.disposed = true
-      await this.tail.catch(() => {})
+      this.lifetime.abort()
+      await Promise.allSettled([this.tail, ...this.checks.values()])
     }, 'plugin-compat.dispose')
     ctx.on('agent/created', async ({ agent, signal }) => {
-      await mountManagedPlugins(agent, await this.resolveForWorkspace(agent.session.header.cwd), signal)
+      if (!existsSync(this.path)) return
+      const doc = await this.read()
+      if (doc.global.length || Object.keys(doc.workspaces).length) {
+        const plugins = await this.resolvePlugins(doc, agent.session.header.cwd)
+        await mountManagedPlugins(agent, plugins, signal)
+      }
+      if (doc.servers?.length) await mountServers(agent, doc.servers, signal)
     })
   }
   /** Read the effective managed plugin snapshot for one scope.
@@ -129,13 +99,19 @@ export class PluginCompatService extends Service {
    */
   async resolveForWorkspace(cwd: string | undefined): Promise<readonly ResolvedManagedPlugin[]> {
     this.assertOpen()
-    const doc = await this.read()
+    return this.resolvePlugins(await this.read(), cwd)
+  }
+
+  private async resolvePlugins(doc: Document, cwd: string | undefined): Promise<readonly ResolvedManagedPlugin[]> {
     let local: StoredWorkspace = { plugins: [], overrides: {} }
-    if (cwd !== undefined) {
+    if (cwd !== undefined && Object.keys(doc.workspaces).length > 0) {
       const canonical = await realpath(cwd).catch(() => undefined)
       if (canonical !== undefined) local = doc.workspaces[canonical] ?? local
     }
-    return [...doc.global, ...local.plugins].flatMap((value) => {
+    const candidates = [...doc.global, ...local.plugins]
+    if (!candidates.length) return []
+    const { scanPluginRoot } = await import('./manifest.ts')
+    return candidates.flatMap((value) => {
       const applied = view(value, local.overrides[value.id])
       if (!applied.enabled) return []
       const enabledItems = applied.items.filter(item => item.enabled)
@@ -158,6 +134,76 @@ export class PluginCompatService extends Service {
       return [{ pluginId: applied.id, root: value.path, dataDir, inventory, enabled: applied.enabled, enabledItemIds }]
     })
   }
+  /**
+   * Read or change the global integrations selected in Plugins.
+   * @param request - user action with the last observed revision on every write.
+   * @returns the committed global settings without environment or header values.
+   */
+  async integrations(request: IntegrationRequest): Promise<IntegrationSettings> {
+    this.assertOpen()
+    if (request.action === 'test') {
+      const key = JSON.stringify([request.revision, request.serverName])
+      const existing = this.checks.get(key)
+      if (existing) return existing
+      const check = this.checkServer(request.revision, request.serverName).finally(() => { this.checks.delete(key) })
+      this.checks.set(key, check)
+      return check
+    }
+    const scope = { kind: 'global' } as const
+    const resolver = () => undefined
+    const apply = async (): Promise<ManagedPluginSnapshot> => {
+      switch (request.action) {
+        case 'list': return this.list(scope, resolver)
+        case 'import':
+          if (!isAbsolute(request.path)) throw new Error('Choose an absolute plugin directory on the host')
+          return (await this.importLocal(scope, request.path, request.revision, resolver)).snapshot
+        case 'rescan': {
+          const { inspectLocalPlugin } = await import('./manifest.ts')
+          return (await this.mutate(scope, request.revision, resolver, (doc, plane) => {
+            const current = plane.find(entry => entry.id === request.id)
+            if (!current) throw new Error('Unknown local plugin')
+            const scanned = inspectLocalPlugin(current.path, this.scanBounds)
+            if (!scanned.valid || scanned.id !== current.identity || scanned.root !== current.path) {
+              throw new Error('The plugin is invalid or its identity changed. Check the manifest before importing it again.')
+            }
+            if (current.fingerprint === scanned.fingerprint) return false
+            const next = record(scanned)
+            // Keep the data directory, but no component inherits approval for new bytes.
+            current.fingerprint = next.fingerprint
+            current.items = next.items.map(item => ({ ...item, enabled: false }))
+            current.diagnostics = next.diagnostics
+            for (const workspace of Object.values(doc.workspaces)) {
+              const override = workspace.overrides[current.id]
+              if (override?.enabled === undefined) Reflect.deleteProperty(workspace.overrides, current.id)
+              else workspace.overrides[current.id] = { enabled: override.enabled }
+            }
+          })).snapshot
+        }
+        case 'remove': return (await this.remove(scope, request.id, request.revision, resolver)).snapshot
+        case 'enable': return (await this.setEnabled(scope, request.target, request.enabled, request.revision, resolver)).snapshot
+        case 'server': {
+          const { updateServers } = await import('./document.ts')
+          return (await this.mutate(scope, request.revision, resolver, (doc) => {
+            doc.servers = updateServers(doc.servers ?? [], request.change)
+          })).snapshot
+        }
+      }
+    }
+    const { revision, plugins, servers = [] } = await apply()
+    return { revision, plugins, servers }
+  }
+
+  private async checkServer(revision: number, serverName: string): Promise<IntegrationSettings> {
+    const doc = await this.read()
+    if (doc.revision !== revision) throw new Error('plugin compatibility update rejected: revision conflict')
+    const entry = doc.servers?.find(row => row.server.serverName === serverName)
+    if (!entry) throw new Error('Unknown MCP server')
+    const { Config, checkMcpServer } = await import('@deepseek-ai/dsh-mcp-client')
+    const result = await checkMcpServer(manualConfig(entry.server, entry.values, Config), this.lifetime.signal)
+    const { plugins, servers = [] } = this.snapshotFor(doc, { kind: 'global' }, { plugins: [], overrides: {} })
+    return { revision, plugins, servers, test: { serverName, result } }
+  }
+
   /** Import one existing local plugin root after a bounded compatibility scan.
    * @param scope - global or workspace document plane.
    * @param path - existing local plugin directory.
@@ -172,6 +218,7 @@ export class PluginCompatService extends Service {
     resolver: WorkspacePathResolver,
   ): Promise<ManagedPluginMutation> {
     this.assertOpen()
+    const { inspectLocalPlugin } = await import('./manifest.ts')
     return await this.mutate(scope, revision, resolver, (doc, plane, all) => {
       const scanned = inspectLocalPlugin(resolve(path), this.scanBounds)
       if (!scanned.valid) throw new Error('plugin compatibility import rejected: invalid manifest')
@@ -275,7 +322,7 @@ export class PluginCompatService extends Service {
     scope: ManagedPluginScope,
     revision: number,
     resolver: WorkspacePathResolver,
-    op: (doc: Document, plane: StoredPlugin[], all: StoredPlugin[], local: StoredWorkspace) => void,
+    op: (doc: Document, plane: StoredPlugin[], all: StoredPlugin[], local: StoredWorkspace) => void | false,
   ): Promise<ManagedPluginMutation> {
     let result!: ManagedPluginMutation
     // A failed prior mutation must not poison the queue; its own promise still rejects to its caller.
@@ -287,9 +334,10 @@ export class PluginCompatService extends Service {
         if (doc.revision !== revision) throw new Error('plugin compatibility update rejected: revision conflict')
         const local = await this.local(doc, scope, resolver)
         const plane = scope.kind === 'global' ? doc.global : local.plugins
-        op(doc, plane, [...doc.global, ...local.plugins], local)
-        doc.revision++
+        const changed = op(doc, plane, [...doc.global, ...local.plugins], local) !== false
+        if (changed) doc.revision++
         result = { snapshot: this.snapshotFor(doc, scope, local) }
+        if (!changed) return
         await writeFileAtomic(this.path, JSON.stringify(doc, undefined, 2) + '\n', { mode: 0o600, dirMode: 0o700 })
       })
     })
@@ -317,7 +365,10 @@ export class PluginCompatService extends Service {
   ): ManagedPluginSnapshot {
     const globals = doc.global.map(value => view(value, local.overrides[value.id], scope.kind === 'global'))
     const locals = scope.kind === 'global' ? [] : local.plugins.map(value => view(value, local.overrides[value.id], true))
-    return { scope, revision: doc.revision, activation: 'new-session-required', plugins: [...globals, ...locals] }
+    const servers = scope.kind === 'global' ? doc.servers?.map(({ server, enabled, values }) => ({
+      server, enabled, keys: Object.keys(values),
+    })) : undefined
+    return { scope, revision: doc.revision, activation: 'new-session-required', plugins: [...globals, ...locals], ...servers && { servers } }
   }
 
   private async read(): Promise<Document> {
@@ -328,70 +379,12 @@ export class PluginCompatService extends Service {
     } catch (error) {
       throw new Error('plugin compatibility state is invalid JSON', { cause: error })
     }
-    const parsed = documentSchema.safeParse(raw)
-    if (!parsed.success) throw new Error('plugin compatibility state has unsupported schema', { cause: parsed.error })
-    return validateDocument(parsed.data)
+    const { parseDocument } = await import('./document.ts')
+    return parseDocument(raw)
   }
 
   private assertOpen(): void {
-    if (this.disposed) throw new Error('plugin compatibility service is disposed')
-  }
-}
-
-function validateDocument(doc: Document): Document {
-  const pluginIds = new Set<string>()
-  const globalIdentities = new Set<string>()
-  const globalPaths = new Set<string>()
-  validatePlugins(doc.global, pluginIds, globalIdentities, globalPaths)
-  for (const [workspacePath, local] of Object.entries(doc.workspaces)) {
-    const identities = new Set(globalIdentities)
-    const paths = new Set(globalPaths)
-    validatePlugins(local.plugins, pluginIds, identities, paths)
-    const available = new Map(doc.global.map(value => [value.id, value]))
-    for (const value of local.plugins) available.set(value.id, value)
-    validateOverrides(local.overrides, available, workspacePath)
-  }
-  return doc
-}
-
-function validatePlugins(
-  plugins: readonly StoredPlugin[],
-  pluginIds: Set<string>,
-  identities: Set<string>,
-  paths: Set<string>,
-): void {
-  for (const value of plugins) {
-    if (pluginIds.has(value.id)) throw new Error('plugin compatibility state has duplicate plugin id')
-    pluginIds.add(value.id)
-    if (identities.has(value.identity) || paths.has(value.path)) {
-      throw new Error('plugin compatibility state has duplicate plugin source')
-    }
-    identities.add(value.identity)
-    paths.add(value.path)
-    const itemIds = new Set<string>()
-    for (const entry of value.items) {
-      if (itemIds.has(entry.id)) throw new Error('plugin compatibility state has duplicate plugin item id')
-      itemIds.add(entry.id)
-    }
-  }
-}
-
-function validateOverrides(
-  overrides: StoredWorkspace['overrides'],
-  available: ReadonlyMap<string, StoredPlugin>,
-  workspacePath: string,
-): void {
-  for (const [pluginId, override] of Object.entries(overrides)) {
-    const value = available.get(pluginId)
-    if (value === undefined) throw new Error(`plugin compatibility state has dangling override in workspace ${workspacePath}`)
-    if (override.enabled === undefined && Object.keys(override.items ?? {}).length === 0) {
-      throw new Error(`plugin compatibility state has empty override in workspace ${workspacePath}`)
-    }
-    for (const itemId of Object.keys(override.items ?? {})) {
-      if (!value.items.some(item => item.id === itemId)) {
-        throw new Error(`plugin compatibility state has dangling item override in workspace ${workspacePath}`)
-      }
-    }
+    if (this.lifetime.signal.aborted) throw new Error('plugin compatibility service is disposed')
   }
 }
 

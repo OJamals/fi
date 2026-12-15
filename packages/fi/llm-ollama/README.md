@@ -28,7 +28,7 @@ Requests sign the method and timestamped request URI, using Ollama's SSH public-
 
 ## Protocol sources
 
-Inference HTTP 401 reports `CREDENTIAL_REVOKED` with sign-in recovery instead of an API-key diagnosis. Provider error bodies are not copied into this diagnostic.
+Inference HTTP 401 reports `CREDENTIAL_REVOKED` with sign-in recovery instead of an API-key diagnosis. Provider error bodies are not copied into this diagnostic. Other failed requests retain the HTTP status, request id and retry delay when available.
 
 The implementation follows Ollama's [device approval URL](https://github.com/ollama/ollama/blob/63b4f61ca926d382b9010e6e15aee93449eab2ac/app/auth/connect.go), [Ed25519 authorization header](https://github.com/ollama/ollama/blob/63b4f61ca926d382b9010e6e15aee93449eab2ac/auth/auth.go), [cloud proxy signature](https://github.com/ollama/ollama/blob/63b4f61ca926d382b9010e6e15aee93449eab2ac/server/cloud_proxy.go), and [account client](https://github.com/ollama/ollama/blob/63b4f61ca926d382b9010e6e15aee93449eab2ac/api/client.go). Maintained pi-ai conversion owns OpenAI-compatible messages and streaming responses.
 

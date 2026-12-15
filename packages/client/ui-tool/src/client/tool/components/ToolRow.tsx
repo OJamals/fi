@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import clsx from 'clsx'
 import {
   CodeBlock, DiffBlock, DisclosureRow, IconInspectOutlineRegular, ReadBlock, SearchBlock,
@@ -20,7 +20,7 @@ import {
 } from '../models/primitive-labels.ts'
 import type { AskQuestionCardModel } from '../models/ask-question-card-model.ts'
 import {
-  formatToolBody, type ToolRowState, type ToolRowVariant,
+  formatToolBody, type PatchTarget, type ToolRowState, type ToolRowVariant,
 } from '../models/tool-call-model.ts'
 import type { WebCardModelProps } from '../models/web-card-model.ts'
 import { AskQuestionCard } from './AskQuestionCard.tsx'
@@ -82,6 +82,8 @@ export interface ToolRowProps {
    * renders as a hover-underline link that opens the host default app.
    */
   filePath?: string | undefined
+  /** Successful patch operations in application order. */
+  targets?: PatchTarget[] | undefined
   /** 1-based line the call was about; absent = open the file at its beginning. */
   filePathLine?: number | undefined
   /** Open the path (already cwd-resolved), landing on `filePathLine` when given. */
@@ -141,6 +143,7 @@ export const ToolRow = memo(function ToolRow({
   defaultExpanded = false,
   filePath,
   filePathLine,
+  targets,
   onOpenFile,
   href,
   inspect,
@@ -226,7 +229,22 @@ export const ToolRow = memo(function ToolRow({
        its title shows no trailing dot). */
     <>
       <span className={css.sep} data-shimmer-decoration aria-hidden />
-      {openFile !== undefined ? (
+      {targets !== undefined && onOpenFile !== undefined ? (
+        <span className={css.summary}>
+          {targets.map(({ path, label, from }, index) => (
+            <Fragment key={index}>
+              {index > 0 && ', '}
+              {from !== undefined && `${from} → `}
+              {path === undefined ? label : (
+                <button type="button" className={css.fileLink} onKeyDown={summaryLinkKeyDown}
+                  onClick={(event) => { event.stopPropagation(); onOpenFile(path) }}>
+                  {label}
+                </button>
+              )}
+            </Fragment>
+          ))}
+        </span>
+      ) : openFile !== undefined ? (
         <button
           type="button"
           className={css.fileLink}
@@ -263,7 +281,7 @@ export const ToolRow = memo(function ToolRow({
         </TextShimmer>
       )}
     </>
-  ), [summaryLinkKeyDown, linkHref, openFile, state, suffix, summaryText])
+  ), [summaryLinkKeyDown, linkHref, openFile, state, suffix, summaryText, targets, onOpenFile])
   const expandedContent = useMemo(() => open ? (
     <div className={clsx(css.bodyWrap, detailsBody !== null && css.detailsBodyWrap)}>
       {askQuestionBody !== null
@@ -278,7 +296,19 @@ export const ToolRow = memo(function ToolRow({
             />
           )
           : diffBody !== null
-            ? <DiffBlock {...diffBody.card} labels={diffLabels} maxLines={CHAT_DIFF_MAX_LINES} className={css.diffBody} />
+            ? (
+              <>
+                <DiffBlock {...diffBody.card} labels={diffLabels} maxLines={CHAT_DIFF_MAX_LINES} className={css.diffBody} />
+                {state === 'error' && outputText !== null && (
+                  <div className={css.ioCard}>
+                    <div className={css.ioSection}>
+                      <span className={css.ioLabel}>{t('row.output')}</span>
+                      <span className={css.ioText} data-error>{outputText}</span>
+                    </div>
+                  </div>
+                )}
+              </>
+            )
             : readBody !== null
               ? <ReadBlock {...readBody} labels={readLabels} maxLines={CHAT_READ_MAX_LINES} className={css.readBody} />
               : imageBody !== null

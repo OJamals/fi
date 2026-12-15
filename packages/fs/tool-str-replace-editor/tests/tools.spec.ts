@@ -92,6 +92,16 @@ async function setup(
 }
 
 describe('tool-str-replace-editor', () => {
+  it('only parallelizes views, keeping writes and malformed calls exclusive', async () => {
+    const { ctx } = await setup()
+    const tool = ctx.tools.get('str_replace_editor')
+    expect(tool?.isConcurrencySafe?.({ command: 'view', path: '/workspace/a.txt' })).toBe(true)
+    expect(tool?.isConcurrencySafe?.({ command: 'view' })).toBe(false)
+    for (const command of ['create', 'str_replace', 'insert']) {
+      expect(tool?.isConcurrencySafe?.({ command, path: '/workspace/a.txt' })).toBe(false)
+    }
+  })
+
   it('registers the standalone schema and configurable description', async () => {
     const { ctx, fiber } = await setup({ description: 'custom editor description' })
     const schema = ctx.tools.schemas()[0]

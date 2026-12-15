@@ -29,6 +29,7 @@ let setupAgentCounter = 0
 /** Test-only opt-in translated to the real Host setting and Session path. */
 type SetupConfig = tool.Config & {
   withModelSelection?: boolean
+  hostDefaultModel?: { provider: string; model: string }
   parentAgentOptions?: AgentOptions
 }
 
@@ -43,10 +44,11 @@ const TEST_ALLOWED_MODELS = [
 
 export async function setup(toolConfig: SetupConfig, mockConfig: Partial<mock.Config> = {}): Promise<Context> {
   const ctx = new Context()
-  const { withModelSelection, parentAgentOptions, ...config } = toolConfig
-  if (withModelSelection === true) {
+  const { withModelSelection, hostDefaultModel, parentAgentOptions, ...config } = toolConfig
+  if (withModelSelection === true || hostDefaultModel !== undefined) {
     await ctx.plugin(SubagentModelSelectionConfig, {
-      enabled: true,
+      enabled: withModelSelection === true,
+      ...hostDefaultModel === undefined ? {} : { defaultModel: hostDefaultModel },
       allowedModels: TEST_ALLOWED_MODELS,
     })
     await mountAgentLoopTestDependencies(ctx)

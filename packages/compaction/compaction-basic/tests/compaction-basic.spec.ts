@@ -313,6 +313,8 @@ describe('compact configuration and defaults', () => {
     expect(resolved).toEqual({
       thresholdRatio: 0.8,
       headroomTokens: 65_536,
+      adaptiveHeadroom: true,
+      adaptiveMaxTokens: true,
       retainRatio: 0.16,
       summarizationProvider: '',
       summarizationModel: '',
@@ -441,6 +443,19 @@ describe('compact configuration and defaults', () => {
       thresholdTokens: threshold,
       retainTokens: retained,
     })
+  })
+
+  it.each([
+    [0, 26_214, 6_553],
+    [8_192, 19_661, 4_915],
+  ])('scales implicit headroom and summary output on a 32K model reserving %i tokens', (output, threshold, maxTokens) => {
+    const target = { provider: MODEL, model: MODEL }
+    const policy = resolveTargetPolicy(resolveConfig({}), target)
+    expect(resolveCompactSpec(policy, 32_768, output)).toMatchObject({ thresholdTokens: threshold, maxTokens })
+    const explicit = resolveTargetPolicy(resolveConfig({ modelPolicies: [{ ...target, maxTokens: 1_024 }] }), target)
+    expect(resolveCompactSpec(explicit, 32_768, output)).toMatchObject({ thresholdTokens: threshold, maxTokens: 1_024 })
+    const fixed = resolveTargetPolicy(resolveConfig({ modelPolicies: [{ ...target, headroomTokens: 4_096 }] }), target)
+    expect(resolveCompactSpec(fixed, 32_768, output).maxTokens).toBe(4_096)
   })
 
   it.each([500, 501])('rejects headroom %i that exhausts the remaining capacity', (headroomTokens) => {
@@ -827,7 +842,7 @@ describe('pressure measurement and retention', () => {
     const result = await compactIfNeeded(compact, session, 'pressure', 'fallback')
     expect(result).not.toBeNull()
     expect(session.requestHeader()?.config.model).toBe('actual')
-    expect(measure.mock.calls[0]).toEqual([session])
+    expect(measure.mock.calls[0]).toEqual([session, session.requestHeader()])
   })
 
   it('declines when envelope pressure is high but the surface has no compactable range', async () => {
@@ -1539,9 +1554,21 @@ describe('default one-shot summarizer', () => {
     expect(policyAdapter.lastOptions?.messages.slice(0, -1)).toEqual([system, prefix])
   })
 
-  it('resolves the latest routed provider/model before the AgentOptions pair', async () => {
-    const { adapter, compact } = await summarizerHarness([{ type: 'text', text: 'summary' }], undefined, 'routed')
+  it('summarizes through the last answering route after a different provider rejects the history', async () => {
+    const { adapter, compact } = await summarizerHarness([{ type: 'text', text: 'summary' }])
+    vi.spyOn(adapter, 'resolveModel').mockResolvedValue({
+      provider: MODEL, id: MODEL, name: MODEL, context: { contextWindow: 32_768 }, defaultMaxTokens: 8_192,
+    })
     const session = conversation(1)
+    session.append('request/header', { header: { config: { provider: 'smaller', model: MODEL } }, reason: 'change' })
+    await expect(compact.runSummarize(promptInput('history'), agent(session, 'fallback')))
+      .resolves.toMatchObject({ provider: MODEL, model: MODEL, maxTokens: 4_915 })
+    expect(adapter.lastOptions?.maxTokens).toBe(4_915)
+  })
+
+  it('resolves the latest routed provider/model before the AgentOptions pair when no model has answered', async () => {
+    const { adapter, compact } = await summarizerHarness([{ type: 'text', text: 'summary' }], undefined, 'routed')
+    const session = Session.create(SessionId('unanswered-summary'))
     session.append('request/header', {
       header: { config: { provider: 'routed', model: 'routed' } },
       reason: 'initial',

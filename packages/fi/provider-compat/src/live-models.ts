@@ -20,7 +20,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { PiAiLiveModel, PiAiLiveModelsContext } from '@deepseek-ai/dsh-llm-pi-ai'
 import type { SubscriptionProvider } from './headers.ts'
 import { subscriptionHeaders } from './headers.ts'
-import { providerSettingsFor } from './settings.ts'
+import { PROVIDER_SETTINGS } from './settings.ts'
 
 /** Response bytes read before a live-listing reply is refused; these are small directories, not model payloads. */
 const MAX_RESPONSE_BYTES = 1024 * 1024
@@ -203,7 +203,7 @@ async function fetchCodexLiveModels(
   cache: AsyncCache<CodexModelCatalog>,
   signal: AbortSignal | undefined,
 ): Promise<readonly PiAiLiveModel[]> {
-  const settings = providerSettingsFor('codexCli')
+  const settings = PROVIDER_SETTINGS.codexCli
   const url = `${settings.baseUrl.replace(/\/+$/, '')}${settings.modelsPath}?client_version=${encodeURIComponent(settings.version)}`
   const result = await cache.get(credentialCacheKey(apiKey), async (stale) => {
     try {
@@ -243,7 +243,7 @@ async function fetchGrokLiveModels(
   signal: AbortSignal | undefined,
 ): Promise<readonly PiAiLiveModel[] | null> {
   try {
-    const settings = providerSettingsFor('grokCode')
+    const settings = PROVIDER_SETTINGS.grokCode
     const headers = subscriptionHeaders('xai', GROK_HEADER_MODEL, randomUUID(), 10_000, {
       Authorization: `Bearer ${apiKey}`,
     })

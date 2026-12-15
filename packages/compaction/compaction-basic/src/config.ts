@@ -98,6 +98,8 @@ export function resolveConfig(config: BasicCompactionConfig = {}): ResolvedConfi
   return deepFreeze({
     thresholdRatio,
     headroomTokens,
+    ...config.headroomTokens === undefined ? { adaptiveHeadroom: true as const } : {},
+    ...config.headroomTokens === undefined && config.maxTokens === undefined ? { adaptiveMaxTokens: true as const } : {},
     ...retention,
     summarizationProvider: config.summarizationProvider ?? '',
     summarizationModel: config.summarizationModel ?? '',
@@ -129,6 +131,8 @@ export function resolveTargetPolicy(
     target: { provider: target.provider, model: target.model },
     thresholdRatio: override?.thresholdRatio ?? config.thresholdRatio,
     headroomTokens: override?.headroomTokens ?? config.headroomTokens,
+    ...override?.headroomTokens === undefined && config.adaptiveHeadroom ? { adaptiveHeadroom: true as const } : {},
+    ...override?.maxTokens === undefined && config.adaptiveMaxTokens ? { adaptiveMaxTokens: true as const } : {},
     ...resolveRetention(override ?? {}, inheritedRetention),
     summarizationProvider: override?.summarizationProvider ?? config.summarizationProvider,
     summarizationModel: override?.summarizationModel ?? config.summarizationModel,
@@ -136,6 +140,16 @@ export function resolveTargetPolicy(
     compactionRetries: override?.compactionRetries ?? config.compactionRetries,
     maxOverflowRetries: override?.maxOverflowRetries ?? config.maxOverflowRetries,
   })
+}
+
+/**
+ * Reserve a fifth of a small model's remaining message budget by default.
+ * @param cap - upper bound resolved from the default policy.
+ * @param budget - tokens remaining after the route's completion reservation.
+ * @returns a positive token count capped at the deployment default.
+ */
+export function adaptiveBudget(cap: number, budget: number): number {
+  return Math.min(cap, Math.max(1, Math.floor(budget / 5)))
 }
 
 /**
@@ -178,12 +192,15 @@ export function resolveCompactSpec(
       + "the adapter model's contextWindow above the effective request maxTokens",
     )
   }
-  const pressureBudgetTokens = messageBudgetTokens - policy.headroomTokens
+  const headroom = policy.adaptiveHeadroom
+    ? adaptiveBudget(policy.headroomTokens, messageBudgetTokens)
+    : policy.headroomTokens
+  const pressureBudgetTokens = messageBudgetTokens - headroom
   if (pressureBudgetTokens <= 0) {
     throw new TargetPressureConfigError(
       targetKey,
       `compaction-basic: ${targetKey} reserves ${reservedCompletionTokens} completion tokens `
-      + `and ${policy.headroomTokens} headroom tokens of its ${contextWindow}-token context `
+      + `and ${headroom} headroom tokens of its ${contextWindow}-token context `
       + 'window, leaving no pressure budget; reduce the effective request maxTokens or '
       + 'compaction headroomTokens, or configure a larger adapter model contextWindow',
     )
@@ -210,7 +227,7 @@ export function resolveCompactSpec(
     retainTokens,
     summarizationProvider: policy.summarizationProvider,
     summarizationModel: policy.summarizationModel,
-    maxTokens: policy.maxTokens,
+    maxTokens: policy.adaptiveMaxTokens ? headroom : policy.maxTokens,
     compactionRetries: policy.compactionRetries,
     maxOverflowRetries: policy.maxOverflowRetries,
   })

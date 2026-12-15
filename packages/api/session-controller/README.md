@@ -68,6 +68,10 @@ Attachment authorization reads declared content fields of built-in Session event
 
 The controller composes `ArchivedSessionGate` through `ctx.plugin`: it loads once the Agent registry, Session store, and Workspace registry exist and unwinds with the controller. Its `agent/pre-step` listener rejects a step proposed for an archived Session or for a subagent descendant of one — read from the Session header's lineage fields, never a fork — so a late waking delivery ends its turn as `blocked` without a model request; unarchiving lifts the gate for the whole lineage. The work an archived Session still runs is reported and stopped by its owners through the Workspace registry's archive admission ([seam](../../workspace/workspace/README.md)): the running turn by the [Agent registry](../../core/agent/README.md), owned jobs by the [job registry seam](../../jobs/jobs/README.md), subagent descendants by the [Subagent](../../subagent/subagent/README.md) runtime, reminders by the [Schedule](../../schedule/schedule/README.md) plugin; this controller reports nothing itself.
 
+A prompt request ID identifies one accepted submission in the Session, even after the message leaves the queue. Reuse it for transport retries. To continue after a transient model failure, submit an empty queued prompt with `continueFrom` set to the sequence exposed by `conversationContinuation`. The Host requires the same failed ending, an idle agent and no pending messages. The log records an empty user message with the RPC ID, leaving the original instructions in history once. A response rejected for invalid tool arguments also permits continuation after retries end.
+
+Transient frames update the live feed without invalidating durable projections. Attachment reads return owned `Uint8Array<ArrayBuffer>` bytes for direct Blob construction.
+
 <a id="client-references"></a>
 ## Client references
 
@@ -91,8 +95,12 @@ Omitting `reasoningEffort` in `selectModel` preserves Automatic in both the Sess
 <a id="configuration"></a>
 ## Configuration
 
+`session/setChatOptions` replaces the current chat’s instructions, temperature and output-token limit. The `model/options` event survives resume. The model selection projection keeps the overrides across route changes. An empty object resets all three. Prompt assembly captures the instructions and sampling settings together. Compaction and dispatch see the same output limit, even during an edit. The ordinary prompt and request header record what reached the model.
+
 | Field | Default | Meaning |
 |---|---:|---|
+| `modelRefreshMs` | 300000 | Minimum time between background catalog checks in active windows. Zero disables periodic refresh. |
+| `modelRefreshTimeoutMs` | 10000 | Time allowed for one background discovery pass. |
 | `nativeOpen` | platform-detected | Whether Session workspace paths can be handed to a native desktop opener |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-api-session-controller) is the exhaustive source for accepted fields and their JSDoc.

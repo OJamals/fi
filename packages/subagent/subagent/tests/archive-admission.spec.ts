@@ -6,7 +6,7 @@ import { unsupportedInbox } from '@deepseek-ai/dsh-agent-loop-testkit'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import type { Session } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
-import type { SessionActivity } from '@deepseek-ai/dsh-workspace'
+import WorkspaceRegistry, { type SessionActivity } from '@deepseek-ai/dsh-workspace'
 import SubagentRuntime, { SUBAGENT_DESCRIPTOR_VERSION } from '../src/index.ts'
 import { TestSessionQuery } from './test-session-query.ts'
 
@@ -67,6 +67,27 @@ function stop(ctx: Context, sessionId: SessionId): Promise<void> {
 }
 
 describe('Subagent archive admission: reporting', () => {
+  it('excludes archived families and isolated credentials from live discovery but keeps independent forks', async () => {
+    const ctx = await harness()
+    try {
+      const signal = new AbortController().signal
+      const registry = new WorkspaceRegistry(ctx)
+      const hidden = ctx.sessions.create(SessionId('hidden'))
+      vi.spyOn(registry, 'archivedSessionIds', 'get').mockReturnValue([hidden.id])
+      const caller = await liveAgent(ctx, ctx.sessions.create(SessionId('caller')), 'idle')
+      const isolated = await liveAgent(ctx.isolate('credentials'), ctx.sessions.create(SessionId('isolated')), 'idle')
+      const child = childOf(ctx, 'child', hidden.id)
+      await liveAgent(ctx, hidden, 'idle')
+      await liveAgent(ctx, child, 'running')
+      await liveAgent(ctx, childOf(ctx, 'nested', child.id), 'running')
+      const fork = await liveAgent(ctx, ctx.sessions.create(SessionId('fork'), { meta: { parentSession: hidden.id } }), 'idle')
+      expect(ctx.subagents.listLiveAgents(caller, signal).map(row => row.id)).toEqual([caller.id, fork.id])
+      expect(() => ctx.subagents.listLiveAgents(isolated, signal)).toThrow('live caller')
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('reports running descendants by durable lineage at any depth, with their labels, but never forks', async () => {
     const ctx = await harness()
     const parent = ctx.sessions.create(SessionId('parent'))

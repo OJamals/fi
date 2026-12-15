@@ -21,6 +21,14 @@
   cursor: pointer;
 }
 .header:hover { color: var(--dsw-alias-label-secondary); }
+.continuation {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+  color: var(--dsw-alias-label-tertiary);
+  font: var(--dsw-font-xxs-12);
+}
 .icon { display: inline-flex; flex: none; color: inherit; }
 .title { flex: none; font-size: var(--dsh-content-font-size, 14px); }
 .time { flex: none; margin-left: auto; color: inherit; font: var(--dsw-font-xxs-12); }

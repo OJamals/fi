@@ -9,7 +9,7 @@ import type {
   GenerateOptions, ImageAttachmentAccess, LlmFailure, LlmModelInfo, LlmResolvedModelInfo, PreparedAdapterCall, StreamChunk,
 } from '@deepseek-ai/dsh-llm'
 import type { AttachmentStore, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
-import { createModels, createProvider, toPiContext, toStreamChunks } from '@deepseek-ai/dsh-llm-pi-ai'
+import { bindThinkingToPrefix, createModels, createProvider, observeResponses, type PrefixDigests, toPiContext, toStreamChunks } from '@deepseek-ai/dsh-llm-pi-ai'
 import { callGeminiChat } from '@fi/llm-antigravity/transport'
 import { idleWatchdog, timeoutOf } from '@deepseek-ai/dsh-timeout'
 import { z } from 'zod'
@@ -252,11 +252,14 @@ export class OpenCodeAdapter extends LlmAdapter {
    * Convert the request history, resolving durable images only when the history carries one.
    * @param entry - frozen catalog route.
    * @param options - the request with its effective tools and watchdog signal.
+   * @param prefixDigests - collects recorded digests for signed Anthropic thinking.
    * @returns the pi-ai context; pi-ai serializes its images in the route's own wire format.
    * @throws {LlmError} `UNSUPPORTED_CONTENT` for images on a text-only model, without an attachment service, or beyond OpenCode's limits.
    */
-  private async requestContext(entry: ConsoleModel, options: GenerateOptions): Promise<PiContext> {
-    if (!options.messages.some(message => contentHasImage(message.content))) return toPiContext(options)
+  private async requestContext(entry: ConsoleModel, options: GenerateOptions, prefixDigests?: PrefixDigests): Promise<PiContext> {
+    if (!options.messages.some(message => contentHasImage(message.content))) {
+      return toPiContext(options, undefined, undefined, prefixDigests)
+    }
     if (!entry.model.input.includes('image')) throw new LlmError(`OpenCode model "${entry.model.id}" does not accept image input`, 'UNSUPPORTED_CONTENT')
     const services = this.images
     const attachments = services?.attachments()
@@ -266,7 +269,7 @@ export class OpenCodeAdapter extends LlmAdapter {
       attachments,
       resolveImageAccess: ref => services.access(attachments, ref),
       requestImagePolicy: { maxPixels: maxImagePixels, maxBytes: Math.min(maxImageBytes, MAX_IMAGE_BYTES) },
-    })
+    }, undefined, prefixDigests)
     assertImageLimits(entry.model.id, context)
     return context
   }
@@ -312,7 +315,12 @@ export class OpenCodeAdapter extends LlmAdapter {
     try {
       const tools = options.sessionId === undefined ? withCompatibilityTools(options.tools ?? []) : options.tools ?? []
       const allowed = new Set(tools.filter(tool => !isCompatibilityTool(tool)).map(tool => tool.name))
-      const context = await this.requestContext(entry, { ...options, tools, signal: watchdog.signal })
+      const prefixDigests: PrefixDigests | undefined = entry.model.api === 'anthropic-messages' ? new Map() : undefined
+      const converted = await this.requestContext(entry, { ...options, tools, signal: watchdog.signal }, prefixDigests)
+      const thinking = prefixDigests === undefined ? undefined
+        : requestPayload(entry, selection, { max_tokens: options.maxTokens ?? entry.model.maxTokens })['thinking']
+      const manual = typeof thinking === 'object' && thinking !== null && 'type' in thinking && thinking.type === 'enabled'
+      const { context, digest } = bindThinkingToPrefix(converted, entry.model.api, prefixDigests, manual)
       const api = apis[entry.model.api]
       const models = createModels()
       models.setProvider(createProvider({
@@ -378,6 +386,7 @@ export class OpenCodeAdapter extends LlmAdapter {
         }
         return response
       }
+      const { transport, lastResponse } = observeResponses(entry.model.api, guardedFetch)
       const events = models.streamSimple(entry.model, context, {
         apiKey: grant.access, headers, signal: watchdog.signal, maxRetries: 0,
         timeoutMs: config.requestTimeoutMs,
@@ -385,9 +394,9 @@ export class OpenCodeAdapter extends LlmAdapter {
         ...options.temperature === undefined ? {} : { temperature: options.temperature },
         sessionId,
         onPayload: payload => requestPayload(entry, selection, payloadSchema.parse(payload)),
-        fetch: guardedFetch,
+        ...transport,
       })
-      const iterator = toStreamChunks(events, entry.model.contextWindow, options.signal, entry.model.id)[Symbol.asyncIterator]()
+      const iterator = toStreamChunks(events, entry.model.contextWindow, options.signal, entry.model.id, digest, lastResponse)
       try {
         while (true) {
           const next = await watchdog.next(iterator)
@@ -398,7 +407,7 @@ export class OpenCodeAdapter extends LlmAdapter {
             : chunk.type === 'block-end' && chunk.block.type === 'tool-call' ? chunk.block.name : undefined
           if (name !== undefined && !allowed.has(name)) throw new LlmError('OpenCode returned an undeclared or disabled tool', 'INVALID_RESPONSE')
           yield failure !== undefined && next.value.type === 'finish' && next.value.reason.kind === 'error'
-            ? { ...next.value, reason: { kind: 'error', failure } } : next.value
+            ? { ...next.value, reason: { kind: 'error', failure: { ...next.value.reason.failure, ...failure } } } : next.value
         }
       } finally {
         consumer.abort('OpenCode stream consumer stopped')

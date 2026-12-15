@@ -11,7 +11,7 @@ import SessionStore, { SessionId, SessionSeq, type SessionEvent, type SurfaceInt
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import AgentRegistry, { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop, { turnBoundaryProjectionDefinition } from '@deepseek-ai/dsh-agent-loop'
-import { FileSystem, FsTargetKey, FsVersion } from '@deepseek-ai/dsh-fs'
+import { FileSystem, FsError, FsTargetKey, FsVersion } from '@deepseek-ai/dsh-fs'
 import type {
   FsDirEntry,
   FsEditOutcome,
@@ -92,6 +92,10 @@ async function write(path: string, content: string): Promise<void> {
 }
 
 class RecordingFileSystem extends FileSystem {
+  override async patchText(): Promise<never> { throw new FsError('patch unsupported by test provider', 'FS_IO_ERROR') }
+  override async deleteFile(): Promise<never> { throw new FsError('delete unsupported by test provider', 'FS_IO_ERROR') }
+  override async moveFile(): Promise<never> { throw new FsError('move unsupported by test provider', 'FS_IO_ERROR') }
+
   override watch(): never { throw new Error('Fixture does not support watching') }
   entries = new Map<string, { type: FsInfo['type']; content?: string; version?: FsVersion }>()
   missingOnResolve = new Set<string>()
@@ -225,7 +229,7 @@ async function mountFileToolsAndAgentInstructions(ctx: Context, config: AgentIns
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
   await ctx.plugin(LocalFileSystem, { cwd: '/' })
-  await ctx.plugin(ToolFs)
+  await ctx.plugin(ToolFs, { applyPatch: true })
   return mountAgentInstructionsPlugin(ctx, config)
 }
 
@@ -4543,6 +4547,32 @@ describe('workspace context inbox synchronization', () => {
       expect(agent.inbox.nextStep).toHaveLength(1)
       expect(agent.inbox.nextStep[0]?.id).toBe(desired.id)
     } finally {
+      await rm(root, { recursive: true, force: true })
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it('discovers nested instructions for every directory modified by a patch', async () => {
+    const root = await tempRepo()
+    const home = await tempRepo()
+    const ctx = new Context()
+    try {
+      await mkdir(join(root, '.git'), { recursive: true })
+      await write(join(root, 'a/AGENTS.md'), 'first directory')
+      await write(join(root, 'b/AGENTS.md'), 'second directory')
+      await mountFileToolsAndAgentInstructions(ctx, { dshHome: home, maxBytes: 65536 })
+      const agent = await stubAgent(root)
+      const result = await ctx.tools.execute({
+        signal: testToolSignal, callId: ToolCallId('patch-touch'), name: 'apply_patch', agent,
+        arguments: { input: '*** Begin Patch\n*** Add File: a/file\n+first\n*** Add File: b/file\n+second\n*** End Patch' },
+      })
+      expect(result.isError).toBe(false)
+      await syncAgentInstructions(ctx, agent)
+      const text = blocksText(agent.inbox.nextStep[0]?.content)
+      expect(text).toContain('first directory')
+      expect(text).toContain('second directory')
+    } finally {
+      await ctx.fiber.dispose()
       await rm(root, { recursive: true, force: true })
       await rm(home, { recursive: true, force: true })
     }

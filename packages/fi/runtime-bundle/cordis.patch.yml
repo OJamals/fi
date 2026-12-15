@@ -37,7 +37,6 @@
       cursor: fi-subscriptions/cursor
       kiro: fi-subscriptions/kiro
       cline: fi-subscriptions/cline
-      gemini-cli: fi-subscriptions/gemini-cli
 
 - insert:
     - id: fi-antigravity

@@ -98,7 +98,7 @@ describe('the bundle layer', () => {
     })
   })
 
-  it('disables DeepSeek accounts and leaves the mounted API-key route opt-in', () => {
+  it('disables DeepSeek accounts and requires a profile opt-in for the legacy API-key route', () => {
     type PatchLayer = Parameters<typeof composeEntries>[0][number]
     const base = parse(
       readFileSync(new URL('../../../bundle/base/cordis.patch.yml', import.meta.url), 'utf8'),
@@ -115,14 +115,11 @@ describe('the bundle layer', () => {
     for (const id of ['ui-settings-account', 'account-controller', 'deepseek-account', 'llm-deepseek-account']) {
       expect(effective.find(entry => entry.id === id)).toMatchObject({ disabled: true })
     }
-    // fi is model-universal: the DeepSeek account gate is off, but a user-supplied API key still
-    // makes DeepSeek an ordinary provider on the Models page.
-    expect(effective.find(entry => entry.id === 'llm-deepseek')?.disabled).not.toBe(true)
-    expect(effective.find(entry => entry.id === 'llm-deepseek')?.config).toEqual({ enabled: false })
+    expect(effective.find(entry => entry.id === 'llm-deepseek')).toMatchObject({ disabled: true })
     const optedIn = composeEntries([base, webApp, runtime, layer, [
-      { id: 'llm-deepseek', config: { enabled: true } },
+      { id: 'llm-deepseek', disabled: false },
     ]])
-    expect(optedIn.find(entry => entry.id === 'llm-deepseek')?.config).toEqual({ enabled: true })
+    expect(optedIn.find(entry => entry.id === 'llm-deepseek')).toMatchObject({ disabled: false })
   })
 
   it('declares that patch through the manifest field the profile composer reads', () => {

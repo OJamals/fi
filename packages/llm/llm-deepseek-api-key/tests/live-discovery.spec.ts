@@ -102,3 +102,22 @@ it('passes caller cancellation to the request', async () => {
   vi.stubGlobal('fetch', fetcher)
   await expect(discoverDeepSeekModels('https://api.deepseek.com', 'key', limits, abort.signal)).rejects.toMatchObject({ name: 'AbortError' })
 })
+
+it('refreshes the enabled saved route without replacing a configured model or publishing duplicate IDs', async () => {
+  vi.stubEnv('DEEPSEEK_API_KEY', 'stored-key')
+  const fetcher = vi.fn<typeof fetch>(() => Promise.resolve(Response.json({ data: [
+    { id: 'saved', name: 'Replacement' }, { id: 'extra', context_window: 65536 }, { id: 'extra' },
+  ] })))
+  vi.stubGlobal('fetch', fetcher)
+  const ctx = new Context()
+  try {
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(ApiKey, { models: [{ id: 'saved', name: 'Original' }] })
+    const changed = vi.fn()
+    await ctx.parallel('llm/refresh-models', new AbortController().signal, changed)
+    await ctx.parallel('llm/refresh-models', new AbortController().signal, changed)
+    expect(changed).toHaveBeenCalledOnce()
+    expect((await ctx.llm.listModels('deepseek-official')).map(m => m.name)).toEqual(['Original', 'extra'])
+    expect((await ctx.llm.resolveModelInfo('deepseek-official', 'extra')).context?.contextWindow).toBe(65536)
+  } finally { await ctx.fiber.dispose() }
+})

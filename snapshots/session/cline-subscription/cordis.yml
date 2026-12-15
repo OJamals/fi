@@ -9,7 +9,5 @@
   name: '@fi/llm-subscriptions'
   config:
     defaultContextWindow: 128000
-    geminiClientId: ''
-    geminiClientSecret: ''
     providers:
       cline: {}

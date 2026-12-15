@@ -10,7 +10,7 @@ vi.mock('../src/native/cursor-api.ts', async importOriginal => ({
 
 it('closes a connection that resolves after disposal and waits for its stream to close', async () => {
   const { CursorTurns } = await import('../src/native/cursor-turns.ts')
-  const opening = Promise.withResolvers<CursorConnection>()
+  const opening = Promise.withResolvers<Pick<CursorConnection, 'status' | 'close' | 'closed'>>()
   connect.mockReturnValue(opening.promise)
   const close = vi.fn()
   const closed = Promise.withResolvers<undefined>()
@@ -22,7 +22,7 @@ it('closes a connection that resolves after disposal and waits for its stream to
   })
   const rejected = expect(call).rejects.toThrow('Cursor adapter is disposed')
   const disposing = transport.dispose()
-  opening.resolve({ status: 200, close, closed: closed.promise } as unknown as CursorConnection)
+  opening.resolve({ status: 200, close, closed: closed.promise })
   // Disposal waits for the adopted connection to finish closing.
   let settled = false
   void disposing.then(() => { settled = true })

@@ -23,6 +23,7 @@ import { registerServerContext } from './server-context.ts'
 // Side-effect type import: declaration-merges `ctx.tools` onto Context.
 import type {} from '@deepseek-ai/dsh-tools'
 
+export { checkMcpServer } from './connection.ts'
 export { createMcpToolDefinition } from './tools.ts'
 export type { McpResult, McpToolDefinitionOptions } from './tools.ts'
 export type { ReconnectConfig, ResolvedReconnectPolicy } from './connection.ts'
@@ -74,6 +75,10 @@ export interface StdioConfig {
   maxInstructionBytes?: number
   /** Automatic reconnect policy after a lost connection; omission uses the defaults. */
   reconnect?: ReconnectConfig
+  /** Defer individual tool schemas until the agent explicitly loads them. */
+  toolLoading?: 'eager' | 'on-demand'
+  /** Maximum characters in each on-demand tool description. */
+  catalogDescriptionMaxLength?: number
 }
 
 /** Config for connecting to an MCP server over Streamable HTTP (SSE). */
@@ -98,6 +103,10 @@ export interface StreamableHttpConfig {
   maxInstructionBytes?: number
   /** Automatic reconnect policy after a lost connection; omission uses the defaults. */
   reconnect?: ReconnectConfig
+  /** Defer individual tool schemas until the agent explicitly loads them. */
+  toolLoading?: 'eager' | 'on-demand'
+  /** Maximum characters in each on-demand tool description. */
+  catalogDescriptionMaxLength?: number
 }
 
 /** Configuration for one stdio or Streamable HTTP MCP server. */
@@ -116,28 +125,39 @@ const Reconnect: z<ReconnectConfig> = z.object({
   maxAttempts: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(RECONNECT_DEFAULTS.maxAttempts),
 })
 
+const serverName = z.string().required().pattern(SERVER_NAME_PATTERN)
+const toolCallTimeoutMs = z.number().default(DEFAULT_TOOL_CALL_TIMEOUT_MS)
+const failOnStartupError = z.boolean().default(false)
+const maxInstructionBytes = z.number().step(1).min(1).default(DEFAULT_MAX_INSTRUCTION_BYTES)
+const toolLoading = z.union(['eager', 'on-demand']).default('eager')
+const catalogDescriptionMaxLength = z.natural().min(4).default(160)
+
 export const Config = z.union([
   z.object({
     transport: z.const('stdio'),
-    serverName: z.string().required().pattern(SERVER_NAME_PATTERN),
+    serverName,
     command: z.string().required(),
     args: z.array(String).default([]),
     env: z.dict(String).default({}),
     cwd: z.string().default(''),
-    toolCallTimeoutMs: z.number().default(DEFAULT_TOOL_CALL_TIMEOUT_MS),
-    failOnStartupError: z.boolean().default(false),
-    maxInstructionBytes: z.number().step(1).min(1).default(DEFAULT_MAX_INSTRUCTION_BYTES),
+    toolCallTimeoutMs,
+    failOnStartupError,
+    maxInstructionBytes,
     reconnect: Reconnect,
+    toolLoading,
+    catalogDescriptionMaxLength,
   }),
   z.object({
     transport: z.const('streamable-http'),
-    serverName: z.string().required().pattern(SERVER_NAME_PATTERN),
+    serverName,
     url: z.string().required(),
     headers: z.dict(String).default({}),
-    toolCallTimeoutMs: z.number().default(DEFAULT_TOOL_CALL_TIMEOUT_MS),
-    failOnStartupError: z.boolean().default(false),
-    maxInstructionBytes: z.number().step(1).min(1).default(DEFAULT_MAX_INSTRUCTION_BYTES),
+    toolCallTimeoutMs,
+    failOnStartupError,
+    maxInstructionBytes,
     reconnect: Reconnect,
+    toolLoading,
+    catalogDescriptionMaxLength,
   }),
 ]) as z<ConfigInput, Config>
 

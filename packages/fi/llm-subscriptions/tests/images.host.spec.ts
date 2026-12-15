@@ -14,7 +14,7 @@ import { SubscriptionAdapter } from '../src/adapter.ts'
 import type { SubscriptionAttachments, SubscriptionImageAccess } from '../src/adapter.ts'
 import { catalogModels } from '../src/catalog.ts'
 import { callCopilot } from '../src/copilot.ts'
-import { checkImageSet, checkRequestImages, inlineParts, omitUnsupportedImages, requestImageBudget, requestImageCount, requestImageRebudget, unsupportedImageText } from '../src/images.ts'
+import { checkImageSet, checkRequestImages, inlineParts, omitUnsupportedImages, requestImageBudget, requestImageCount, unsupportedImageText } from '../src/images.ts'
 import { cursorRequest } from '../src/native/cursor-api.ts'
 import { kiroRequest } from '../src/native/kiro-api.ts'
 import { bytes, decodeProto, nested, str } from '../src/native/subscription-protobuf.ts'
@@ -32,10 +32,6 @@ const options: SubscriptionOptions = {
   defaultContextWindow: 32768,
   defaultMaxTokens: 1024,
   kiroRegion: 'us-east-1',
-  geminiProjectId: '',
-  geminiClientId: 'client',
-  geminiClientSecret: 'secret',
-  geminiCallbackPort: 45289,
 }
 const grantOf = (provider: SubscriptionGrant['provider'], extra: Partial<SubscriptionGrant> = {}): SubscriptionGrant => ({
   provider, accessToken: `${provider}-token`, refreshToken: '', expiresAt: '2099-01-01T00:00:00.000Z', ...extra,
@@ -84,8 +80,6 @@ const copilotModels = { data: [
   { id: 'gpt-4.1', capabilities: { type: 'chat' } },
   { id: 'unstated', capabilities: { type: 'chat' } },
 ] }
-const geminiReply = () => new Response(`data: ${JSON.stringify({ response: { candidates: [{ content: { parts: [{ text: 'SEEN' }] }, finishReason: 'STOP' }] } })}\n\n`,
-  { headers: { 'content-type': 'text/event-stream' } })
 const failure = (chunks: StreamChunk[]) => {
   const last = chunks.at(-1)
   return last?.type === 'finish' && last.reason.kind === 'error' ? last.reason.failure.message : undefined
@@ -106,9 +100,7 @@ it('splits inline image parts and enforces each upstream media type and size rul
   expect(() => inlineParts('cursor', [{ type: 'file', file: {} }])).toThrow('Cursor accepts text and inline image content only')
   expect(() => inlineParts('copilot', [{ type: 'image_url', image_url: { url: 'https://example.test/a.png' } }]))
     .toThrow('Copilot accepts inline base64 images only')
-  expect(() => inlineParts('gemini-cli', [url('image/gif')])).toThrow('Gemini CLI does not support image/gif images')
   expect(() => inlineParts('cursor', [url('image/heic')])).toThrow('Cursor does not support image/heic images')
-  expect(inlineParts('gemini-cli', [url('image/heic')])).toHaveLength(1)
   const oversized = 'A'.repeat(Math.ceil((20 * MIB + 1) / 3) * 4)
   expect(() => inlineParts('kiro', [url('image/png', oversized)])).toThrow(`Kiro image exceeds the ${20 * MIB}-byte limit`)
 
@@ -120,7 +112,6 @@ it('splits inline image parts and enforces each upstream media type and size rul
   expect(() => { checkImageSet('kiro', many(50)) }).not.toThrow()
 
   expect(requestImageBudget('cursor')).toBe(Math.floor(16 * MIB / 3) * 4)
-  expect(requestImageBudget('gemini-cli')).toBe(20 * MIB - 4096)
   expect(requestImageBudget('kiro')).toBeUndefined()
   expect(requestImageBudget('copilot')).toBeUndefined()
   expect(requestImageBudget('cline')).toBeUndefined()
@@ -129,7 +120,7 @@ it('splits inline image parts and enforces each upstream media type and size rul
   expect(requestImageCount('cline')).toBeUndefined()
 })
 
-it('checks only the image parts of a forwarded request, and bounds the Code Assist request', () => {
+it('checks only the image parts of a forwarded request', () => {
   expect(checkRequestImages('copilot', {})).toBe(false)
   expect(checkRequestImages('copilot', { messages: [
     { role: 'user', content: 'hi' },
@@ -137,10 +128,6 @@ it('checks only the image parts of a forwarded request, and bounds the Code Assi
   ] })).toBe(false)
   expect(checkRequestImages('copilot', { messages: [{ role: 'user', content: [{ type: 'text', text: 'x' }, url('image/webp')] }] })).toBe(true)
   expect(() => checkRequestImages('copilot', { messages: [{ role: 'user', content: [{ type: 'image_url' }] }] })).toThrow()
-  const long = { type: 'text', text: 'x'.repeat(20 * MIB) }
-  expect(checkRequestImages('gemini-cli', { messages: [{ role: 'user', content: [long] }] })).toBe(false)
-  expect(() => checkRequestImages('gemini-cli', { messages: [{ role: 'user', content: [url('image/png'), long] }] }))
-    .toThrow(`Gemini CLI inline images exceed the ${20 * MIB}-byte request limit`)
 })
 
 it('sends Cursor images as selected_images, numbering them in a transcript', () => {
@@ -232,7 +219,6 @@ it('advertises image input per model and leaves catalog-dependent routes unknown
   expect((await copilot.resolveModel('copilot', 'gpt-4.1')).inputModalities).toBeUndefined()
   expect((await copilot.resolveModel('kiro', 'auto')).inputModalities).toBeUndefined()
   expect((await copilot.resolveModel('cursor', 'composer')).inputModalities).toEqual(['text', 'image'])
-  expect((await copilot.resolveModel('gemini-cli', 'gemini-test')).inputModalities).toEqual(['text', 'image'])
   expect((await copilot.resolveModel('cline', 'cline-free/a')).inputModalities).toEqual(['text'])
 })
 
@@ -253,60 +239,22 @@ it('streams a Copilot image with its handle text and refuses images the route ca
   await expect(run(adapterFor(grant, access(undefined)), 'gpt-4.1')).rejects.toMatchObject({ code: 'UNSUPPORTED_CONTENT' })
 })
 
-it('applies the Code Assist image types and request bound before relaying', async () => {
-  const seen = script(request => request.url.endsWith('retrieveUserQuota') ? Response.json({ buckets: [{ modelId: 'gemini-test' }] }) : geminiReply())
-  const grant = grantOf('gemini-cli', { subscriptionAuth: { projectId: 'test-project' } })
-  const run = (attachments: SubscriptionAttachments) =>
-    collect(adapterFor(grant, access(attachments)).stream({ provider: 'gemini-cli', model: 'gemini-test', messages: imageMessages }))
-  expect(await run(store())).toContainEqual(expect.objectContaining({ type: 'text-delta', text: 'SEEN' }))
-  const relayed = seen.find(request => request.url.includes('streamGenerateContent'))
-  expect(JSON.stringify(await relayed?.json())).toContain(`"inlineData":{"mimeType":"image/png","data":"${PIXEL}"}`)
-  // A request image Code Assist does not accept becomes text instead of failing every later turn.
-  expect(await run(store('image/gif'))).toContainEqual(expect.objectContaining({ type: 'text-delta', text: 'SEEN' }))
-  const omitted = JSON.stringify(await seen.filter(request => request.url.includes('streamGenerateContent'))[1]?.json())
-  expect(omitted).toContain('[image omitted: image/gif is not supported by Gemini CLI]')
-  expect(omitted).not.toContain('inlineData')
-  // Retained images past the request bound ask the runtime to offload the oldest instead of failing upstream.
-  await expect(run(store('image/png', 16 * MIB))).rejects.toMatchObject({ code: 'IMAGE_OFFLOAD_REQUIRED' })
-  expect(seen.filter(request => request.url.includes('streamGenerateContent'))).toHaveLength(2)
-})
-
-it('counts request text in the Code Assist image offload decision', async () => {
-  const seen = script(request => request.url.endsWith('retrieveUserQuota') ? Response.json({ buckets: [{ modelId: 'gemini-test' }] }) : geminiReply())
-  const grant = grantOf('gemini-cli', { subscriptionAuth: { projectId: 'test-project' } })
-  const run = (text: string) => collect(adapterFor(grant, access(store())).stream({ provider: 'gemini-cli', model: 'gemini-test', messages: [
-    { role: 'user', content: [{ type: 'text', text }, { type: 'image', attachment: ref }] },
-  ] }))
-  expect(await run('x'.repeat(19 * MIB))).toContainEqual(expect.objectContaining({ type: 'text-delta', text: 'SEEN' }))
-  await expect(run('x'.repeat(20 * MIB - 32 * 1024))).rejects.toMatchObject({ code: 'IMAGE_OFFLOAD_REQUIRED', failure: { offloadImages: 1 } })
-  expect(seen.filter(request => request.url.includes('streamGenerateContent'))).toHaveLength(1)
-})
-
-it('replaces only unsupported request images with text and measures only size-bounded routes', () => {
-  expect(unsupportedImageText('gemini-cli', 'image/gif')).toBe('[image omitted: image/gif is not supported by Gemini CLI]')
+it('replaces only unsupported request images with text', () => {
+  expect(unsupportedImageText('cursor', 'image/heic')).toBe('[image omitted: image/heic is not supported by Cursor]')
   const image = (mimeType: string) => ({ type: 'image' as const, data: 'AAAA', mimeType })
   const context = { systemPrompt: 'sys', messages: [
     { role: 'user' as const, content: 'plain', timestamp: 0 },
-    { role: 'user' as const, content: [{ type: 'text' as const, text: 'a' }, image('image/GIF'), image('image/png')], timestamp: 0 },
+    { role: 'user' as const, content: [{ type: 'text' as const, text: 'a' }, image('image/HEIC'), image('image/png')], timestamp: 0 },
     { role: 'toolResult' as const, toolCallId: 'call_1', toolName: 'shot', isError: false, content: [image('image/heic')], timestamp: 0 },
   ] }
   expect(omitUnsupportedImages('cline', context as never)).toBe(context)
-  expect(omitUnsupportedImages('gemini-cli', context as never).messages.map(message => message.content)).toEqual([
+  expect(omitUnsupportedImages('cursor', context as never).messages.map(message => message.content)).toEqual([
     'plain',
-    [{ type: 'text', text: 'a' }, { type: 'text', text: '[image omitted: image/GIF is not supported by Gemini CLI]' }, image('image/png')],
-    [image('image/heic')],
+    [{ type: 'text', text: 'a' }, { type: 'text', text: '[image omitted: image/HEIC is not supported by Cursor]' }, image('image/png')],
+    [{ type: 'text', text: '[image omitted: image/heic is not supported by Cursor]' }],
   ])
   expect(omitUnsupportedImages('kiro', context as never).messages[2]?.content)
     .toEqual([{ type: 'text', text: '[image omitted: image/heic is not supported by Kiro]' }])
-  const huge = { messages: [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'x'.repeat(20 * MIB) }, image('image/png')], timestamp: 0 }] }
-  expect(requestImageRebudget('cline', huge as never)).toBeUndefined()
-  expect(requestImageRebudget('cursor', huge as never)).toBeUndefined()
-  expect(requestImageRebudget('gemini-cli', { messages: [{ role: 'user', content: 'x'.repeat(20 * MIB), timestamp: 0 }] } as never)).toBeUndefined()
-  expect(requestImageRebudget('gemini-cli', context as never)).toBeUndefined()
-  expect(requestImageRebudget('gemini-cli', huge as never)).toBe(0)
-  const big = { messages: [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'look' }, { ...image('image/png'), data: 'A'.repeat(20 * MIB) }], timestamp: 0 }] }
-  expect(requestImageRebudget('gemini-cli', big as never))
-    .toBe(20 * MIB - 4096 - 64 * 1024 - (Buffer.byteLength(JSON.stringify(big)) - 20 * MIB))
 })
 
 it('answers a genuine image limit violation with a readable 400 instead of relaying it', async () => {
@@ -328,17 +276,16 @@ it('resolves images through the mounted attachment and filesystem services', asy
   await ctx.plugin(LlmRuntime)
   ctx.provide('attachments', store() as never)
   ctx.provide('fs', { processPathFromHostPath: (path: string) => path.replace('/host/', '/sandbox/') } as never)
-  const grant = grantOf('gemini-cli', { subscriptionAuth: { projectId: 'test-project' } })
-  await ctx.credentials.modifyRecord(credentialKey('fi-subscriptions', 'gemini-cli'), async () => ({ kind: 'grant', payload: grant }))
-  const seen = script(request => request.url.endsWith('retrieveUserQuota') ? Response.json({ buckets: [{ modelId: 'gemini-test' }] }) : geminiReply())
-  await liveConfig(ctx, SubscriptionService, { ...options, providers: { 'gemini-cli': {} } }, 'fi-subscriptions')
-  expect(await ctx.llm.resolveModelInfo('gemini-cli', 'gemini-test')).toMatchObject({ inputModalities: ['text', 'image'] })
-  expect(await ctx.llm.discoverModels('fi-subscriptions', { provider: 'gemini-cli' }))
-    .toEqual([{ id: 'gemini-test', name: 'gemini-test', inputModalities: ['text', 'image'] }])
-  const chunks = await collect(ctx.llm.stream({ provider: 'gemini-cli', model: 'gemini-test', messages: imageMessages }))
+  const oauth = { type: 'oauth', access: 'token', refresh: 'github-token', expires: Date.now() + 3_600_000 }
+  await ctx.credentials.modifyRecord(credentialKey('llm-pi-ai', 'github-copilot'), async () => ({ kind: 'grant', payload: oauth }))
+  const seen = script(request => request.url.endsWith('/models') ? Response.json(copilotModels) : chat('SEEN'))
+  await liveConfig(ctx, SubscriptionService, { ...options, providers: { copilot: {} } }, 'fi-subscriptions')
+  expect(await ctx.llm.discoverModels('fi-subscriptions', { provider: 'copilot' }))
+    .toContainEqual(expect.objectContaining({ id: 'gpt-4.1', inputModalities: ['text', 'image'] }))
+  const chunks = await collect(ctx.llm.stream({ provider: 'copilot', model: 'gpt-4.1', messages: imageMessages }))
   expect(chunks).toContainEqual(expect.objectContaining({ type: 'text-delta', text: 'SEEN' }))
-  const relayed = JSON.stringify(await seen.find(request => request.url.includes('streamGenerateContent'))?.json())
-  expect(relayed).toContain('"mimeType":"image/png"')
+  const relayed = JSON.stringify(await seen.find(request => request.url.endsWith('/chat/completions'))?.json())
+  expect(relayed).toContain('data:image/png;base64,')
   expect(relayed).toContain('/sandbox/pixel.png')
 })
 

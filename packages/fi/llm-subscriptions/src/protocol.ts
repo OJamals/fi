@@ -1,8 +1,9 @@
 /** Native subscription grant validation and bounded HTTP operations. */
+import { APP_IDENTITY, userAgent } from '@deepseek-ai/dsh-llm'
 import { z } from 'zod'
 
 /** Providers served by the native subscription adapter. */
-export const providerIds = ['copilot', 'cursor', 'kiro', 'cline', 'gemini-cli'] as const
+export const providerIds = ['copilot', 'cursor', 'kiro', 'cline'] as const
 /** Provider identity used by authorization and inference. */
 export type SubscriptionId = (typeof providerIds)[number]
 /** Canonical stored subscription grant. */
@@ -18,7 +19,6 @@ export const grantSchema = z.object({
       profileArn: z.string().optional(),
       clientId: z.string().optional(),
       clientSecret: z.string().optional(),
-      projectId: z.string().optional(),
       apiBase: z.string().optional(),
     })
     .optional(),
@@ -43,14 +43,6 @@ export interface SubscriptionOptions {
   defaultMaxTokens: number
   /** AWS region for Kiro device authorization and inference. */
   kiroRegion: string
-  /** Optional entitled Google Cloud project id. */
-  geminiProjectId: string
-  /** Public installed-app Google OAuth client id. */
-  geminiClientId: string
-  /** Public installed-app Google OAuth client secret. */
-  geminiClientSecret: string
-  /** Loopback port for the state-checked Google OAuth callback. */
-  geminiCallbackPort: number
 }
 /** Context consumed by the auth2api native protocol translation, without a proxy server. */
 export interface NativeCallContext {
@@ -107,18 +99,6 @@ export type NativeRequest = z.infer<typeof nativeRequestSchema>
 export function withTimeoutSignal(ms: number, signal?: AbortSignal): AbortSignal {
   return AbortSignal.any([AbortSignal.timeout(ms), ...(signal ? [signal] : [])])
 }
-/**
- * Read a Retry-After header as a delay.
- * @param value - delta seconds or an HTTP date.
- * @param now - current epoch milliseconds.
- * @returns a positive delay in milliseconds, or undefined when absent or unusable.
- */
-export function retryAfterMs(value: string | null, now = Date.now()): number | undefined {
-  if (!value) return undefined
-  const seconds = Number(value)
-  const delay = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(value) - now
-  return Number.isFinite(delay) && delay > 0 ? Math.ceil(delay) : undefined
-}
 
 /**
  * Validate a Kiro region before constructing AWS hosts.
@@ -162,9 +142,9 @@ export function clineHeaders(token: string): Record<string, string> {
   return {
     authorization: `Bearer ${token}`,
     'content-type': 'application/json',
-    'user-agent': 'fi/0.2.0',
+    'user-agent': userAgent(),
     'x-client-type': 'fi',
-    'x-client-version': '0.2.0',
+    'x-client-version': APP_IDENTITY.version,
     'x-title': 'Fi',
   }
 }

@@ -74,6 +74,7 @@ The generator is built on one separation: extraction and emission are decoupled 
 | [`src/model.ts`](src/model.ts) | Compiler-independent model types |
 | [`src/emitter.ts`](src/emitter.ts) | `FaceModelEmitter`: Zod schema and declaration emission, Remote declarations |
 | [`src/workspace.ts`](src/workspace.ts) | `WorkspaceTypertGenerator`: discovery, generation, export and files validation |
+| [`src/decorators.ts`](src/decorators.ts) | Shared TypeScript decorator transform for tsdown and Vitest |
 | [`src/tsdown-plugin.ts`](src/tsdown-plugin.ts) | tsdown plugin face: decorator lowering and artifact emission |
 | [`src/cordis-catalog.ts`](src/cordis-catalog.ts) | Catalog projection used by the generated Cordis catalogs |
 

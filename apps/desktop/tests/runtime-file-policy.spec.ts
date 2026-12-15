@@ -29,6 +29,7 @@ it('omits development artifacts while preserving executable modules, assets and 
     '@koromix/koffi-win32-x64/win32_x64/koffi.lib',
     '@mixmark-io/domino/test/entities.html',
     '@mixmark-io/domino/.yarn/plugins/plugin.cjs', 'zod/src/v4/classic/tests/schema.test.ts',
+    '@opentelemetry/sdk-trace/build/esm/index.js', 'foo/node_modules/@opentelemetry/core/build/esnext/index.js',
     'gaxios/build/cjs/test/request.js', 'gaxios/build/esm/test/request.js', 'fast-uri/test/uri.js',
     '@deepseek-ai/libreoffice-kit-wasm/assets/soffice.data',
     '@deepseek-ai/libreoffice-kit-darwin-arm64/bin/libreoffice-kit',
@@ -39,6 +40,7 @@ it('omits development artifacts while preserving executable modules, assets and 
   const retained = [
     '@deepseek-ai/dsh/lib/profile-boot.js', '@deepseek-ai/dsh/lib/shared-chunk.js',
     '@deepseek-ai/dsh-desktop-host/lib/index.js',
+    '@opentelemetry/core/build/src/index.js', '@opentelemetry/api/dist/index.mjs', 'example/build/esm/index.js',
     'example/index.js', 'example/index.cjs', 'example/index.mjs', 'example/worker.js',
     'example/test/runtime-fixture.json', 'example/LICENSE.md', 'other/license.md', 'example/NOTICE.md',
     '@deepseek-ai/dsh-agent-preset/skills/example/SKILL.md', '@deepseek-ai/dsh-agent-preset/skills/example/references/packages.md',

@@ -9,12 +9,13 @@ import type {
   SaveImageAttachment,
   StoredImageAttachment,
 } from '@deepseek-ai/dsh-attachment'
-import LlmRuntime, { createToolResultMessage, createUserMessage, CONTEXT_WINDOW_EXCEEDED_CODE, LlmError, ReasoningEffortId, userAgent } from '@deepseek-ai/dsh-llm'
+import LlmRuntime, { createToolResultMessage, createUserMessage, offloadedImageText, requestImageHandleText, textOnlyImageText, CONTEXT_WINDOW_EXCEEDED_CODE, LlmError, ReasoningEffortId, userAgent } from '@deepseek-ai/dsh-llm'
 import * as LlmPiAi from '@deepseek-ai/dsh-llm-pi-ai'
 import { PiAiAdapter } from '@deepseek-ai/dsh-llm-pi-ai'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { getBuiltinModels } from '@earendil-works/pi-ai/providers/all'
 import { DEFAULT_MAX_REQUEST_IMAGE_BYTES, resolveProfiles } from '../src/config.ts'
+import { observeResponses } from '../src/response.ts'
 import { memoryAuth } from './auth-double.ts'
 import { assemble } from './assemble.ts'
 import { closeMockServers, mockServer, textEvents } from './mock-server.ts'
@@ -66,6 +67,28 @@ function adapterOf(
     auth: memoryAuth(),
   })
 }
+
+it('prices retained previews and text substitutions from the selected route without reading image bytes', () => {
+  const adapter = adapterOf({ gateway: {
+    api: 'openai-completions', baseURL: 'https://gateway.invalid', requestImageMaxDimension: 800,
+    models: [{ id: 'vision', input: ['text', 'image'] }, { id: 'text', input: ['text'] }],
+  } })
+  const ref = { ...IMAGE_REF, width: 1600, height: 1000 }
+  const image = { type: 'image', attachment: ref } as const
+  const images = [image, { ...image, offloaded: true }, image] as const
+  const handle = requestImageHandleText(ref, { width: 800, height: 500 })
+  const pricing = adapter.imageRequestPricing('gateway', 'vision')
+  expect(pricing?.target?.(ref)).toMatchObject({ width: 800, height: 500 })
+  expect(pricing?.priceImages(images)).toEqual([
+    { visualTokens: 1372, text: handle },
+    { visualTokens: 0, text: offloadedImageText(ref) },
+    { visualTokens: 1372, text: handle },
+  ])
+  expect(adapter.imageRequestPricing('gateway', 'text')?.priceImages(images)).toEqual(
+    images.map(() => ({ visualTokens: 0, text: textOnlyImageText(ref) })),
+  )
+  expect(adapter.imageRequestPricing('gateway', 'missing')).toBeUndefined()
+})
 
 beforeEach(() => {
   // Configuration carries only the reference; these mounts resolve it from
@@ -242,7 +265,7 @@ describe('PiAiAdapter provider routing', () => {
   })
 
   it('resolves attachment and filesystem services mounted after the adapter when dispatching an image', async () => {
-    const server = await mockServer([{ status: 401, body: JSON.stringify({ error: { message: 'expected mock failure' } }) }])
+    const server = await mockServer([{ status: 401, body: JSON.stringify({ error: { message: 'expected mock failure' } }) }, { events: textEvents }])
     const attachmentId = AttachmentId(`sha256:${'a'.repeat(64)}`)
     const ref: ImageAttachmentRef = {
       attachmentId,
@@ -310,11 +333,27 @@ describe('PiAiAdapter provider routing', () => {
     const ctx = new Context()
     await ctx.plugin(LlmRuntime)
     await ctx.plugin(LlmPiAi, {
-      providers: { openai: { apiKeyEnv: 'PI_TEST_KEY', baseURL: `${server.url}/v1` } },
+      providers: {
+        openai: { apiKeyEnv: 'PI_TEST_KEY', baseURL: `${server.url}/v1` },
+        gateway: {
+          api: 'openai-completions', apiKeyEnv: 'PI_TEST_KEY', baseURL: server.url,
+          models: [{ id: 'vision', input: ['text', 'image'] }],
+        },
+      },
     })
     await ctx.plugin(LateAttachmentStore)
     await ctx.plugin(MappedFileSystem)
+    const pricing = ctx.llm.imageRequestPricing('openai', 'gpt-4.1')
+    expect(pricing?.priceImages([{ type: 'image', attachment: ref }])[0]?.text).toContain(MODEL_IMAGE_PATH)
 
+    const overflow = await assemble(ctx, {
+      provider: 'openai', model: 'gpt-4.1',
+      messages: Array.from({ length: 51 }, () => createUserMessage({
+        content: [{ type: 'image', attachment: ref }], source: { kind: 'user' },
+      })),
+    })
+    expect(overflow.finish).toMatchObject({ kind: 'error', failure: { code: 'IMAGE_OFFLOAD_REQUIRED', offloadImages: 10 } })
+    expect(readImageRequest).not.toHaveBeenCalled()
     const result = await assemble(ctx, {
       provider: 'openai',
       model: 'gpt-4.1',
@@ -332,6 +371,15 @@ describe('PiAiAdapter provider routing', () => {
     }, expect.any(AbortSignal))
     expect(JSON.stringify(server.requests[0])).toContain(MODEL_IMAGE_PATH)
     expect(server.paths).toEqual(['/v1/responses'])
+
+    const panorama = { ...ref, width: 3000, height: 3 }
+    await assemble(ctx, {
+      provider: 'gateway', model: 'vision',
+      messages: [createUserMessage({ content: [{ type: 'image', attachment: panorama }], source: { kind: 'user' } })],
+    })
+    expect(readImageRequest).toHaveBeenLastCalledWith(panorama, {
+      width: 2000, height: 2, maxBytes: 1024 * 1024,
+    }, expect.any(AbortSignal))
   })
 
   it('forces one wire request for an SDK-retryable provider failure', async () => {
@@ -386,6 +434,83 @@ describe('PiAiAdapter provider routing', () => {
     const ctx = await harness(server.url)
     const result = await assemble(ctx, { model: 'deepseek-flash', messages: [] })
     expect(result.finish).toMatchObject({ kind: 'error', failure: { code } })
+    expect(server.paths).toEqual(['/chat/completions'])
+  })
+
+  it('classifies a gateway 500 that relays an upstream 401 as SERVER with the rendered message', async () => {
+    vi.stubEnv('PI_TEST_KEY', 'test-key')
+    // The Anthropic SDK renders the whole JSON body after the gateway's own status.
+    const body = JSON.stringify({
+      error: {
+        origin: 'upstream',
+        message: 'upstream returned an error response: User not found.',
+        type: 'upstream_error',
+        upstream: { provider: 'custom', status: 401, body: { error: { message: 'User not found.' } } },
+      },
+    })
+    const server = await mockServer([{ status: 500, body }])
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(LlmPiAi, {
+      providers: {
+        gateway: { apiKeyEnv: 'PI_TEST_KEY', api: 'anthropic-messages', baseURL: server.url, models: [{ id: 'gateway-model' }] },
+      },
+    })
+    const result = await assemble(ctx, { provider: 'gateway', model: 'gateway-model', messages: [] })
+    expect(result.finish).toEqual({ kind: 'error', failure: { message: `500 ${body}`, code: 'SERVER', status: 500 } })
+  })
+
+  it.each([
+    ['openai-completions', (error: string) => `500: ${error}`],
+    ['openai-responses', (error: string) => `gateway API error (500): ${error}`],
+  ] as const)('classifies a gateway 500 that relays an upstream 401 as SERVER on %s', async (api, rendered) => {
+    vi.stubEnv('PI_TEST_KEY', 'test-key')
+    const error = JSON.stringify({ message: 'upstream returned an error response: status 401', upstream: { status: 401 } })
+    const server = await mockServer([{ status: 500, body: `{"error":${error}}` }])
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(LlmPiAi, {
+      providers: { gateway: { apiKeyEnv: 'PI_TEST_KEY', api, baseURL: server.url, models: [{ id: 'gateway-model' }] } },
+    })
+    const result = await assemble(ctx, { provider: 'gateway', model: 'gateway-model', messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] })
+    expect(result.finish).toEqual({ kind: 'error', failure: { message: rendered(error), code: 'SERVER', status: 500 } })
+  })
+
+  it('drops the first response when an SDK resend fails before any headers arrive', async () => {
+    const send = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 400, headers: { 'request-id': 'first' } }))
+      .mockRejectedValueOnce(new Error('connection closed'))
+    const { transport, lastResponse } = observeResponses('anthropic-messages', send)
+    const response = await transport.fetch!('https://example.test/messages')
+    await transport.onResponse!({ status: response.status, headers: Object.fromEntries(response.headers) }, getBuiltinModels('anthropic')[0]!)
+    expect(lastResponse()).toEqual({ status: 400, headers: { 'request-id': 'first' } })
+    await expect(transport.fetch!('https://example.test/messages')).rejects.toThrow('connection closed')
+    expect(lastResponse()).toBeUndefined()
+  })
+
+  it('preserves custom transports on providers with a native response hook', async () => {
+    const send = vi.fn<typeof fetch>()
+    expect(observeResponses('google-generative-ai').transport).not.toHaveProperty('fetch')
+    const { transport, lastResponse } = observeResponses('google-generative-ai', send)
+    expect(transport.fetch).toBe(send)
+    expect(lastResponse()).toBeUndefined()
+    const response = { status: 503, headers: { 'retry-after': '10' } }
+    await transport.onResponse!(response, getBuiltinModels('google')[0]!)
+    expect(lastResponse()).toBe(response)
+  })
+
+  it('reports the retry delay and request identifier of a rate-limited response', async () => {
+    const server = await mockServer([{
+      status: 429,
+      headers: { 'retry-after': '7', 'x-request-id': 'req_limited' },
+      body: JSON.stringify({ error: { message: 'slow down' } }),
+    }])
+    const ctx = await harness(server.url)
+    const result = await assemble(ctx, { model: 'deepseek-flash', messages: [] })
+    expect(result.finish).toMatchObject({
+      kind: 'error',
+      failure: { code: 'RATE_LIMIT', status: 429, providerRetryAfterMs: 7000, requestId: 'req_limited' },
+    })
     expect(server.paths).toEqual(['/chat/completions'])
   })
 
@@ -682,9 +807,9 @@ describe('provider profile lifecycle', () => {
     expect(server.requests[1]).not.toHaveProperty('reasoning_effort')
   })
 
-  it('keeps the system role on a declared route whose gateway rejects the developer one', async () => {
+  it('uses the system role for a custom Completions gateway unless it opts into developer', async () => {
     vi.stubEnv('PI_TEST_KEY', 'test-key')
-    const server = await mockServer([{ events: textEvents }, { events: textEvents }])
+    const server = await mockServer(Array.from({ length: 3 }, () => ({ events: textEvents })))
     const ctx = new Context()
     await ctx.plugin(LlmRuntime)
     await ctx.plugin(LlmPiAi, {
@@ -694,10 +819,7 @@ describe('provider profile lifecycle', () => {
           api: 'openai-completions',
           baseURL: `${server.url}/v1`,
           models: [
-            // pi-ai sends the system prompt as `developer` to a reasoning
-            // model whenever its URL detection says the endpoint is OpenAI —
-            // which is what an unrecognized private URL resolves to. Most
-            // OpenAI-compatible gateways reject that role.
+            { id: 'acme-opt-in', reasoningEfforts: { off: null, high: 'high' }, compat: { supportsDeveloperRole: true } },
             { id: 'acme-think', reasoningEfforts: { off: null, high: 'high' }, compat: { supportsDeveloperRole: false } },
             { id: 'acme-guess', reasoningEfforts: { off: null, high: 'high' } },
           ],
@@ -717,9 +839,8 @@ describe('provider profile lifecycle', () => {
     }
 
     expect(await roles('acme-think')).toEqual(['system'])
-    // The switch is the only thing that changes it: the same route, same
-    // endpoint, same reasoning declaration still gets pi-ai's guess.
-    expect(await roles('acme-guess')).toEqual(['developer'])
+    expect(await roles('acme-guess')).toEqual(['system'])
+    expect(await roles('acme-opt-in')).toEqual(['developer'])
   })
 
   it('sends a declared off value as the effort parameter instead of omitting it', async () => {

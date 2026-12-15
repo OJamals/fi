@@ -16,13 +16,8 @@ import {
 } from './subscription-stream.ts'
 import { inlineParts } from '../images.ts'
 
-// Wire contract researched from decolua/9router; see research/third-party notices.
-// Request shape: the AWS CodeWhisperer streaming model in aws/amazon-q-developer-cli
-// (GenerateAssistantResponseInput, ConversationState, UserInputMessage, ToolResult,
-// ReasoningContentEvent, TokenUsage, MeteringEvent). Client identity: the Kiro desktop
-// update feed (release 1.4.62, 2026-10-28) and the AWS SDK for JS user-agent layout.
-// Not a traffic capture.
-const KIRO_VERSION = '1.4.62'
+// Kiro's stable macOS feed supplies the IDE version. The AWS service SDK versions are independent.
+const KIRO_VERSION = '1.7.25'
 const KIRO_STREAMING_SDK = '1.0.27'
 const KIRO_RUNTIME_SDK = '1.0.0'
 

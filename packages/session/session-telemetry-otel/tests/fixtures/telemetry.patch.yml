@@ -2,6 +2,10 @@
 # production telemetry row at its mock collector through the public env vars.
 - id: session-telemetry-otel
   disabled: false
+  config:
+    mode: !!js process.env.DSH_TELEMETRY_MODE
+    exporter:
+      url: !!js process.env.DSH_TELEMETRY_E2E_URL
 
 - id: headless-startup
   disabled: true

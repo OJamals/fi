@@ -11,7 +11,7 @@ import {
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
-    /** User preference sampled when a new Session receives delegation tools. */
+    /** Session model permissions and the live default child route. */
     subagentModelSelection: SubagentModelSelectionConfig
   }
 }
@@ -30,6 +30,8 @@ export interface Config {
   enabled: Volatile<boolean>
   /** Initial route list inherited when the user document does not override it. */
   allowedModels: Volatile<AllowedModelRoute[]>
+  /** Host default for new delegations without an explicit or configured route. */
+  defaultModel: Volatile<AllowedModelRoute | 'parent'>
 }
 
 /** Singleton settings owner read when delegation tools are composed for a Session. */
@@ -37,6 +39,7 @@ export class SubagentModelSelectionConfig extends Service {
   static Config = z.object({
     enabled: z.boolean().default(false).volatile(),
     allowedModels: z.array(AllowedModelRouteSchema).default([]).volatile(),
+    defaultModel: z.union([z.const('parent'), AllowedModelRouteSchema]).default('parent').volatile(),
   })
 
   constructor(ctx: Context, private config: Config) {
@@ -57,6 +60,14 @@ export class SubagentModelSelectionConfig extends Service {
     return { enabled, allowedModels: allowedModels.map(route => ({ ...route })) }
   }
 
+  /**
+   * Resolve the user's current default independently of the Session's model-selection permissions.
+   * @returns a detached route or undefined to inherit the parent route.
+   */
+  defaultRoute(): AllowedModelRoute | undefined {
+    const route = this.config.defaultModel.get()
+    return route === 'parent' ? undefined : { provider: route.provider, model: route.model }
+  }
 }
 
 export const name = 'subagent-model-selection-settings'

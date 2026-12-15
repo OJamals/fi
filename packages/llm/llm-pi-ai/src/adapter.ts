@@ -40,8 +40,12 @@ import type {
   ThinkingLevel,
   WebSocketFactory,
 } from '@earendil-works/pi-ai'
+import { estimateTextAndImageContentTokens } from '@earendil-works/pi-ai/utils/estimate'
 import {
   attributionHeaders,
+  offloadedImageText,
+  requestImageHandleText,
+  textOnlyImageText,
   contentHasImage,
   LlmAdapter,
   LlmError,
@@ -51,6 +55,7 @@ import {
 import type {
   GenerateOptions,
   ImageAttachmentAccess,
+  LlmImageRequestPricing,
   LlmModelInfo,
   LlmProviderInfo,
   LlmResolvedModelInfo,
@@ -61,11 +66,15 @@ import type {
 } from '@deepseek-ai/dsh-llm'
 import type { AttachmentStore, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { idleWatchdog, timeoutOf } from '@deepseek-ai/dsh-timeout'
+import { discoverModels, LISTABLE_PROTOCOLS } from './discovery.ts'
 import { cloneLiveModel } from './catalog.ts'
-import type { ResolvedPiAiProviderProfile } from './config.ts'
-import { toPiContext } from './context.ts'
+import { DEFAULT_INPUT, DEFAULT_REQUEST_IMAGE_MAX_DIMENSION, type ResolvedPiAiProviderProfile } from './config.ts'
+import { requestImageTarget, toPiContext, type PiImageRequestBudget } from './context.ts'
 import { createModels, getSupportedThinkingLevels } from './models.ts'
 import { toStreamChunks } from './stream.ts'
+import { observeResponses } from './response.ts'
+import { bindThinkingToPrefix } from './prefix-binding.ts'
+import type { PrefixDigests } from './prefix-binding.ts'
 
 /** One resolution's frozen view: the profiles and the collection built from them. */
 interface PiAiSnapshot {
@@ -73,6 +82,8 @@ interface PiAiSnapshot {
   profiles: ReadonlyMap<string, ResolvedPiAiProviderProfile>
   /** Providers for exactly those profiles; never mutated once published. */
   models: Models
+  /** Additional API models, keyed by the same profile generation. */
+  discovered: ReadonlyMap<string, ReadonlyMap<string, Model<Api>>>
 }
 
 /** Request facts safe to expose to provider-specific transport plugins. */
@@ -161,15 +172,9 @@ export interface PiAiAdapterOptions {
     request: PiAiRequestTransportContext,
   ) => Promise<PiAiRequestTransport | undefined>
   /**
-   * Resolve live model ids/names a full-catalog OAuth-subscription route
-   * currently advertises beyond its installed catalog. Called only for a
-   * route whose profile carries no nonempty `models` list and whose resolved auth is
-   * `OAuth` (checked with pi-ai's own `Models.getAuth`, never a raw
-   * credential read); the result augments, never replaces, the installed
-   * catalog. Absent means no route on this adapter instance is ever
-   * augmented. Failures are caught by the caller and treated as an empty
-   * list, so a listener need not guard its own network failures for this
-   * package's sake.
+   * Additional models available to the active OAuth subscription. The picker
+   * expands full catalogs only. Explicit discovery can also list models
+   * outside a saved selection. Missing or failed listeners add no models.
    */
   resolveLiveModels?: (request: PiAiLiveModelsContext) => Promise<readonly PiAiLiveModel[]>
   /** Resolve the optional durable attachment service at request time. */
@@ -181,6 +186,8 @@ export interface PiAiAdapterOptions {
    * conversion because its stored replay state is unusable by this build.
    */
   onReplayDegrade?: (detail: { provider: string; model: string; reason: string }) => void
+  /** Observe stale Anthropic thinking omitted for this request. */
+  onThinkingOmitted?: (detail: { provider: string; model: string; count: number }) => void
 }
 
 /** pi-ai's documented provider-request default. */
@@ -331,6 +338,16 @@ function authenticatedWebSocket(apiKey: string, delegate: WebSocketFactory): Web
   }
 }
 
+function imagePolicy(model: Model<Api>, profile: ResolvedPiAiProviderProfile): PiImageRequestBudget {
+  const limits = model.inputLimits?.images
+  return {
+    maxPixels: profile.requestImagePixelBudget,
+    maxWidth: profile.requestImageMaxDimension ?? limits?.resize?.maxWidth ?? DEFAULT_REQUEST_IMAGE_MAX_DIMENSION,
+    maxHeight: profile.requestImageMaxDimension ?? limits?.resize?.maxHeight ?? DEFAULT_REQUEST_IMAGE_MAX_DIMENSION,
+    maxBytes: Math.min(profile.requestImageMaxBytes, Math.floor((limits?.resize?.maxBytes ?? Infinity) / 4) * 3),
+  }
+}
+
 /**
  * pi-ai-backed multi-provider adapter. Each operation reads the current
  * profiles, so a configuration change reaches the next request without a
@@ -341,6 +358,29 @@ export class PiAiAdapter extends LlmAdapter {
 
   constructor(private readonly config: PiAiAdapterOptions) {
     super()
+  }
+
+  override imageRequestPricing(provider: string, model: string): LlmImageRequestPricing | undefined {
+    const snapshot = this.current()
+    const selected = snapshot.models.getModel(provider, model) ?? snapshot.discovered.get(provider)?.get(model)
+    if (!selected) return undefined
+    if (!selected.input.includes('image')) {
+      return { priceImages: images => images.map(({ attachment }) => ({ visualTokens: 0, text: textOnlyImageText(attachment) })) }
+    }
+    // The SDK estimates visual tokens by occurrence, independently of encoded image bytes.
+    const visualTokens = estimateTextAndImageContentTokens([{ type: 'image', mimeType: 'image/png', data: '' }])
+    const budget = imagePolicy(selected, this.profileOf(snapshot, provider))
+    return {
+      target: image => requestImageTarget(image, budget),
+      priceImages: (images) => {
+        const store = this.config.resolveAttachments?.()
+        return images.map(({ attachment, offloaded }) => {
+          const access = store && this.config.resolveImageAccess?.(store, attachment)
+          if (offloaded) return { visualTokens: 0, text: offloadedImageText(attachment, access) }
+          return { visualTokens, text: requestImageHandleText(attachment, requestImageTarget(attachment, budget), access) }
+        })
+      },
+    }
   }
 
   /**
@@ -356,7 +396,7 @@ export class PiAiAdapter extends LlmAdapter {
     for (const profile of profiles.values()) {
       if (profile.piProvider !== undefined) models.setProvider(profile.piProvider)
     }
-    this.snapshot = { profiles, models }
+    this.snapshot = { profiles, models, discovered: new Map() }
     return this.snapshot
   }
 
@@ -385,7 +425,7 @@ export class PiAiAdapter extends LlmAdapter {
     const failure = profile.modelErrors.get(model)
       ?? (profile.piProvider === undefined ? profile.catalogError : undefined)
     if (failure !== undefined) throw new LlmError(failure, 'INVALID_CONFIG')
-    const resolved = snapshot.models.getModel(provider, model)
+    const resolved = snapshot.models.getModel(provider, model) ?? snapshot.discovered.get(provider)?.get(model)
     if (resolved !== undefined) return resolved
     const live = await this.liveModelsFor(snapshot, provider, signal)
     const liveMatch = live.find(candidate => candidate.id === model)
@@ -411,7 +451,8 @@ export class PiAiAdapter extends LlmAdapter {
   ): Promise<readonly Model<Api>[]> {
     if (this.config.resolveLiveModels === undefined) return []
     const profile = snapshot.profiles.get(provider)
-    if (profile?.piProvider === undefined || (!includeUnselected && !profile.usesInstalledCatalog)) return []
+    if (profile?.piProvider === undefined || profile.apiKeyEnv !== undefined) return []
+    if (!includeUnselected && !profile.usesInstalledCatalog) return []
     const templates = snapshot.models.getModels(provider)
     if (templates.length === 0) return []
     if (snapshot.models.getProvider(provider)?.auth.oauth?.isSubscription !== true) return []
@@ -424,11 +465,11 @@ export class PiAiAdapter extends LlmAdapter {
       ...signal === undefined ? {} : { signal },
     }).catch(() => [] as readonly PiAiLiveModel[])
     const existing = new Set(templates.map(template => template.id))
-    const seen = new Set<string>()
+    for (const id of snapshot.discovered.get(provider)?.keys() ?? []) existing.add(id)
     const clones: Model<Api>[] = []
     for (const candidate of live) {
-      if (existing.has(candidate.id) || seen.has(candidate.id)) continue
-      seen.add(candidate.id)
+      if (existing.has(candidate.id)) continue
+      existing.add(candidate.id)
       clones.push(cloneLiveModel(candidate.id, candidate.name, templates))
     }
     return clones
@@ -436,7 +477,7 @@ export class PiAiAdapter extends LlmAdapter {
 
   /**
    * Live model ids/names this route currently advertises beyond its installed
-   * catalog, for the discovery module's "fetch available models" action. A
+   * catalog, for the discovery module's "fetch available models" action.
    * Discovery includes unselected models; picker and request resolution retain
    * the configured model selection.
    * @param provider - the configured route to check.
@@ -446,6 +487,66 @@ export class PiAiAdapter extends LlmAdapter {
   async liveModelIds(provider: string, signal?: AbortSignal): Promise<readonly PiAiLiveModel[]> {
     const live = await this.liveModelsFor(this.current(), provider, signal, true)
     return live.map(model => ({ id: model.id, name: model.name }))
+  }
+
+  /**
+   * Refresh configured API routes outside the request path. Keep explicit
+   * model metadata authoritative and isolate failures to their own route.
+   * @param signal - lifetime of this Host refresh pass.
+   * @param changed - notify after publishing additional selectable models.
+   */
+  async refreshModels(signal: AbortSignal, changed: () => void): Promise<void> {
+    const snapshot = this.current()
+    let additions: Map<string, ReadonlyMap<string, Model<Api>>> | undefined
+    await Promise.all([...snapshot.profiles].map(async ([provider, profile]) => {
+      if (!(profile.autoDiscover ?? (profile.usesInstalledCatalog && profile.apiKeyEnv !== undefined))) return
+      const templates = snapshot.models.getModels(provider)
+      const first = templates[0]
+      if (first === undefined) return
+      const baseURL = profile.baseURL ?? first.baseUrl
+      const api = profile.api ?? first.api
+      if (!LISTABLE_PROTOCOLS.has(api)) return
+      const listed = await discoverModels({ baseURL, api, signal }, () => ({
+        headers: profile.headers, resolveApiKey: () => this.config.resolveApiKey(provider, profile),
+      })).catch(() => undefined)
+      if (signal.aborted || listed === undefined || snapshot !== this.current()) return
+      const extra = new Map<string, Model<Api>>()
+      const known = new Set(templates.map(model => model.id))
+      for (const row of listed) {
+        if (!row.id.trim() || known.has(row.id) || profile.modelErrors.has(row.id)) continue
+        if (/(?:^|[-/])(?:embeddings?|whisper|tts|dall-e|moderation|realtime|transcribe|image|audio)(?:-|$)/i.test(row.id)) continue
+        known.add(row.id)
+        const model = cloneLiveModel(row.id, row.name, templates)
+        extra.set(row.id, {
+          ...model, input: [...row.inputModalities ?? profile.defaultInput ?? DEFAULT_INPUT],
+          contextWindow: row.contextWindow ?? model.contextWindow, maxTokens: row.maxTokens ?? model.maxTokens,
+        })
+      }
+      const previous = snapshot.discovered.get(provider)
+      if (extra.size === (previous?.size ?? 0) && [...extra].every(([key, model]) => {
+        const prior = previous?.get(key)
+        return prior?.name === model.name && prior.contextWindow === model.contextWindow && prior.maxTokens === model.maxTokens
+          && String(prior.input) === String(model.input)
+      })) return
+      additions ??= new Map(snapshot.discovered)
+      additions.set(provider, extra)
+    }))
+    if (additions === undefined || signal.aborted || snapshot !== this.current()) return
+    this.snapshot = { ...snapshot, discovered: additions }
+    changed()
+  }
+
+  /** Drop listings that belonged to a replaced credential.
+   * @param reference - the changed credential reference.
+   */
+  forgetModels(reference: string): void {
+    const snapshot = this.snapshot
+    if (snapshot === undefined) return
+    const discovered = new Map(snapshot.discovered)
+    for (const [provider, profile] of snapshot.profiles) {
+      if (profile.apiKeyEnv === reference) discovered.delete(provider)
+    }
+    if (snapshot.discovered.size !== discovered.size) this.snapshot = { ...snapshot, discovered }
   }
 
   override providerInfo(provider: string): LlmProviderInfo {
@@ -463,7 +564,7 @@ export class PiAiAdapter extends LlmAdapter {
     const snapshot = this.current()
     this.profileOf(snapshot, provider)
     const live = await this.liveModelsFor(snapshot, provider)
-    return [...snapshot.models.getModels(provider), ...live].map(model => ({
+    return [...snapshot.models.getModels(provider), ...snapshot.discovered.get(provider)?.values() ?? [], ...live].map(model => ({
       provider,
       id: model.id,
       name: model.name,
@@ -477,24 +578,19 @@ export class PiAiAdapter extends LlmAdapter {
     signal?: AbortSignal,
   ): Promise<LlmResolvedModelInfo> {
     const snapshot = this.current()
-    return this.modelInfo(snapshot, provider, model, signal)
+    return this.modelInfo(snapshot, await this.modelOf(snapshot, provider, model, signal))
   }
 
-  private async modelInfo(
-    snapshot: PiAiSnapshot,
-    provider: string,
-    model: string,
-    signal?: AbortSignal,
-  ): Promise<LlmResolvedModelInfo> {
+  private modelInfo(snapshot: PiAiSnapshot, resolvedModel: Model<Api>): LlmResolvedModelInfo {
+    const { provider, id } = resolvedModel
     const profile = this.profileOf(snapshot, provider)
-    const resolvedModel = await this.modelOf(snapshot, provider, model, signal)
     const defaultLevel = describableReasoningLevel(resolvedModel, profile.reasoning)
     // Only a cap the deployment configured is a request default; the
     // catalog's `maxTokens` sizes the model and stops there.
-    const configuredMaxTokens = profile.configuredMaxTokens.get(model)
+    const configuredMaxTokens = profile.configuredMaxTokens.get(id)
     return {
       provider,
-      id: model,
+      id,
       name: resolvedModel.name,
       inputModalities: [...resolvedModel.input],
       context: { contextWindow: resolvedModel.contextWindow },
@@ -505,9 +601,10 @@ export class PiAiAdapter extends LlmAdapter {
 
   override async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall> {
     const snapshot = this.current()
+    const resolved = await this.modelOf(snapshot, provider, model, signal)
     return {
-      model: await this.modelInfo(snapshot, provider, model, signal),
-      stream: options => this.streamWithSnapshot(options, snapshot),
+      model: this.modelInfo(snapshot, resolved),
+      stream: options => this.streamWithSnapshot(options, snapshot, resolved),
     }
   }
 
@@ -518,20 +615,14 @@ export class PiAiAdapter extends LlmAdapter {
   private async * streamWithSnapshot(
     options: GenerateOptions,
     snapshot: PiAiSnapshot,
+    prepared?: Model<Api>,
   ): AsyncIterable<StreamChunk> {
     if (options.stop !== undefined) {
       throw new LlmError('llm-pi-ai does not support GenerateOptions.stop', 'UNSUPPORTED_OPTION')
     }
-    // One capture per stream call, resolved from the frozen `snapshot` alone:
-    // the profile, the model descriptor, and the collection all come from the
-    // same immutable snapshot, and the credential freezes with them. A
-    // configuration change mid-request builds a separate snapshot, so this
-    // request finishes under the one it started with and the next call picks
-    // up the new one. Resolving the model may itself await a live-models
-    // lookup (a model id the catalog does not describe), which reads only
-    // this same snapshot and never observes a later configuration change.
+    // Prepared calls retain their descriptor even if the subscription listing changes before dispatch.
     const profile = this.profileOf(snapshot, options.provider)
-    const model = await this.modelOf(snapshot, options.provider, options.model, options.signal)
+    const model = prepared ?? await this.modelOf(snapshot, options.provider, options.model, options.signal)
     const reasoning = resolveReasoningLevel(
       model,
       options.reasoningEffort ?? profile.reasoning,
@@ -557,20 +648,28 @@ export class PiAiAdapter extends LlmAdapter {
       const onReplayDegrade = (reason: string): void => {
         this.config.onReplayDegrade?.({ provider: options.provider, model: options.model, reason })
       }
-      const context = attachments === undefined
-        ? toPiContext(options, undefined, onReplayDegrade)
+      const prefixDigests: PrefixDigests | undefined = model.api === 'anthropic-messages' ? new Map() : undefined
+      const limits = model.inputLimits?.images
+      const maxRequestImages = Math.min(profile.maxRequestImages, limits?.maxPerRequest ?? Infinity)
+      const converted = attachments === undefined
+        ? toPiContext(options, undefined, onReplayDegrade, prefixDigests)
         : await toPiContext({ ...options, signal: watchdog.signal }, {
           attachments,
           resolveImageAccess: ref => this.config.resolveImageAccess?.(attachments, ref),
           maxRequestImageBytes: profile.maxRequestImageBytes,
-          requestImagePolicy: {
-            maxPixels: profile.requestImagePixelBudget,
-            maxBytes: profile.requestImageMaxBytes,
-          },
-        }, onReplayDegrade)
+          maxRequestImages,
+          imageOffloadCountQuantum: Math.min(profile.imageOffloadCountQuantum, maxRequestImages),
+          requestImagePolicy: imagePolicy(model, profile),
+        }, onReplayDegrade, prefixDigests)
       const requestTransport = apiKey === undefined
         ? await this.subscriptionRequestTransport(snapshot, model, profile, options, watchdog.signal)
         : undefined
+      const manualThinking = model.reasoning && reasoning !== undefined && reasoning !== 'off'
+        && (model as Model<'anthropic-messages'>).compat?.forceAdaptiveThinking !== true
+      const { context, digest } = bindThinkingToPrefix(converted, model.api, prefixDigests, manualThinking, (count) => {
+        this.config.onThinkingOmitted?.({ provider: options.provider, model: options.model, count })
+      })
+      const { transport, lastResponse } = observeResponses(model.api, requestTransport?.fetch)
       const events = snapshot.models.streamSimple(model, context, {
         ...profileOptions(profile, reasoning, requestTransport?.apiKey ?? apiKey),
         ...options.temperature === undefined ? {} : { temperature: options.temperature },
@@ -584,10 +683,10 @@ export class PiAiAdapter extends LlmAdapter {
         ...requestTransport?.transformHeaders === undefined
           ? {}
           : { transformHeaders: requestTransport.transformHeaders },
-        ...requestTransport?.fetch === undefined ? {} : { fetch: requestTransport.fetch },
+        ...transport,
         ...requestTransport?.websocketFactory === undefined ? {} : { websocketFactory: requestTransport.websocketFactory },
       })
-      const iterator = toStreamChunks(events, model.contextWindow, options.signal, model.id)[Symbol.asyncIterator]()
+      const iterator = toStreamChunks(events, model.contextWindow, options.signal, model.id, digest, lastResponse)
       let exhausted = false
       try {
         while (true) {

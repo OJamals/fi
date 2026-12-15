@@ -82,6 +82,7 @@ interface Agent {
    * active activity, cancellation is a no-op and does not arm later work.
    * @param cause - the stable caller intent carried by the active operation signal.
    * @param options - cancellation options; `keepInbox` preserves pending work.
+   * @throws If clearing the queue fails. Active work is still aborted.
    */
   cancel(cause: AgentCancelCause, options?: CancelOptions): void
 
@@ -276,6 +277,8 @@ interface Inbox {
 type InboxTarget = 'next-turn' | 'next-step'
 ```
 
+Host 从 `ctx.sessionProjections.stateOf(session, 'inbox').queues` 读取待处理输入。Client 直接接收队列。循环单独跟踪已领取的消息，准备失败时可恢复未开始处理的输入。
+
 每个待处理入队项就是其 `UserMessage`；`MessageId` 是唯一标识。结构化 `Inbox` 方法会记录规范化的持久 `agent/inbox/spliced` 变更，并拒绝重复的待处理 id。`replace(messageId, newMessage)` 与 `remove(messageId)` 通过 `MessageId` 跨两份列表定位待处理消息；替换可以改变标识，并先将旧消息作为 discarded 发布，再将新消息作为 inserted 发布。普通删除和 `clear()` 都表示取消。在步骤边界，dsh-agent-loop 包内部的 `ReactLoopInbox` 会通过纯删除 splice 移除拟进入步骤的批次——全部 `next-step` 输入，外加轮次边界上的一条 `next-turn` 消息——且不发出 discarded 通知，随后逐条发出 claimed 通知。仅供循环使用的待处理检测与领取操作不属于 `Agent.inbox`。`AgentLoop` 服务在发布工厂之前注册标准 `inbox` 投影；其 cell 是唯一 live 状态，同一份折叠在没有 Agent 时也服务于冷消费方。该 fold 会拒绝不安全或越界的 splice 坐标，以及跨两份列表重复的标识，并通过事件 seq 指出格式错误的持久历史。跟踪单条消息的消费方使用精确的 `agent/inbox/inserted`、`claimed` 与 `discarded` 通知。
 
 取消：
@@ -286,7 +289,8 @@ interface CancelOptions {
   /**
    * Preserve queued and steering inbox items instead of discarding them. The
    * active turn is still aborted, but un-started and pending work survives for a
-   * later turn and no canceled inbox splice is logged.
+   * later turn. Input claimed before step/start returns to the next-turn
+   * head. No canceled inbox splice is logged.
    */
   keepInbox?: boolean | undefined
 }
@@ -744,6 +748,13 @@ async announce(agent: Agent, source: SessionStartSource, signal?: AbortSignal): 
 get(id: SessionId): Agent | undefined
 
 /**
+ * Check delivery readiness after publication and before teardown.
+ * @param agent - exact live identity, independent of session id reuse.
+ * @returns whether this registry can still admit work for the Agent.
+ */
+isReady(agent: Agent): boolean
+
+/**
  * Test whether a live agent was created through one exact parent agent's
  * scoped context. Runtime ownership is independent of durable session
  * lineage and remains unambiguous when unrelated providers reuse an id.
@@ -981,6 +992,7 @@ Reject a proposed step or replace the messages that enter it. Calling `next()` p
  * Reject a proposed step or replace the messages that enter it. Calling
  * `next()` preserves the current messages.
  * @param payload.agent - the agent proposing the step.
+ * @param payload.modelSelection - model captured by the scoped selection provider for this assembly.
  * @param payload.messages - messages removed from the inbox for this step.
  * @param payload.turn - the turn that will own the step.
  * @param payload.step - the step proposed by the loop.
@@ -988,7 +1000,7 @@ Reject a proposed step or replace the messages that enter it. Calling `next()` p
  * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.
  * @mode waterfall
  */
-'agent/pre-step'(this: Scoped<Agent>, payload: { agent: Agent; messages: UserMessage[]; turn: number; step: number; signal: AbortSignal }, next: () => Promise<PreStepDecision>): Promise<PreStepDecision>
+'agent/pre-step'(this: Scoped<Agent>, payload: { agent: Agent; messages: UserMessage[]; turn: number; step: number; signal: AbortSignal; modelSelection?: Readonly<ModelSelection> | undefined }, next: () => Promise<PreStepDecision>): Promise<PreStepDecision>
 ```
 
 Types: [Scoped](scope.zh.md) · [UserMessage](session.zh.md)
@@ -1012,13 +1024,14 @@ Replace the frozen call configuration. `await next()` yields the config the mach
  * governs prompt admission. Model-visible content must use logged channels;
  * this waterfall cannot mutate messages.
  * @param payload.agent - the agent making the model call.
+ * @param payload.modelSelection - model captured for this step, including retries.
  * @param payload.turn - the open turn number.
  * @param payload.step - the step whose request this is.
  * @param payload.signal - the current turn's explicit abort signal.
  * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.
  * @mode waterfall
 */
-'agent/request'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; signal: AbortSignal }, next: () => Promise<LlmCallConfig>): Promise<LlmCallConfig>
+'agent/request'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; signal: AbortSignal; modelSelection?: Readonly<ModelSelection> | undefined }, next: () => Promise<LlmCallConfig>): Promise<LlmCallConfig>
 ```
 
 Types: [LlmCallConfig](llm-streaming.zh.md) · [Scoped](scope.zh.md)

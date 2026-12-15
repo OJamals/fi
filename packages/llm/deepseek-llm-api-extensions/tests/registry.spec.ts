@@ -42,7 +42,7 @@ describe('DeepSeekLlmApiExtensionRegistry', () => {
       }),
     })
 
-    const prepared = await ctx.deepseekLlmApiExtensions.prepare({ body: { messages: [] }, signal: SIGNAL, sessionId: 's' })
+    const prepared = await ctx.deepseekLlmApiExtensions.prepare({ hostname: 'api.deepseek.com', body: { messages: [] }, signal: SIGNAL, sessionId: 's' })
     mutable.value = 'changed'
     expect(prepared.fields).toEqual({ test_alpha: { value: 'original' }, test_beta: [1] })
     expect(Object.isFrozen(prepared.fields)).toBe(true)
@@ -64,7 +64,7 @@ describe('DeepSeekLlmApiExtensionRegistry', () => {
     }
     ctx.deepseekLlmApiExtensions.register('test_alpha', { prepare: () => result })
 
-    const prepared = await ctx.deepseekLlmApiExtensions.prepare({ body: {}, signal: SIGNAL })
+    const prepared = await ctx.deepseekLlmApiExtensions.prepare({ hostname: 'api.deepseek.com', body: {}, signal: SIGNAL })
     await prepared.accept()
     expect(result.accepted).toBe(1)
   })
@@ -83,7 +83,7 @@ describe('DeepSeekLlmApiExtensionRegistry', () => {
     ctx.deepseekLlmApiExtensions.register('test_alpha', {
       prepare: () => ({ value: { value: 'replacement' } }),
     })
-    await expect(ctx.deepseekLlmApiExtensions.prepare({ body: {}, signal: SIGNAL }))
+    await expect(ctx.deepseekLlmApiExtensions.prepare({ hostname: 'api.deepseek.com', body: {}, signal: SIGNAL }))
       .resolves.toMatchObject({ fields: { test_alpha: { value: 'replacement' } } })
   })
 
@@ -102,7 +102,7 @@ describe('DeepSeekLlmApiExtensionRegistry', () => {
         accept: () => { later(); throw new Error('beta failed') },
       }),
     })
-    const prepared = await ctx.deepseekLlmApiExtensions.prepare({ body: {}, signal: SIGNAL })
+    const prepared = await ctx.deepseekLlmApiExtensions.prepare({ hostname: 'api.deepseek.com', body: {}, signal: SIGNAL })
     await expect(prepared.accept()).rejects.toMatchObject({
       errors: [expect.objectContaining({ message: 'alpha failed' }), expect.objectContaining({ message: 'beta failed' })],
     })
@@ -116,7 +116,7 @@ describe('DeepSeekLlmApiExtensionRegistry', () => {
       prepare: () => ({ value: { value: 'x' }, accept: () => { throw failure } }),
     })
     ctx.deepseekLlmApiExtensions.register('test_beta', { prepare: () => undefined })
-    const prepared = await ctx.deepseekLlmApiExtensions.prepare({ body: {}, signal: SIGNAL })
+    const prepared = await ctx.deepseekLlmApiExtensions.prepare({ hostname: 'api.deepseek.com', body: {}, signal: SIGNAL })
     expect(prepared.fields).toEqual({ test_alpha: { value: 'x' } })
     await expect(prepared.accept()).rejects.toBe(failure)
   })
@@ -129,7 +129,7 @@ describe('DeepSeekLlmApiExtensionRegistry', () => {
     ctx.deepseekLlmApiExtensions.register('test_alpha', {
       prepare: () => { throw new Error('prepare failed') },
     })
-    await expect(ctx.deepseekLlmApiExtensions.prepare({ body: {}, signal: SIGNAL })).rejects.toThrow('prepare failed')
+    await expect(ctx.deepseekLlmApiExtensions.prepare({ hostname: 'api.deepseek.com', body: {}, signal: SIGNAL })).rejects.toThrow('prepare failed')
   })
 
   it('stops waiting for a provider that ignores request cancellation', async () => {
@@ -144,6 +144,7 @@ describe('DeepSeekLlmApiExtensionRegistry', () => {
     })
 
     const pending = ctx.deepseekLlmApiExtensions.prepare({
+      hostname: 'api.deepseek.com',
       body: {},
       signal: controller.signal,
     })

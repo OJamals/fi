@@ -12,13 +12,16 @@ export interface Config extends ProtocolConfig {
   enabled: Volatile<boolean>
   /** Credential reference resolved per request; defaults to DEEPSEEK_API_KEY. */
   apiKeyEnv: Volatile<string>
-  /** Maximum duration of an explicit model-directory request. */
+  /** Supplement configured models with the saved endpoint's directory. */
+  autoDiscover: Volatile<boolean>
+  /** Maximum duration of a model-directory request. */
   modelDiscoveryTimeoutMs: Volatile<number>
   /** Maximum bytes read from a model-directory response. */
   modelDiscoveryMaxBytes: Volatile<number>
 }
 export const Config = z.object({
   ...deepSeekConfigFields,
+  autoDiscover: z.boolean().default(true).volatile(),
   enabled: z.boolean().default(true).volatile(),
   apiKeyEnv: z.string().role('credential-ref').default('DEEPSEEK_API_KEY').volatile(),
   modelDiscoveryTimeoutMs: z.number().step(1).min(1).max(2147483647).default(30000).volatile(),

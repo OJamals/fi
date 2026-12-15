@@ -1,6 +1,34 @@
 {
   "initial": [
     {
+      "name": "apply_patch",
+      "description": "Add, update, move or delete UTF-8 files in one patch.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "input": {
+            "type": "string",
+            "description": "Start with *** Begin Patch and end with *** End Patch. Use *** Add File: path (+ lines), *** Delete File: path, or *** Update File: path with optional *** Move to: path. Use @@ hunks with space for context, - for removal and + for addition. *** End of File anchors the last hunk. Paths are session-relative."
+          },
+          "sandbox_permissions": {
+            "type": "string",
+            "description": "The narrowest wider sandbox mode for a one-shot retry of the exact operation the sandbox just denied; the retry asks the user for approval.",
+            "enum": [
+              "workspace-write",
+              "danger-full-access"
+            ]
+          },
+          "justification": {
+            "type": "string",
+            "description": "Required with sandbox_permissions: one sentence for the user explaining why this exact file operation needs the wider access. Use the language of the user’s current request."
+          }
+        },
+        "required": [
+          "input"
+        ]
+      }
+    },
+    {
       "name": "edit",
       "description": "Edit an existing UTF-8 text file by replacing literal text.",
       "parameters": {
@@ -172,16 +200,17 @@
     },
     {
       "name": "list_agents",
-      "description": "List subagents you started, with their ids, labels, and status. running means it is working; inactive means it is not currently working. You will be notified when a subagent finishes; there is no need to keep checking its status. Use send_message to continue the conversation.",
+      "description": "Discover agents. Use scope=\"host\" for yourself and live agents across chats. Child completion is announced automatically.",
       "parameters": {
         "type": "object",
         "properties": {
           "scope": {
             "type": "string",
-            "description": "children (default) lists direct children, which accept send_message in any status. descendants lists the whole tree below you with each entry's parent session id and depth; entries deeper than 1 accept only interrupt_agent.",
+            "description": "children (default) lists direct continuable children. descendants includes their tree. host lists live IDs, roles, status and availability for send_message(scope=\"host\").",
             "enum": [
               "children",
-              "descendants"
+              "descendants",
+              "host"
             ]
           }
         }
@@ -274,13 +303,21 @@
     },
     {
       "name": "send_message",
-      "description": "Send a message to an agent. A working agent receives it at its next step; an idle agent starts a new turn with it. Returns delivery confirmation, not the agent's answer.",
+      "description": "Send text to one agent. A working agent receives it at its next step. An idle agent wakes. Returns delivery confirmation. Never forward secrets or private chat history.",
       "parameters": {
         "type": "object",
         "properties": {
           "agent_id": {
             "type": "string",
-            "description": "The agent id of your direct continuable child, or your direct parent when you are a resident continuable child."
+            "description": "Target ID from list_agents or the sender of a received message."
+          },
+          "scope": {
+            "type": "string",
+            "description": "adjacent (default) reaches a direct continuable child or its parent. host reaches a live peer across chats.",
+            "enum": [
+              "adjacent",
+              "host"
+            ]
           },
           "message": {
             "type": "string",

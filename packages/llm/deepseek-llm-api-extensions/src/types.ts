@@ -17,6 +17,8 @@ export interface DeepSeekLlmApiExtensionMap {}
 
 /** Exact serialized request facts visible to extension providers. */
 export interface DeepSeekLlmApiExtensionRequest {
+  /** Parsed hostname of the outgoing Messages request. */
+  readonly hostname: string
   /** Base DeepSeek request body before extension fields are merged. */
   readonly body: Readonly<Record<string, DeepSeekLlmApiJson>>
   /** Session identity carried by the model request, when present. */

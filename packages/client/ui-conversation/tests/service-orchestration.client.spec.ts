@@ -117,7 +117,7 @@ describe('ConversationController', () => {
     await b.runtime.dispose()
   })
 
-  it('releases draft previews when their session scope is disposed', async () => {
+  it('restores unsent attachments across remounts and releases them on session deletion', async () => {
     const b = await bench()
     const created = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:draft-1')
     const revoked = vi.spyOn(URL, 'revokeObjectURL').mockReturnValue(undefined)
@@ -129,12 +129,36 @@ describe('ConversationController', () => {
       b.root.input.for(b.runtime.sessions.scope('s1')!).addAttachments([attachment.id])
       b.reference.release()
       await b.runtime.flush()
+      expect(b.root.resolveDraftAttachments([attachment.id])).toEqual([attachment])
+      expect(revoked).not.toHaveBeenCalled()
+      expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(false)
+      const ref = b.runtime.sessions.retain('s1' as SessionId)
+      await ref.ready
+      const shell = b.hub.shellFor(b.runtime.sessions.binding('s1')!)
+      expect(shell.snapshot.attachmentIds).toEqual([attachment.id])
+      ref.release()
+      await b.runtime.flush()
+      await b.runtime.sessions.remove('s1')
+      await b.runtime.flush()
+      expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(true)
       expect(b.root.resolveDraftAttachments([attachment.id])).toEqual([])
       expect(revoked).toHaveBeenCalledWith('blob:draft-1')
     } finally {
       created.mockRestore()
       revoked.mockRestore()
     }
+    await b.runtime.dispose()
+  })
+
+  it('appends recovered text as separate paragraphs and refuses a retired binding', async () => {
+    const b = await bench()
+    const binding = b.runtime.sessions.binding('s1')!
+    b.shell.setDraft('existing')
+    expect(b.hub.appendToDraft(binding, 'kept')).toBe(true)
+    expect(b.shell.snapshot.draft).toBe('existing\n\nkept')
+    b.reference.release()
+    await b.runtime.flush()
+    expect(b.hub.appendToDraft(binding, 'late')).toBe(false)
     await b.runtime.dispose()
   })
 

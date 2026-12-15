@@ -13,17 +13,16 @@ import type {
   resolveImageAttachmentAccess,
   StreamChunk,
 } from '@deepseek-ai/dsh-llm'
-import { createModels, createProvider, toPiContext, toStreamChunks } from '@deepseek-ai/dsh-llm-pi-ai'
+import { createModels, createProvider, observeResponses, toPiContext, toStreamChunks } from '@deepseek-ai/dsh-llm-pi-ai'
 import { idleWatchdog, timeoutOf } from '@deepseek-ai/dsh-timeout'
-import { callCodeAssistChat } from '@fi/llm-antigravity/transport'
 import { z } from 'zod'
 import { catalogModels } from './catalog.ts'
 import { callCopilot } from './copilot.ts'
-import { checkRequestImages, omitUnsupportedImages, requestImageBudget, requestImageCount, requestImageRebudget } from './images.ts'
+import { checkRequestImages, omitUnsupportedImages, requestImageBudget, requestImageCount } from './images.ts'
 import { labels } from './authorization.ts'
 import { CursorTurns } from './native/cursor-turns.ts'
 import { callKiro, kiroThinks } from './native/kiro-api.ts'
-import { clineHeaders, providerIds, retryAfterMs, withTimeoutSignal } from './protocol.ts'
+import { clineHeaders, providerIds, withTimeoutSignal } from './protocol.ts'
 import type { SubscriptionGrant, SubscriptionId, SubscriptionOptions } from './protocol.ts'
 
 interface PreparedSubscription {
@@ -188,7 +187,7 @@ export class SubscriptionAdapter extends LlmAdapter {
     signal?.throwIfAborted()
     const id = this.id(provider)
     // Copilot and Kiro image support is per catalog entry, so this catalog-free lookup leaves it unknown.
-    const input = id === 'cline' ? modalities(false) : id === 'cursor' || id === 'gemini-cli' ? modalities(true) : undefined
+    const input = id === 'cline' ? modalities(false) : id === 'cursor' ? modalities(true) : undefined
     return Promise.resolve(resolved(provider, model, this.options().defaultContextWindow, input))
   }
 
@@ -234,19 +233,13 @@ export class SubscriptionAdapter extends LlmAdapter {
     const signal = AbortSignal.any([consumer.signal, ...(options.signal === undefined ? [] : [options.signal])])
     using watchdog = idleWatchdog(signal, config.streamIdleTimeoutMs, 'LLM_STREAM_IDLE_TIMEOUT')
     try {
-      const request = imageRequest
-      // Retained images beyond the route's request bound fail with IMAGE_OFFLOAD_REQUIRED, which offloads the oldest.
-      const convert = async (maxRequestImageBytes: number | undefined) => request === undefined
+      const maxRequestImageBytes = requestImageBudget(grant.provider)
+      const context = imageRequest === undefined
         ? toPiContext(options)
         : omitUnsupportedImages(grant.provider, await toPiContext(
           { ...options, signal: watchdog.signal },
-          { ...request, ...(maxRequestImageBytes === undefined ? {} : { maxRequestImageBytes }) },
+          { ...imageRequest, ...(maxRequestImageBytes === undefined ? {} : { maxRequestImageBytes }) },
         ))
-      let context = await convert(requestImageBudget(grant.provider))
-      // A request over the byte bound with its text counted repeats the conversion under the image budget left beside
-      // that text; the retained images exceed it, so the conversion fails with IMAGE_OFFLOAD_REQUIRED.
-      const reduced = requestImageRebudget(grant.provider, context)
-      if (reduced !== undefined) context = await convert(reduced)
       const models = createModels()
       models.setProvider(
         createProvider({
@@ -262,7 +255,63 @@ export class SubscriptionAdapter extends LlmAdapter {
           },
         }),
       )
-      const responseState: { revoked: boolean; retry?: { status: number; delayMs: number } | undefined } = { revoked: false }
+      const { transport, lastResponse } = observeResponses(model.api, async (input, init) => {
+        const request = new Request(input, init)
+        const body = z.record(z.string(), z.unknown()).parse(await request.json())
+        // Cline's catalog omits capacity; the fallback context estimate must not reduce its output budget.
+        if (grant.provider === 'cline') body.max_tokens = options.maxTokens ?? config.defaultMaxTokens
+        if (grant.provider === 'cursor' || grant.provider === 'kiro') {
+          // The OpenAI tool role has no error flag; the native requests carry it per result.
+          const failed = new Set(options.messages.flatMap(message =>
+            message.role === 'tool' && message.isError === true ? [String(message.toolCallId)] : []))
+          body.messages = z.array(z.object({ role: z.string(), tool_call_id: z.string().optional() }).loose())
+            .parse(body.messages).map(message => message.role === 'tool'
+              ? { ...message, is_error: failed.has(String(message.tool_call_id)) } : message)
+        }
+        // Refuse images the upstream would reject with a readable 400; a thrown error would surface as a connection failure.
+        if (grant.provider !== 'cline') {
+          try {
+            checkRequestImages(grant.provider, body)
+          } catch (error) {
+            return Response.json({ error: {
+              type: 'invalid_request_error',
+              code: 'unsupported_media_for_provider',
+              /* v8 ignore next -- the image checks throw only Error instances. */
+              message: error instanceof Error ? error.message : String(error),
+            } }, { status: 400 })
+          }
+        }
+        const callSignal = withTimeoutSignal(config.streamIdleTimeoutMs, request.signal)
+        const context = {
+          body,
+          request: { body },
+          account: { token: grant },
+          signal: callSignal,
+          config: {
+            timeouts: { 'messages-ms': config.requestTimeoutMs, 'stream-messages-ms': config.streamIdleTimeoutMs },
+          },
+        }
+        return grant.provider === 'cursor'
+          ? this.cursor.call(context)
+          : grant.provider === 'kiro'
+            ? callKiro(context)
+            : grant.provider === 'copilot'
+              ? callCopilot(grant, body, {
+                initiator: options.messages.at(-1)?.role === 'user' ? 'user' : 'agent',
+                session: options.sessionId === undefined ? undefined : String(options.sessionId),
+                signal: callSignal,
+              })
+              : fetch('https://api.cline.bot/api/v1/chat/completions', {
+                method: 'POST',
+                redirect: 'error',
+                signal: callSignal,
+                headers: {
+                  ...clineHeaders(grant.accessToken),
+                  ...options.sessionId === undefined ? {} : { 'x-task-id': options.sessionId },
+                },
+                body: JSON.stringify(body),
+              })
+      })
       const events = models.streamSimple(model, context, {
         apiKey: 'device',
         signal: watchdog.signal,
@@ -271,80 +320,11 @@ export class SubscriptionAdapter extends LlmAdapter {
         ...(effort === undefined ? {} : { reasoning: effort }),
         ...(options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens }),
         ...(options.temperature === undefined ? {} : { temperature: options.temperature }),
-        fetch: async (input, init) => {
-          const request = new Request(input, init)
-          const body = z.record(z.string(), z.unknown()).parse(await request.json())
-          // Cline's catalog omits capacity; the fallback context estimate must not reduce its output budget.
-          if (grant.provider === 'cline') body.max_tokens = options.maxTokens ?? config.defaultMaxTokens
-          if (grant.provider === 'cursor' || grant.provider === 'kiro') {
-            // The OpenAI tool role has no error flag; the native requests carry it per result.
-            const failed = new Set(options.messages.flatMap(message =>
-              message.role === 'tool' && message.isError === true ? [String(message.toolCallId)] : []))
-            body.messages = z.array(z.object({ role: z.string(), tool_call_id: z.string().optional() }).loose())
-              .parse(body.messages).map(message => message.role === 'tool'
-                ? { ...message, is_error: failed.has(String(message.tool_call_id)) } : message)
-          }
-          // Refuse images the upstream would reject with a readable 400; a thrown error would surface as a connection failure.
-          if (grant.provider !== 'cline') {
-            try {
-              checkRequestImages(grant.provider, body)
-            } catch (error) {
-              return Response.json({ error: {
-                type: 'invalid_request_error',
-                code: 'unsupported_media_for_provider',
-                /* v8 ignore next -- the image checks throw only Error instances. */
-                message: error instanceof Error ? error.message : String(error),
-              } }, { status: 400 })
-            }
-          }
-          const callSignal = withTimeoutSignal(config.streamIdleTimeoutMs, request.signal)
-          const context = {
-            body,
-            request: { body },
-            account: { token: grant },
-            signal: callSignal,
-            config: {
-              timeouts: { 'messages-ms': config.requestTimeoutMs, 'stream-messages-ms': config.streamIdleTimeoutMs },
-            },
-          }
-          const response =
-            grant.provider === 'cursor'
-              ? await this.cursor.call(context)
-              : grant.provider === 'kiro'
-                ? await callKiro(context)
-                : grant.provider === 'gemini-cli'
-                  ? await callCodeAssistChat(
-                    body,
-                    grant.accessToken,
-                    /* v8 ignore next -- prepare() listed the catalog, which fails without a Code Assist project. */
-                    grant.subscriptionAuth?.projectId ?? '',
-                    callSignal,
-                  )
-                  : grant.provider === 'copilot'
-                    ? await callCopilot(grant, body, {
-                      initiator: options.messages.at(-1)?.role === 'user' ? 'user' : 'agent',
-                      session: options.sessionId === undefined ? undefined : String(options.sessionId),
-                      signal: callSignal,
-                    })
-                    : await fetch('https://api.cline.bot/api/v1/chat/completions', {
-                      method: 'POST',
-                      redirect: 'error',
-                      signal: callSignal,
-                      headers: {
-                        ...clineHeaders(grant.accessToken),
-                        ...options.sessionId === undefined ? {} : { 'x-task-id': options.sessionId },
-                      },
-                      body: JSON.stringify(body),
-                    })
-          responseState.revoked = response.status === 401
-          const delayMs = response.ok ? undefined : retryAfterMs(response.headers.get('retry-after'))
-          responseState.retry = delayMs === undefined ? undefined : { status: response.status, delayMs }
-          return response
-        },
+        ...transport,
       })
       // Native adapters share the SDK iterator/deadline sequence; errors retain this adapter's identity.
       /* jscpd:ignore-start */
-      const iterator = toStreamChunks(events, model.contextWindow, options.signal, model.id)[Symbol.asyncIterator]()
+      const iterator = toStreamChunks(events, model.contextWindow, options.signal, model.id, undefined, lastResponse)
       try {
         while (true) {
           const next = await watchdog.next(iterator)
@@ -354,7 +334,7 @@ export class SubscriptionAdapter extends LlmAdapter {
           if (next.done) return
           const chunk = next.value
           if (chunk.type !== 'finish' || chunk.reason.kind !== 'error') yield chunk
-          else if (responseState.revoked)
+          else if (chunk.reason.failure.status === 401)
             yield {
               ...chunk,
               reason: {
@@ -364,15 +344,6 @@ export class SubscriptionAdapter extends LlmAdapter {
                   status: 401,
                   message: 'Subscription Cloud authorization expired or was revoked; sign in again',
                 },
-              },
-            }
-          else if (responseState.retry !== undefined)
-            // The provider's own reset hint reaches the retry policy; a monthly quota outlasts any retry.
-            yield {
-              ...chunk,
-              reason: {
-                kind: 'error',
-                failure: { ...chunk.reason.failure, status: responseState.retry.status, providerRetryAfterMs: responseState.retry.delayMs },
               },
             }
           else yield chunk

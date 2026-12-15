@@ -68,6 +68,8 @@ interface ToolDefinition extends ToolSchema {
    * cooperative implementation that can reach quiescence when the signal aborts.
    */
   timeoutMs?: number
+  /** Other tool names whose explicit denial also hides this inherited tool. Allow lists still name this tool directly. */
+  readonly deniedWith?: readonly string[]
   /**
    * Pure synchronous classifier for overlap with sibling tool calls. Only
    * `true` opts in; omission, exceptions, non-`true` returns, and invalid

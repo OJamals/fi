@@ -13,8 +13,7 @@ import { liveConfig } from '../../../settings/settings/tests/live-config.ts'
 afterEach(() => { vi.unstubAllGlobals() })
 const defaults = {
   requestTimeoutMs: 1000, streamIdleTimeoutMs: 1000, authTimeoutMs: 2000, pollIntervalMs: 1, refreshMarginMs: 60_000,
-  defaultContextWindow: 32768, defaultMaxTokens: 1024, kiroRegion: 'us-east-1', geminiProjectId: '', geminiClientId: 'client',
-  geminiClientSecret: 'secret', geminiCallbackPort: 45289, providers: {},
+  defaultContextWindow: 32768, defaultMaxTokens: 1024, kiroRegion: 'us-east-1', providers: {},
 }
 async function harness() {
   const dir = await mkdtemp(join(tmpdir(), 'fi-subscriptions-service-'))
@@ -45,13 +44,13 @@ it('lists configurable providers under the default namespace when mounted withou
   const ctx = await harness()
   await ctx.plugin(SubscriptionService, defaults as never)
   await ctx.fiber.await()
-  expect(ctx.llm.listConfigurableProviders().map(entry => entry.settingsNs)).toEqual(Array(5).fill('fi-subscriptions'))
+  expect(ctx.llm.listConfigurableProviders().map(entry => entry.settingsNs)).toEqual(Array(4).fill('fi-subscriptions'))
   expect(ctx.llm.listProviders()).toEqual([])
 })
 
-it('registers routes as configuration changes and refuses discovery without a provider', async () => {
+it('ignores retired Code Assist settings, registers active routes and refuses discovery without a provider', async () => {
   const ctx = await harness()
-  const live = await liveConfig(ctx, SubscriptionService, { ...defaults, providers: { cline: { displayName: 'Cline', models: [] } } }, 'subs')
+  const live = await liveConfig(ctx, SubscriptionService, { ...defaults, providers: { 'gemini-cli': {}, cline: { displayName: 'Cline', models: [] } } }, 'subs')
   expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['cline'])
   await live.update({ providers: { kiro: { displayName: 'Kiro', models: [] } } })
   expect(ctx.llm.listProviders().map(provider => provider.id).sort()).toContain('kiro')
@@ -60,12 +59,10 @@ it('registers routes as configuration changes and refuses discovery without a pr
   await expect(ctx.llm.discoverModels('subs', { baseURL: 'https://example.test' })).rejects.toThrow('requires a provider')
 })
 
-it('rejects an invalid Kiro region, Cloud project, or route at load', async () => {
+it('rejects an invalid Kiro region or route at load', async () => {
   const ctx = await harness()
   vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new Error('offline'))))
   const mount = (config: object) => liveConfig(ctx, SubscriptionService, { ...defaults, ...config }, 'invalid')
   await expect(mount({ kiroRegion: 'not a region' })).rejects.toThrow()
-  await expect(mount({ geminiProjectId: 'BAD PROJECT' })).rejects.toThrow()
   await expect(mount({ providers: { bogus: { displayName: 'x', models: [] } } })).rejects.toThrow()
-  await expect(mount({ geminiProjectId: 'valid-project-1' })).resolves.toBeDefined()
 })

@@ -15,12 +15,10 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface SlotMap {
     /**
-     * Keyed Tool call view dispatched by wire Tool name, including your package's
-     * tools. Register with `key: '<tool name>'`; a typo never renders.
-     *
-     * Registering an occupied key replaces its view; unclaimed keys use the
-     * generic row. The owner passes call identity and the running or settled node
-     * by phase; useToolCallArgumentsPartial streams a preparing call's raw arguments.
+     * Register by wire tool name. A matching key replaces the existing view.
+     * Unclaimed keys use the generic row. The owner supplies call identity
+     * and the running or settled node. During preparation, useToolCallArgumentsPartial
+     * streams the raw arguments.
      */
     'tool.call.toolview': {
       kind: 'keyed'

@@ -26,6 +26,8 @@ export interface ModelSelection {
   model: string
   /** Adapter-owned reasoning effort, or provider/default behavior when absent. */
   reasoningEffort?: ReasoningEffortId
+  /** Complete sampling overrides for this assembly. An empty object clears earlier overrides. */
+  readonly requestOptions?: Readonly<Pick<LlmCallConfig, 'temperature' | 'maxTokens'>>
 }
 
 /** Mutable model selection plus the value captured for the current step. */
@@ -61,6 +63,26 @@ function modelSwitchNotice(previous: ModelSelection, selected: ModelSelection) {
 }
 
 /**
+ * Apply one assembly's route and sampling choices to a proposed request.
+ * @param base - request with adapter defaults removed.
+ * @param selected - selection captured for this step.
+ * @returns the proposed config for both pressure measurement and dispatch.
+ */
+export function selectedRequestConfig(base: LlmCallConfig, selected: ModelSelection): LlmCallConfig {
+  const config = { ...base, provider: selected.provider, model: selected.model }
+  if (selected.reasoningEffort === undefined) delete config.reasoningEffort
+  else config.reasoningEffort = selected.reasoningEffort
+  if (selected.requestOptions !== undefined) {
+    const { temperature, maxTokens } = selected.requestOptions
+    if (temperature === undefined) delete config.temperature
+    else config.temperature = temperature
+    if (maxTokens === undefined) delete config.maxTokens
+    else config.maxTokens = maxTokens
+  }
+  return config
+}
+
+/**
  * Couple one mutable selection to Agent-scoped prompt assembly and request routing.
  * Prompt assembly snapshots the selected model before delegating, then applies
  * its provider/model pair and effort to request config so a
@@ -80,12 +102,14 @@ function modelSwitchNotice(previous: ModelSelection, selected: ModelSelection) {
  */
 export function installModelSelection(agentCtx: Context, selection: ModelSelectionRef): () => void {
   const disposeAssembly = agentCtx.on('system-prompt/assemble', async (_assembly, _context, next) => {
-    const selected = selection.current
+    const current = selection.current
+    const selected = current === undefined ? undefined : Object.freeze({ ...current })
     const assembled = await next()
     selection.assembled = selected
     if (selected === undefined) return assembled
     return {
       ...assembled,
+      modelSelection: selected,
       variables: {
         ...assembled.variables,
         provider: selected.provider,
@@ -95,29 +119,20 @@ export function installModelSelection(agentCtx: Context, selection: ModelSelecti
   })
   const disposeRequest = agentCtx.on(
     'agent/request',
-    async (_payload, next): Promise<LlmCallConfig> => {
+    async ({ modelSelection }, next): Promise<LlmCallConfig> => {
       const resolved = await next()
-      const selected = selection.assembled
-      if (selected === undefined) return resolved
-      const { reasoningEffort: _inheritedEffort, ...withoutInheritedEffort } = resolved
-      return {
-        ...withoutInheritedEffort,
-        provider: selected.provider,
-        model: selected.model,
-        ...selected.reasoningEffort === undefined
-          ? {}
-          : { reasoningEffort: selected.reasoningEffort },
-      }
+      const selected = modelSelection ?? selection.assembled
+      return selected === undefined ? resolved : selectedRequestConfig(resolved, selected)
     },
   )
   const disposeNotice = agentCtx.on(
     'agent/pre-step',
-    async ({ agent, messages, signal, step }, next): Promise<PreStepDecision> => {
+    async ({ agent, messages, signal, step, modelSelection }, next): Promise<PreStepDecision> => {
       const decision = await next()
       if (decision.kind === 'reject' || signal.aborted) return decision
       // The loop skips an empty first step and an emptied offered continuation.
       if (decision.messages.length === 0 && (step === 1 || messages.length > 0)) return decision
-      const selected = selection.assembled
+      const selected = modelSelection ?? selection.assembled
       const previous = agent.session.requestHeader()?.config
       if (selected === undefined || previous === undefined || sameRoute(selected, previous)) return decision
       return { ...decision, messages: [...decision.messages, modelSwitchNotice(previous, selected)] }

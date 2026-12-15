@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from deepseek_harness import RunResult
 
 
+MOCK_MODEL_HOST = "127.0.0.1"
 EXPECTED_TEXT = "runtime smoke ok"
 LIVE_API_SENTINEL = "PYTHON_SDK_LIVE_OK"
 CODE_PROMPT = "Use run_code to compute the packaged worker smoke value."
@@ -761,7 +762,7 @@ def assert_advertised_tool(body: dict[str, object], expected: str) -> None:
 class MockModel:
     def __enter__(self) -> "MockModel":
         MockModelHandler.requests.clear()
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), MockModelHandler)
+        self.server = ThreadingHTTPServer((MOCK_MODEL_HOST, 0), MockModelHandler)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         host, port = self.server.server_address
@@ -1556,6 +1557,7 @@ def smoke_sdk_snapshot(base_url: str, executable: Path, update_snapshots: bool) 
             env={
                 "DSH_PERMISSION_MODE": "danger-full-access",
                 "DSH_TELEMETRY_DISABLED": "1",
+                "FI_SESSION_LOG_ALLOW_CUSTOM_ENDPOINTS": MOCK_MODEL_HOST,
             },
             api_key="sk-keyless-smoke",
             base_url=base_url,
@@ -1634,6 +1636,7 @@ def smoke_sdk_restart_snapshot(base_url: str, executable: Path, update_snapshots
                 env={
                     "DSH_PERMISSION_MODE": "danger-full-access",
                     "DSH_TELEMETRY_DISABLED": "1",
+                    "FI_SESSION_LOG_ALLOW_CUSTOM_ENDPOINTS": MOCK_MODEL_HOST,
                 },
                 api_key="sk-keyless-smoke",
                 base_url=base_url,

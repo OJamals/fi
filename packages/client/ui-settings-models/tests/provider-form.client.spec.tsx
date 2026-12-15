@@ -620,7 +620,7 @@ describe('endpoint interrogation', () => {
     expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'fresh' }).checked).toBe(true)
     expect(screen.queryByRole('checkbox', { name: 'Fresh' })).toBeNull()
     // The already-configured row starts unchecked; the new one starts checked.
-    const boxes = [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+    const boxes = within(screen.getByRole('dialog', { name: en.fetchTitle })).getAllByRole<HTMLInputElement>('checkbox')
     expect(boxes.map(box => box.checked)).toEqual([false, true])
     fireEvent.click(screen.getByText(en.fetchAdopt))
 
@@ -736,7 +736,7 @@ describe('endpoint interrogation', () => {
 
     fireEvent.click(screen.getByText(en.fetchModels))
     await screen.findByText(en.fetchTitle)
-    const boxes = [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+    const boxes = within(screen.getByRole('dialog', { name: en.fetchTitle })).getAllByRole<HTMLInputElement>('checkbox')
     const first = boxes[0] as HTMLInputElement
     fireEvent.click(first)
     fireEvent.click(first)
@@ -866,6 +866,21 @@ describe('hand-declared providers', () => {
     )
     return { ...scripted, onClose }
   }
+
+  it('discovers a custom endpoint on creation without sending draft credentials while typing', async () => {
+    const discover = vi.fn(() => Promise.resolve(ok([{ id: 'new-model', contextWindow: 65536 }])))
+    const { mutate, onClose } = mountCard({}, { discover })
+    fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme' } })
+    fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://gateway.example/v1' } })
+    fireEvent.change(screen.getByLabelText(en.keyInput), { target: { value: 'test-key' } })
+    expect(discover).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText(en.create))
+    await waitFor(() => { expect(onClose).toHaveBeenCalledWith(true) })
+    expect(discover).toHaveBeenCalledOnce()
+    expect(JSON.stringify(mutate.mock.calls)).toContain('"autoDiscover":true')
+    expect(JSON.stringify(mutate.mock.calls)).toContain('"id":"new-model"')
+    expect(JSON.stringify(mutate.mock.calls)).not.toContain('test-key')
+  })
 
   it('creates a custom provider without changing the default model', async () => {
     const { face, mutate, set, onClose } = mountCard()
@@ -1355,7 +1370,7 @@ describe('hand-declared providers', () => {
     expect(screen.getByText(en.customNeedsBaseUrl)).toBeTruthy()
     fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://acme.test/v1' } })
     expect(screen.getByText(en.customNeedsModels)).toBeTruthy()
-    expect(buttonNamed(en.create).disabled).toBe(true)
+    expect(buttonNamed(en.create).disabled).toBe(false)
 
     // A model row with no id is not a model.
     fireEvent.click(screen.getByRole('button', { name: en.addModel }))

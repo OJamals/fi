@@ -5,17 +5,11 @@ import { checkRequestImages } from './images.ts'
 import { withTimeoutSignal } from './protocol.ts'
 import type { SubscriptionGrant } from './protocol.ts'
 
-// Native identity of the GitHub Copilot Chat client, verified 2026-11-01:
-// - VS Code 1.144.0 is the latest stable release (published 2026-10-28).
-// - The chat extension ships inside that tree: extensions/copilot/package.json at tag 1.144.0
-//   has version 0.72.0. The standalone vscode-copilot-chat repository was archived on
-//   2026-05-20, so it no longer tracks the real client.
-// - Header names and values: extensions/copilot chatMLFetcher.ts (X-Request-Id,
-//   X-Interaction-Id, X-Initiator, X-GitHub-Api-Version 2025-05-01) and the @vscode/copilot-api
-//   client (Editor-Version, Editor-Plugin-Version, VScode-SessionId, VScode-MachineId).
-const COPILOT_EDITOR_VERSION = 'vscode/1.144.0'
-const COPILOT_PLUGIN_VERSION = 'copilot-chat/0.72.0'
-const COPILOT_USER_AGENT = 'GitHubCopilotChat/0.72.0'
+// VS Code bundles the chat extension in extensions/copilot/package.json at the matching stable tag.
+const COPILOT_EDITOR_VERSION = 'vscode/1.150.0'
+const CHAT_VERSION = '0.78.0'
+const COPILOT_PLUGIN_VERSION = 'copilot-chat/' + CHAT_VERSION
+const COPILOT_USER_AGENT = 'GitHubCopilotChat/' + CHAT_VERSION
 /** Chat endpoints; the token exchange and copilot_internal/user keep 2025-04-01. */
 const COPILOT_CHAT_API_VERSION = '2025-05-01'
 const COPILOT_TOKEN_API_VERSION = '2025-04-01'

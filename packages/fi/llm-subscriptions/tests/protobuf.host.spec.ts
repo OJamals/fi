@@ -43,7 +43,7 @@ it('decodes fixed-width and varint fields and rejects malformed or oversized inp
 })
 
 it('maps JSON values through protobuf Value and bounds nesting', () => {
-  const roundTrip = (value: unknown): unknown => JSON.parse(JSON.stringify(decodeValue(encodeValue(value)))) as unknown
+  const roundTrip = (value: unknown): unknown => JSON.parse(JSON.stringify(decodeValue(encodeValue(value))))
   for (const value of [null, true, false, 0, -1.5, 'text', [], [1, [2]], {}, { a: { b: [null] } }]) expect(roundTrip(value)).toEqual(value)
   expect(decodeValue(encodeValue(undefined))).toBeNull()
   for (const value of [1n, () => 1, Symbol('x')]) expect(() => encodeValue(value)).toThrow('Unsupported protobuf value')

@@ -1510,7 +1510,10 @@ describe('installLlmReplay (through the real LlmRuntime)', () => {
     await ctx.plugin(DeepSeekLlmApiExtensionRegistry)
     const accepted = vi.fn()
     ctx.deepseekLlmApiExtensions.register('test_replay', {
-      prepare: () => ({ value: { version: 1 }, accept: accepted }),
+      prepare: (request) => {
+        expect(request.hostname).toBe('api.deepseek.com')
+        return { value: { version: 1 }, accept: accepted }
+      },
     })
     installLlmReplay(ctx, { file })
 

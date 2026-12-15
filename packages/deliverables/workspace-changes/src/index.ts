@@ -12,6 +12,7 @@ import { homedir, tmpdir } from 'node:os'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-agent'
+import type { FsTarget } from '@deepseek-ai/dsh-fs'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-subprocess'
 import type {} from '@deepseek-ai/dsh-tools'
@@ -156,11 +157,27 @@ export function apply(ctx: Context, config: Config): void {
   ctx.on('agent/turn-stopping', async ({ agent, turn }) => {
     await recorders.get(agent.session)?.stopping(turn)
   })
+  const patches = new WeakMap<object, TurnRecorder>()
+  const capture = async (target: FsTarget, actor: object | undefined) => {
+    const recorder = actor === undefined ? undefined : patches.get(actor)
+    if (recorder === undefined) return
+    recorder.capturePath(target.displayPath)
+    await recorder.settled()
+  }
+  const captureIntent = async <T>(target: FsTarget, actor: object | undefined, next: () => T | Promise<T>) => {
+    const intent = await next()
+    await capture(target, actor)
+    return intent
+  }
+  ctx.on('fs/write-intent', captureIntent, { prepend: true })
+  ctx.on('fs/edit-intent', captureIntent, { prepend: true })
+  ctx.on('fs/delete-intent', captureIntent, { prepend: true })
   ctx.on('tools/pre-execute', async (exec, next) => {
     const session = exec.agent?.session
     const recorder = session === undefined ? undefined : recorders.get(session)
     if (recorder !== undefined) {
-      recorder.capture(exec.name, exec.arguments)
+      if (exec.name === 'apply_patch') patches.set(exec, recorder)
+      else recorder.capture(exec.name, exec.arguments)
       await recorder.settled()
     }
     return next()

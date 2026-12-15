@@ -10,6 +10,13 @@ import type {
   ModelSelectionProjectionState,
 } from './types.ts'
 
+/** Validate chat overrides for both the Remote command and the stored projection. */
+export const chatOptionsSchema = z.strictObject({
+  instructions: z.string().trim().min(1).max(16384).optional(),
+  temperature: z.number().min(0).max(2).optional(),
+  maxTokens: z.number().int().positive().max(2147483647).optional(),
+})
+
 const modelSelectionSchema = z.object({
   provider: z.string().min(1),
   model: z.string().min(1),
@@ -17,11 +24,13 @@ const modelSelectionSchema = z.object({
 }) as unknown as z.ZodType<ModelSelection>
 
 const modelSelectionProjectionStateSchema = z.object({
+  options: chatOptionsSchema.optional(),
   lastUsed: modelSelectionSchema.nullable(),
   pending: modelSelectionSchema.nullable(),
 }) as z.ZodType<ModelSelectionProjectionState>
 
 const modelSelectionProjectionSchema = z.object({
+  options: chatOptionsSchema.optional(),
   lastUsed: modelSelectionSchema.nullable(),
   next: modelSelectionSchema.nullable(),
 }) as z.ZodType<ModelSelectionProjection>
@@ -36,10 +45,11 @@ function applyModelSelectionProjection(
   state: ModelSelectionProjectionState,
   event: SessionEvent,
 ): ModelSelectionProjectionState {
+  if (event.type === 'model/options') return { ...state, options: event.data }
   if (event.type === 'model/selection') {
     return sameSelection(state.pending, event.data)
       ? state
-      : { lastUsed: state.lastUsed, pending: event.data }
+      : { ...state, pending: event.data }
   }
   if (event.type !== 'request/header') return state
   const lastUsed: ModelSelection = {
@@ -52,7 +62,7 @@ function applyModelSelectionProjection(
   const pending = sameSelection(state.pending, lastUsed) ? null : state.pending
   return sameSelection(state.lastUsed, lastUsed) && pending === state.pending
     ? state
-    : { lastUsed, pending }
+    : { ...state, lastUsed, pending }
 }
 
 const modelSelectionProjection = {
@@ -62,9 +72,12 @@ const modelSelectionProjection = {
   apply: applyModelSelectionProjection,
   wire: {
     viewSchema: modelSelectionProjectionSchema,
-    view: state => ({ lastUsed: state.lastUsed, next: state.pending ?? state.lastUsed }),
+    view: state => ({
+      lastUsed: state.lastUsed, next: state.pending ?? state.lastUsed,
+      ...state.options === undefined ? {} : { options: state.options },
+    }),
   },
-  stateVersion: 2,
+  stateVersion: 3,
 } satisfies ProjectionDefinition<'modelSelection', ModelSelectionProjectionState>
 
 function sameSelection(left: ModelSelection | null, right: ModelSelection | null): boolean {

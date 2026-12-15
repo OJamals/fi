@@ -27,6 +27,8 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+支持图片输入的路由可以通过 `imageRequestPricing().target` 提供请求图片尺寸，使电脑操作的点击坐标与提供方收到的图片一致。
+
 当组合需要通过 pi-ai 的提供方目录、或通过 pi-ai 已安装目录未描述的网关路由模型请求时挂载本插件。`providers` 字典就是整个配置面：每个键都是请求用 `GenerateOptions.provider` 选择的提供方路由名。
 
 适配器接受 LLM 服务的[仅供请求使用的 user 输入](../llm/README.zh.md#use-this-package)，并可将其与持久历史混用。user 身份与来源不会进入 pi-ai 内容；assistant 回放元数据和工具调用关联仍由持久消息携带。
@@ -76,6 +78,7 @@ kind: "package-reference"
 
 | 字段 | 默认值 | 含义 |
 |---|---|---|
+| `autoDiscover` | 未限制列表的 API 密钥路由 | 在后台刷新兼容的 OpenAI 和 Anthropic 端点。显式列表需要主动启用。 |
 | `apiKeyEnv` | 无 | 按请求解析的凭据引用；省略时交由 pi-ai 环境发现 |
 | `displayName` | 提供方名 | 选择器界面显示的标签 |
 | `api` | 目录协议 | 协议格式；仅目录不提供的路由需要 |
@@ -87,6 +90,9 @@ kind: "package-reference"
 | `defaultMaxTokens` | `32,768` | 未描述模型的输出上限回退 |
 | `requestImagePixelBudget` | `4,194,304` | 每张确定性请求图片的总像素预算 |
 | `requestImageMaxBytes` | `1 MiB` | 每张请求图片在 base64 扩展前的编码字节目标 |
+| `requestImageMaxDimension` | 目录指定的宽高，缺省时每边 `2000` 像素 | 覆盖两条边的限制并保持宽高比 |
+| `maxRequestImages` | `50` | 每次请求保留的用户与工具图片数，若目录限额更低则取较小值。超限时在读取图片前触发卸载。 |
+| `imageOffloadCountQuantum` | `10`，不超过 `maxRequestImages` | 分批卸载最早的图片，减少对请求前缀的反复修改 |
 | `maxRequestImageBytes` | `20 MiB` | base64 图片载荷总上限，保留图片超过时请求以 `IMAGE_OFFLOAD_REQUIRED` 失败 |
 | `retryPolicy` | normal，5 次重试 | 由 `dsh-llm-retry` 执行的提供方自有重试策略 |
 
@@ -102,9 +108,9 @@ profile 的 `models` 列表会替换而非扩展路由的已安装目录；每�
 
 ### 实时订阅路由的模型发现
 
-空的 `models: []` 列表与省略该列表一样使用已安装目录；设置校验补入这个空默认值后，实时订阅模型发现仍然生效。非空列表仍表示显式选择，不会自动扩充。发现操作仍会列出所选范围之外新公布的订阅模型，用户无需清空已保存选择即可添加。
+省略 `models` 或设置 `models: []` 时，选择器会在已安装目录中补充新发布的订阅模型。非空列表将选择范围限定在指定模型内。手动发现仍会列出其他可添加的模型。
 
-一个完整目录路由（没有自己的 `models` 列表；`modelOverrides` 仍可重塑个别条目）若其已存凭据解析为 `OAuth`——用 pi-ai 自身的 `Models.getAuth` 核实，绝不直接读取原始凭据——就可能看到已安装目录之外的实时模型 id。适配器自身不携带任何提供方专属的抓取逻辑：它调用可选的 `llm-pi-ai/live-models` waterfall，由知道如何列出某一订阅提供方实时模型的插件（fi 的 `@fi/provider-compat`，服务于 Claude Code、Codex 与 Grok）以 id 与可选显示名作答。已安装目录之外的实时 id 会以其最相近目录模板的克隆形式提供——即与该 id 共享最长前缀的模型，若无任何模型共享前缀则取路由的第一个模型——因此它会经由与其同系列相同的 api、baseUrl 与兼容特性进行流式传输；只有 id 与名称会变化。`listModels`、`resolveModel`，以及点名某个仅存在于实时列表中的 id 的请求，都经由同一路径解析，下文的「从端点发现模型」也会把同一份实时 id 并入完整目录路由的回答。经过筛选的 `models` 列表，以及环境或 API 密钥鉴权，永远不会被这样扩充——它们保持配置或解析出的原样。此处不进行任何后台轮询；监听者应自行缓存其网络调用，且每次触达该路径的 `listModels`/发现/请求都会再次调用它。
+未设置 `apiKeyEnv` 时，适配器通过 pi-ai 的 `Models.getAuth` 检查订阅凭据。凭据为 `OAuth` 时，适配器向可选的 `llm-pi-ai/live-models` 监听器请求模型 ID 和名称。fi 的[提供方兼容插件](../../fi/provider-compat/README.zh.md)支持 Claude Code、Codex 和 Grok。新模型沿用目录中 ID 共同前缀最长的模型的协议、端点和能力。若没有共同前缀，则使用首项。已准备的调用在分派时沿用同一份模型信息，列表变化不会中断调用。
 
 ### 带推理（reasoning）与协议兼容运行
 
@@ -112,7 +118,7 @@ profile 的 `models` 列表会替换而非扩展路由的已安装目录；每�
 
 确切模型元数据将 `reasoning.efforts` 按可选强度从低到高排列。配置函数可从该列表中选择，再由 `prepareCall()` 校验具体强度。适配器只接收解析后的控制项。选择 `off` 不保证禁用推理：以省略推理字段表达该值的协议会沿用网关默认行为。所选等级下产生的推理 token 都计入该请求的输出上限。
 
-对于自托管 Chat Completions 端点，`thinkingTokenBudgetField` 选择推理预算参数，`vllmPriority` 在服务端启用优先级调度时设置整数调度优先级。模板参数接受 `$var: thinking.budget`。`openai-responses` 网关可设置 `supportsMaxOutputTokens: false` 来省略 `max_output_tokens`；Azure 与 Codex 传输会忽略这个共享兼容字段。这些控制均需显式启用；目录拥有的 Anthropic effort 和回退能力不是可配置开关。
+对于自托管 Chat Completions 端点，`thinkingTokenBudgetField` 选择推理预算参数，`vllmPriority` 在服务端启用优先级调度时设置整数调度优先级。模板参数接受 `$var: thinking.budget`。`openai-responses` 网关可设置 `supportsMaxOutputTokens: false` 来省略 `max_output_tokens`；Azure 与 Codex 传输会忽略这个共享兼容字段。这些控制均需显式启用；目录拥有的 Anthropic effort 和回退能力不是可配置开关。自定义 Completions 网关默认使用 system 角色，推理模型可启用 `supportsDeveloperRole`。若网关不接受工具调用中的 null 内容，可设置 `requiresNonNullAssistantContent`。若历史中有调用就必须提供工具字段，可设置 `requiresToolsWithToolHistory`。Completions 和 Responses 的 `promptCacheKeyMode` 可选 `auto`、`enabled` 或 `disabled`。
 
 ### 运行时更改配置
 
@@ -120,7 +126,11 @@ profile 的 `models` 列表会替换而非扩展路由的已安装目录；每�
 
 ### 从端点发现模型
 
-插件会回答「该提供方可以提供哪些模型？」，供配置界面正在编辑或起草的路由使用。已安装目录提供的路由直接由目录回答，不发网络请求，并将其 `input` 数组保留为发现结果的 `inputModalities`；只有目录未描述的路由才会经网络询问。`openai-completions` 与 `openai-responses` 使用带 bearer 鉴权的 `GET {baseURL}/models`，`anthropic-messages` 则以 `x-api-key` 和 `anthropic-version` 使用原生 `GET /v1/models?limit=1000` 语义；其列表 URL 接受带或不带末尾 `/v1` 的 API 根地址，因为网关文档两种写法都会发布，且只有该列表 URL 会归一化这一段，模型请求收到的仍是配置原样的 `baseURL`。已配置且具名的路由会在 Host 内部提供已存凭据与 profile `headers`，因此通过 `cordis.patch.yml` 或 Cordis 配置设置的部署标头可以到达模型发现请求，但不会成为发现请求或 Models 页面的字段；表单中新键入的密钥仍优先于已存凭据。解析器接受标准 `data` 数组或富信息 `models` 对象，并归一化每个候选的 id、显示名、上下文窗口与最大输出 token 数；Anthropic 的 `max_input_tokens` 与 `max_tokens` 会进入相同容量字段，即使对象条目点名了另一个规范 id，对象键仍是请求 id，原始类型的对象属性会被忽略，缺失的显示名则回退到该请求 id。回答是界面可以提供给用户采纳的候选元数据——不存储任何内容，`cordis.patch.yml` 仍然是决定路由服务内容的唯一事实。对于已存凭据解析为订阅 `OAuth` 授权的完整目录路由，同一回答还会带上上文「实时订阅路由的模型发现」当前在已安装目录之外报告的任何 id——采纳流程与「获取可用模型」操作都经由这同一份列表，无需第二套机制。
+手动发现不会更改已保存的设置。目录中的提供方会返回已安装模型的能力和额外的订阅模型。其他路由按协议查询端点。Chat Completions 和 Responses 使用 Bearer 认证访问 `GET {baseURL}/models`。Anthropic 使用 `x-api-key` 和 `anthropic-version` 请求头访问 `GET /v1/models?limit=1000`，目录地址允许以 `/v1` 结尾。Host 提供已保存的路由请求头和凭据，草稿中填写的新密钥优先。
+
+模型选择器处于活动状态时，会在后台刷新符合条件的已保存 API 路由。设有 `apiKeyEnv` 且使用完整目录的路由默认刷新。设置 `autoDiscover: false` 可关闭刷新，设置 `autoDiscover: true` 可补充显式选择的模型。已配置的模型信息优先。请求失败时保留上次列表，刷新取消后不发布暂存的条目。
+
+两种端点查询都接受 `data` 数组或以请求 ID 为键的 `models` 映射。同一 ID 以首次出现的记录为准。列表可提供名称、上下文和输出上限，以及支持的文本和图像输入。如果列表未提供受支持的输入类型，新模型使用路由的 `defaultInput`，默认仅支持文本。
 
 ### 失败与恢复
 
@@ -168,7 +178,7 @@ Config 更新严格验证发生变化的 provider。初始加载将已存储的�
 
 ### 回放与词汇
 
-成功 assistant 响应会存储带版本的、无损 JSON 回放状态，与产生它们的提供方和模型放在一起——响应级事实加每个流式块一条逐块条目。请求时，`LlmRuntime` 仅当同一适配器实例拥有两条路由时才传递回放状态；适配器校验它并恢复原生响应 id、提供方签名与可选的 `providerThinkingLevel` effort 元数据，缺失的 effort 元数据仍保持缺失。回放会对照 assistant 来源校验请求模型身份，并在提供方解析别名或回退时单独恢复 Anthropic 响应模型。回放状态缺失或无法使用时会降级为提供方无关内容，并保留 assistant 来源中必需的提供方和模型。pi-ai 不能在 assistant message 中承载 raster content，因此 assistant image history 保持为 assistant message，并使用确定性的 identity 和可用的只读 normalized-path text；该 occurrence 从不发送像素，也不会扰动周围的 native replay metadata。pi-ai 工具调用参数是解析后的对象，因此适配器解析输入并重新字符串化输出，以符合 harness 原始 JSON 约定；pi-ai 流内错误事件映射为终止 `finish` 分片。
+成功 assistant 响应会存储带版本的、无损 JSON 回放状态，与产生它们的提供方和模型放在一起——响应级事实加每个流式块一条逐块条目。请求时，`LlmRuntime` 仅当同一适配器实例拥有两条路由时才传递回放状态；适配器校验它并恢复原生响应 id、提供方签名与可选的 `providerThinkingLevel` effort 元数据，缺失的 effort 元数据仍保持缺失。回放会对照 assistant 来源校验请求模型身份，并在提供方解析别名或回退时单独恢复 Anthropic 响应模型。回放状态缺失或无法使用时会降级为提供方无关内容，并保留 assistant 来源中必需的提供方和模型。pi-ai 不能在 assistant message 中承载 raster content，因此 assistant image history 保持为 assistant message，并使用确定性的 identity 和可用的只读 normalized-path text；该 occurrence 从不发送像素，也不会扰动周围的 native replay metadata。pi-ai 工具调用参数是解析后的对象，因此适配器解析输入并重新字符串化输出，以符合 harness 原始 JSON 约定；pi-ai 流内错误事件映射为终止 `finish` 分片。对于 Anthropic Messages，只有系统提示词、工具和先前历史与记录的前缀摘要一致时才会回放带签名和已遮蔽的思考内容。手动思考模式下，尚未结束的当前工具轮次会保留思考内容。
 
 </details>
 
@@ -195,11 +205,11 @@ Config 更新严格验证发生变化的 provider。初始加载将已存储的�
 
 #### 模型看到什么
 
-所选目录模型会收到一条系统提示词（`GenerateOptions.system`，否则取历史中首条 `system` 消息的文本；首条 system 消息文本为空时不发送系统提示词）、其余历史、工具与 pi-ai 通用流式 API 支持的采样字段。每张保留图片前都会有文本，注明其完整附件 id 与实际请求尺寸。当前执行文件系统可以映射附件提供方的宿主对象时，该文本还会携带只读规范化对象路径，并警告规范化或请求投影可能缩放或重新编码上传内容。日志中的图片省略决策选中的每个出现位置都会在替换文本中保留自己的身份与当前已解析访问方式，其规范化附件不会读取或变换。当保留的出现位置按精确 base64 载荷仍超过路由的 `maxRequestImageBytes` 时，调用以 `IMAGE_OFFLOAD_REQUIRED` 失败，由 `dsh-compaction-image-offload` 用 `image/offload` 事件记录所选位置并重试步骤。提供方原生回放元数据只在适配器针对历史内容校验通过后恢复。
+所选目录模型会收到一条系统提示词（`GenerateOptions.system`，否则取历史中首条 `system` 消息的文本；首条 system 消息文本为空时不发送系统提示词）、其余历史、工具与 pi-ai 通用流式 API 支持的采样字段。每张保留图片前都会有文本，注明其完整附件 id 与实际请求尺寸。当前执行文件系统可以映射附件提供方的宿主对象时，该文本还会携带只读规范化对象路径，并警告规范化或请求投影可能缩放或重新编码上传内容。日志中的图片省略决策选中的每个出现位置都会在替换文本中保留自己的身份与当前已解析访问方式，其规范化附件不会读取或变换。当保留的图片数量超过 `maxRequestImages` 或精确的 base64 载荷超过 `maxRequestImageBytes` 时，调用以 `IMAGE_OFFLOAD_REQUIRED` 失败，由 `dsh-compaction-image-offload` 用 `image/offload` 事件记录所选位置并重试步骤。提供方原生回放元数据只在适配器针对历史内容校验通过后恢复。
 
 #### Token 影响
 
-提供方分词决定精确输入。保留图片会添加稳定的附件与坐标描述符；卸载占位符会替代省略图片的视觉 token。回放元数据可能让原生 API 复用提供方侧状态。
+提供方分词决定精确输入。保留图片会添加稳定的附件与坐标描述符；卸载占位符会替代省略图片的视觉 token。回放元数据可能让原生 API 复用提供方侧状态。对于已配置的目录模型，计量器按每个保留图片使用 pi-ai 的视觉 token 估算，并计入与实际发送一致的预览尺寸和占位文本。估算不读取图片字节。
 
 #### KV Cache 影响
 
@@ -209,7 +219,7 @@ Config 更新严格验证发生变化的 provider。初始加载将已存储的�
 
 #### 模型看到什么
 
-pi-ai 事件变成 harness 的推理、文本、工具调用、用量与 finish 分片。适配器把解析后的工具参数以原始 JSON 字符串传给 harness。
+pi-ai 事件变成 harness 的推理、文本、工具调用、用量与 finish 分片。适配器把解析后的工具参数以原始 JSON 字符串传给 harness。即使多个调用的参数交错到达，或提供方稍后才发送调用标识，每个工具调用也保留自己的块索引和当前标识。回放保持调用顺序，并按标识匹配每项结果。
 
 #### Token 影响
 
@@ -233,16 +243,16 @@ pi-ai 事件变成 harness 的推理、文本、工具调用、用量与 finish 
 - **完整替换 Config 可以移除继承的字典条目**——字段重置则恢复其继承值。
 - **`headers` 可以携带 redactor 永远看不到的凭据**——profile 解析会拒绝 Fetch 无法表示的名称与值，但该字典仍是纯字符串；以 `apiKeyEnv` 引用存储凭据。
 - **发现操作不更改已配置模型**——需显式将发现结果采纳到路由配置中。
-- **实时模型发现自身不带任何抓取逻辑**——本包只调用 `llm-pi-ai/live-models` waterfall；若没有挂载知道某订阅提供方实时列表端点的监听者，每条路由都只保有其已安装目录。这道口子按设计也很窄：只有凭据解析为 `OAuth` 的订阅路由才会被询问；自动扩充选择器还要求路由使用完整目录。
+- **订阅列表可选。** 监听器缺失或失败时，路由仍会提供已配置的模型。
 - **Anthropic API 密钥模型发现最多读取 1,000 个模型**——请求使用 API 的最大页大小，但不会遍历 `has_more`；第一页之外的条目需要手工添加。
 - **每条路由一种协议格式**——混合协议目录路由无法承载另一协议格式的模型；把提供方拆到两个路由键是变通办法。
 - **模态声明不受校验**——声明 `image` 而其网关不支持的模型会在提示词准入后被提供方拒绝。持久图片仍留在历史中，同一误声明模型可能再次失败；切换到纯文本模型仍然可行，因为共享 LLM 运行时会针对该请求把图片引用投影为稳定文本。
 - **未认证路由取决于其协议**——不点名凭据的路由解析为已配置但无密钥，但 pi-ai 的 OpenAI 兼容实现仍要求 API 密钥或 `Authorization` 标头，因此无密钥本地服务器需要由 `apiKeyEnv` 引用或 `headers` 中的 `Authorization` 条目提供的占位凭据。
 - **不支持 `GenerateOptions.stop`**——pi-ai 的通用流式选项无法跨提供方保证停止序列行为。
 - **只有历史中首条 `system` 消息会成为 pi-ai 的 `systemPrompt`**——pi-ai 只有一个系统槽位，因此后续的 `system` 消息，或在同时设置了 `GenerateOptions.system` 时的首条消息，会在原位置折叠为 `user` 消息；系统提示词的提供方专属放置遵循 pi-ai，而非 harness 自有的协议覆盖。system 图片（包括首条 system 图片）会以 `UNSUPPORTED_CONTENT` 失败；assistant 图片改用 assistant-history text fallback。
-- **提供方 HTTP 状态不可用**——pi-ai 错误事件不跨提供方暴露稳定 HTTP 状态。
+- **HTTP 元数据取决于传输方式。** 适配器优先读取实际 HTTP 错误状态，避免误用响应正文中引用的状态码。失败时会尽可能保留请求标识和 `retry-after-ms` 或 `retry-after` 中的正数重试延迟。HTTP 成功后发生的流错误仅保留请求标识。没有响应时，适配器先检查错误开头的状态码，再检查错误文本。
 - **重试策略由提供方自有，而非 SDK 重试**——pi-ai SDK 重试保持禁用，因此持久 agent（智能体）步骤与 `llm/retry` 事件拥有每个可见尝试，直接 `ctx.llm.stream()` 调用仍是单次尝试。
-- **流式工具调用参数只在调用结束时解析一次**——安装的 pi-ai 带有 [`patches/@earendil-works__pi-ai@1.4.0.patch`](../../../patches/@earendil-works__pi-ai@1.4.0.patch)，它移除了每个流适配器中对整段累计参数 JSON 的逐 delta 重新解析（上游 [earendil-works/pi#9265](https://github.com/earendil-works/pi/issues/9265)）；未打补丁时，数 MB 的参数流会在事件循环上消耗 O(n²) CPU，并使进程内所有会话停滞。在 `toolcall_end` 之前，pi-ai partial 的工具调用 `arguments` 保持为 `{}`；本适配器只读取 delta 字符串与最终参数。每次升级 pi-ai 时都要重新应用或撤销该补丁。
+- **工具参数**以增量字符串到达，由 SDK 增量解析。若 SDK 报告完成的调用参数无效，适配器会在执行前以 `INVALID_TOOL_ARGUMENTS` 拒绝该次尝试。截断响应保留输出上限原因。[pi-ai 补丁](../../../patches/@earendil-works__pi-ai@1.10.0.patch) 保留 Codex 连接与 Gemini 工具签名。
 
 <a id="dev-note"></a>
 ### 开发备注

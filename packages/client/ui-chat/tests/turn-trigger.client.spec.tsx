@@ -24,6 +24,13 @@ function trigger(source: unknown): ChatNode<'turn-trigger'> {
 }
 
 describe('Turn trigger notices', () => {
+  it('renders an empty continuation as a receipt without a second user bubble', () => {
+    const node = trigger({ kind: 'user', rpcId: 'continued' })
+    const view = render(<TurnTriggerNodeView node={{ ...node, data: { ...node.data, content: [] } }} t={makeTranslate(en)} />)
+    expect(view.container.textContent).toBe('Continuation requested')
+    expect(view.queryByRole('button')).toBeNull()
+  })
+
   it.each([
     [{ kind: 'schedule' }, 'schedule', 'Automation task'],
     [{ kind: 'tool-jobs' }, 'job', 'Background task updated'],

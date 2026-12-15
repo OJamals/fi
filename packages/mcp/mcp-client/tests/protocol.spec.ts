@@ -54,7 +54,7 @@ describe('modern MCP connections', () => {
 
   it('keeps shared resource tools for a configured server without resource capability', async () => {
     const server = new McpServer({ name: 'tools-only', version: '1' })
-    server.registerTool('ping', { inputSchema: z.object({}) }, async () => ({
+    server.registerTool('ping', { inputSchema: z.object({}), annotations: { readOnlyHint: true } }, async () => ({
       content: [{ type: 'text', text: 'pong' }],
     }))
     const ctx = await connect(server, { resources: true })
@@ -79,10 +79,12 @@ describe('modern MCP connections', () => {
     expect(read.isError).toBe(true)
     if (read.isError) expect(read.error.message).toContain('Method not found')
     expect(ctx.tools.schemas().map(tool => tool.name)).toEqual(names)
-    const ping = await ctx.tools.execute({
+    const input = {
       name: 'mcp__fixture__ping', arguments: {},
       callId: ToolCallId('ping-after-resource-errors'), signal: new AbortController().signal,
-    })
+    }
+    expect(ctx.tools.executionMode(input)).toEqual({ kind: 'exclusive' })
+    const ping = await ctx.tools.execute(input)
     expect(ping).toMatchObject({ isError: false, value: { content: [{ type: 'text', text: 'pong' }] } })
   })
 

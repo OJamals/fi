@@ -207,6 +207,18 @@ export class SessionInputShell implements SessionInput {
   // ---- SessionInput face ----
 
   /**
+   * Recover text after the current editor contents without flattening references.
+   * @param text - paragraphs to append.
+   * @returns false when teardown or command submission owns the editor.
+   */
+  appendToDraft(text: string): boolean {
+    if (this.disposed || this.snapshot.phase === 'submitting' || this.snapshot.phase === 'adjudicating') return false
+    const { clipboardText, occurrences } = this.projection
+    this.draftEditor.restoreDraft(clipboardText ? clipboardText + '\n\n' + text : text, occurrences)
+    return true
+  }
+
+  /**
    * Replace the whole draft (persisted-draft seed and programmatic writes).
    * Placeholder-sanitized; newlines split paragraphs; the caret lands at the
    * end. Merged into history so a seed is not an undoable step of its own.

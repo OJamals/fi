@@ -6,10 +6,8 @@ import { basename, dirname, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-skill'
-import { apply as applyClaudeHooks, Config as ClaudeHooksConfig, inject as claudeHookInject } from '@deepseek-ai/dsh-hooks-claude-code'
-import { apply as applyCodexHooks, Config as CodexHooksConfig, inject as codexHookInject } from '@deepseek-ai/dsh-hooks-codex'
-import { apply as applyMcpClient, Config as McpClientConfig, inject as mcpClientInject, type Config as McpClientConfigValue } from '@deepseek-ai/dsh-mcp-client'
-import type { ManagedPluginItemId } from './types.ts'
+import type { Config as McpClientConfigValue } from '@deepseek-ai/dsh-mcp-client'
+import type { ManualServer, ManagedPluginItemId } from './types.ts'
 import type { PluginHook, PluginInventory, PluginMcpServer, PluginSkill } from './manifest.ts'
 import type { ResolvedManagedPlugin } from './index.ts'
 
@@ -37,17 +35,60 @@ export async function mountManagedPlugins(
     await mountSkills(agent, plugin)
     for (const server of plugin.inventory.mcpServers) {
       if (!selected(plugin, server.id) || !supported(plugin.inventory, server.id)) continue
+      const { Config, inject: mcpClientInject, apply } = await import('@deepseek-ai/dsh-mcp-client')
+      signal?.throwIfAborted()
       requireServices(agent, plugin, 'MCP server', server.id, server.name, mcpClientInject)
       await mountCancelable(agent.ctx.plugin({
         name: `managed-mcp-${token(plugin, server.id)}`,
-        Config: McpClientConfig,
-        inject: mcpClientInject,
-        apply: applyMcpClient,
-      }, mcpConfig(plugin, server)), signal)
+        Config, inject: mcpClientInject, apply,
+      }, mcpConfig(plugin, server, Config)), signal)
     }
     const hooks = plugin.inventory.hooks.filter(hook => selected(plugin, hook.id) && supported(plugin.inventory, hook.id))
     if (hooks.length > 0) await mountHooks(agent, plugin, hooks)
   }
+}
+
+/**
+ * Resolve a manual entry identically for connection tests and live sessions.
+ * @param server - approved public fields.
+ * @param values - host-only environment or header values.
+ * @param resolve - schema from the lazily imported client.
+ * @returns resolved MCP client settings.
+ */
+export function manualConfig(
+  server: ManualServer,
+  values: Record<string, string>,
+  resolve: typeof McpClientConfigValue,
+): McpClientConfigValue {
+  return resolve(server.transport === 'stdio'
+    ? { ...server, args: [...server.args], env: values }
+    : { ...server, headers: values })
+}
+
+/**
+ * Activate independent manual servers in the new agent's scope. Each client owns its reconnect policy.
+ * @param agent - prepared agent that owns the clients.
+ * @param servers - validated host settings with explicit activation choices.
+ * @param signal - cancels connections if session creation stops.
+ * @returns completion of the initial connection attempts.
+ */
+export async function mountServers(
+  agent: Agent,
+  servers: readonly { server: ManualServer; enabled: boolean; values: Record<string, string> }[],
+  signal?: AbortSignal,
+): Promise<void> {
+  const enabled = servers.filter(entry => entry.enabled)
+  if (enabled.length === 0) return
+  if (!agent.ctx.get('tools')) throw new Error('Manual MCP servers require the tools service')
+  const { Config, inject, apply } = await import('@deepseek-ai/dsh-mcp-client')
+  await Promise.all(enabled.map(async ({ server, values }) => {
+    signal?.throwIfAborted()
+    const config = manualConfig(server, values, Config)
+    await mountCancelable(agent.ctx.plugin({
+      name: `manual-mcp-${server.serverName}`,
+      Config, inject, apply,
+    }, config), signal)
+  }))
 }
 
 /** A started Cordis Fiber, narrowed to the two operations {@link mountCancelable} needs. */
@@ -113,7 +154,10 @@ function registerSkill(ctx: Context, plugin: ResolvedManagedPlugin, skill: Plugi
 }
 
 async function mountHooks(agent: Agent, plugin: ResolvedManagedPlugin, hooks: readonly PluginHook[]): Promise<void> {
-  const inject = plugin.inventory.dialect === 'claude' ? claudeHookInject : codexHookInject
+  const bridge = plugin.inventory.dialect === 'claude'
+    ? await import('@deepseek-ai/dsh-hooks-claude-code')
+    : await import('@deepseek-ai/dsh-hooks-codex')
+  const { inject } = bridge
   for (const hook of hooks) {
     requireServices(agent, plugin, 'hook', hook.id, hook.event, inject)
   }
@@ -124,25 +168,14 @@ async function mountHooks(agent: Agent, plugin: ResolvedManagedPlugin, hooks: re
     await writeFile(join(directory, 'hooks.json'), JSON.stringify({ hooks: hookConfig(hooks) }), { encoding: 'utf8', mode: 0o600 })
   }, `managed-hooks-cleanup(${plugin.pluginId})`)
   const configPath = join(directory, 'hooks.json')
-  if (plugin.inventory.dialect === 'claude') {
-    await agent.ctx.plugin({
-      name: `managed-claude-hooks-${token(plugin, 'hooks')}`,
-      Config: ClaudeHooksConfig,
-      inject: claudeHookInject,
-      apply: applyClaudeHooks,
-    }, {
-      configPath,
-      pluginRoot: plugin.root,
-      ...agent.session.header.cwd === undefined ? {} : { projectDir: agent.session.header.cwd },
-    }).await()
-    return
-  }
+  const { Config, apply } = bridge
+  const options = plugin.inventory.dialect === 'claude'
+    ? { configPath, pluginRoot: plugin.root, ...agent.session.header.cwd === undefined ? {} : { projectDir: agent.session.header.cwd } }
+    : { configPath }
   await agent.ctx.plugin({
-    name: `managed-codex-hooks-${token(plugin, 'hooks')}`,
-    Config: CodexHooksConfig,
-    inject: codexHookInject,
-    apply: applyCodexHooks,
-  }, { configPath }).await()
+    name: `managed-${plugin.inventory.dialect}-hooks-${token(plugin, 'hooks')}`,
+    Config, inject, apply,
+  }, options).await()
 }
 
 /**
@@ -173,7 +206,11 @@ function requireServices(
   )
 }
 
-function mcpConfig(plugin: ResolvedManagedPlugin, server: PluginMcpServer): McpClientConfigValue {
+function mcpConfig(
+  plugin: ResolvedManagedPlugin,
+  server: PluginMcpServer,
+  McpClientConfig: typeof McpClientConfigValue,
+): McpClientConfigValue {
   const config = object(server.config)
   if (typeof config.command === 'string') {
     return McpClientConfig({

@@ -193,6 +193,20 @@ Compares public registry responses on the Host; the Client owns the initial sele
  * @throws rejects when the service has been unloaded.
  */
 @Remote async fastest(): Promise<string | null>
+
+/**
+ * Read or change the user's MCP and local plugin choices on hosts with the registry enabled.
+ * @param request - one explicitly submitted management action.
+ * @returns a redacted snapshot, or null when this profile disables the registry.
+ */
+@Remote async integrations(request: IntegrationRequest): Promise<IntegrationSettings | null>
+
+/**
+ * Manage the active profile's native provider and its saved application decisions.
+ * @param request Explicit settings action. Only a permission request can prompt the operating system.
+ * @returns Current controls, or null for an unsupported host or a profile without an editable provider.
+ */
+@Remote async computerUse(request: ComputerUseRequest): Promise<ComputerUseSettings | null>
 ```
 
 Source: [`packages/client/ui-plugin-manager/src/index.ts`](../../packages/client/ui-plugin-manager/src/index.ts)

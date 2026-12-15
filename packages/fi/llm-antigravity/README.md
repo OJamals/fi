@@ -18,7 +18,7 @@ Antigravity OAuth adapter and Cloud Code transport for fi. Registers the Antigra
 - [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
 - [Dev Note](#dev-note)
 
-`callCodeAssistChat` exposes the shared Gemini message and SSE codec to the native Code Assist subscription adapter. It uses the fixed Code Assist endpoint, truthful FI headers, and an explicit entitled project, without adding the Antigravity request identity. `callGeminiChat` applies the same codec to a public Gemini `streamGenerateContent` endpoint named by the caller: an HTTPS API root, the model path, `x-goog-api-key`, caller-supplied identity headers, and the bare request without a Cloud Code envelope or session id. It rejects redirects, reads unwrapped and `response`-wrapped events, can replace `thinkingConfig` and add `generationConfig` fields, and returns a non-success upstream reply unchanged for the caller to classify.
+`callGeminiChat` applies the Gemini message and SSE codec to a public Gemini `streamGenerateContent` endpoint named by the caller: an HTTPS API root, the model path, `x-goog-api-key`, caller-supplied identity headers, and the bare request without a Cloud Code envelope or session id. It rejects redirects, reads unwrapped and `response`-wrapped events, can replace `thinkingConfig` and add `generationConfig` fields, and returns a non-success upstream reply unchanged for the caller to classify.
 
 <a id="summary"></a>
 ## Summary

@@ -9,6 +9,8 @@ English | [中文](README.zh.md)
 
 ## Summary
 
+Opening a saved subscription loads the available models automatically. Refresh failures leave saved choices editable.
+
 `@fi/client-ui-model-signin` adds one subscription sign-in section to the Models settings page for providers whose value is a subscription the user already holds — Claude Pro/Max, ChatGPT Plus/Pro, SuperGrok/X Premium, Antigravity, OpenCode Console, and Ollama Cloud. It renders through the Models section's footer extension slot. A compact selector lists only providers for which the Host has registered a supported subscription sign-in flow, so a composition without an adapter simply omits it. Choose the API-key field when the provider authenticates with a key instead.
 
 ## Table of Contents
@@ -43,7 +45,7 @@ Subscription provider names appear in lowercase in the sign-in selector and Mode
 
 `SUBSCRIPTION_PROVIDER_IDS` in `src/client/store.ts` owns the route ids and order; `OFFERED` derives their credential keys. A provider the Host has not registered is skipped. The joined offered rows register through `ctx.modelSettingsSubscriptions`, so the Models page groups only available subscription routes and restores their rows to the main list if a flow disappears. When the generic model selector is mounted, this plugin registers the static ids with its `ctx.modelSubscriptions` service, placing available subscription model groups in a labeled bottom section without changing selection or authentication. The section offers `oauth` methods and Ollama Cloud's native `device` method; Cline also offers its account-key method; other API keys remain on the Models page.
 
-The selector also offers GitHub Copilot, Cursor, Kiro, Cline Free/Pass, and Gemini Code Assist. Cline's scoped account-key flow is offered alongside OAuth and device approval; generic API-key providers remain on the Models page. The five native routes use the `fi-subscriptions` editor and ids-only model selections.
+The selector also offers GitHub Copilot, Cursor, Kiro, and Cline Free/Pass. Cline's scoped account-key flow is offered alongside OAuth and device approval; generic API-key providers remain on the Models page. The four native routes use the `fi-subscriptions` editor and ids-only model selections.
 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation

@@ -28,13 +28,18 @@ export function apply(ctx: Context): void {
   ctx.tools.register(markAdjacentAgentSendMessageTool(defineTool({
     name: 'send_message',
     description:
-      'Send a message to an agent. A working agent receives it at its next step; an idle agent starts a new turn with it. '
-      + 'Returns delivery confirmation, not the agent\'s answer.',
+      'Send text to one agent. A working agent receives it at its next step. An idle agent wakes. '
+      + 'Returns delivery confirmation. Never forward secrets or private chat history.',
     parameters: {
       agent_id: {
         type: 'string',
         required: true,
-        description: 'The agent id of your direct continuable child, or your direct parent when you are a resident continuable child.',
+        description: 'Target ID from list_agents or the sender of a received message.',
+      },
+      scope: {
+        type: 'string',
+        enum: ['adjacent', 'host'],
+        description: 'adjacent (default) reaches a direct continuable child or its parent. host reaches a live peer across chats.',
       },
       message: {
         type: 'string',
@@ -65,7 +70,7 @@ export function apply(ctx: Context): void {
         sender,
         brandString<SessionId>(args.agent_id),
         message,
-        { signal: exec.signal },
+        { signal: exec.signal, scope: args.scope ?? 'adjacent' },
       )
       return { messageId }
     },

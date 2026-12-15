@@ -82,10 +82,15 @@ describe('tool-lsp registration', () => {
     expect(ctx.tools.get('lsp')?.timeoutMs).toBe(5000)
   })
 
-  it('exposes exactly the four operations in the schema enum', async () => {
+  it('allows concurrent execution of the four navigation queries', async () => {
     const { ctx } = await mount(stubProvider(() => okLocations))
     const schema = ctx.tools.get('lsp')?.parameters as { properties: { operation: { enum: string[] } } }
     expect(schema.properties.operation.enum).toEqual(['goToDefinition', 'findReferences', 'goToImplementation', 'hover'])
+    const tool = ctx.tools.get('lsp')
+    for (const operation of schema.properties.operation.enum) {
+      expect(tool?.isConcurrencySafe?.({ operation, file_path: 'a.ts', line: 1, character: 1 })).toBe(true)
+    }
+    expect(tool?.isConcurrencySafe?.({ operation: 'rename', file_path: 'a.ts', line: 1, character: 1 })).toBe(false)
   })
 
   it('has no default export (namespace plugin shape)', () => {

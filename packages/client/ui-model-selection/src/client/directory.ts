@@ -6,7 +6,7 @@
  */
 import type { TrackProductEvent } from '@deepseek-ai/dsh-client-product-analytics/client'
 import type {
-  ModelCatalogFailure, ModelProviderGroup, ModelSelection, ModelSelectionProjection,
+  ChatOptions, ModelCatalogFailure, ModelProviderGroup, ModelSelection, ModelSelectionProjection,
 } from '@deepseek-ai/dsh-api-session-controller/types'
 import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
 import type { RemoteResult, TypertClientRemote } from '@deepseek-ai/dsh-typert-protocol'
@@ -18,6 +18,8 @@ import type { ModelCatalogDirectory } from './catalog.ts'
 export interface ModelDirectoryState {
   /** Saved selection, retained even when its provider or model leaves the catalog. */
   current: ModelSelection | null
+  /** Saved overrides for the current chat. */
+  options?: ChatOptions
   /** Saved effort caption retained when the selected model is unavailable. */
   retainedEffort?: string
   /** Whether the current selection is present in the available catalog; null while unresolved. */
@@ -167,6 +169,7 @@ export class ModelDirectory {
       this.store.set({
         current: catalog.value === null ? null : this.store.getSnapshot().current,
         ...retainedEffort === undefined ? {} : { retainedEffort },
+        ...projected?.options === undefined ? {} : { options: projected.options },
         routable: null,
         groups: catalog.value?.groups ?? [],
         failures: catalog.value?.failures ?? [],
@@ -182,6 +185,7 @@ export class ModelDirectory {
     this.store.set({
       current: selection,
       ...retainedEffort === undefined ? {} : { retainedEffort },
+      ...projected.options === undefined ? {} : { options: projected.options },
       routable,
       groups: catalog.value.groups,
       failures: catalog.value.failures,

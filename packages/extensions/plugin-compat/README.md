@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-This package scans a local Claude Code or Codex plugin directory without executing any of its content, and keeps a durable global registry of the plugins a person has explicitly imported. Every import and every skill, MCP server, or hook enablement is a deliberate command; nothing activates on discovery. Skills start enabled, while MCP servers and hooks — which spawn local commands or reach a network server — start disabled until enabled by name. Enabled, still-valid contributions mount through the existing `dsh-skill`, `dsh-mcp-client`, `dsh-hooks-claude-code`, and `dsh-hooks-codex` capabilities when a new session composes.
+fi imports skills, MCP servers and command hooks from local Codex and Claude Code directories. The scanner reads files without executing them. Importing enables supported skills. Each server or hook requires separate consent. Users can also add standalone MCP servers.
 
 ## Table of Contents
 
@@ -31,7 +31,7 @@ Mount this service to let a person import their own local Claude Code or Codex p
 
 ### Enable the plugin and the commands
 
-Both rows ship `disabled: true` in `dsh-base`; enable them together with a patch:
+The Web profile enables the registry for [Plugins](../../client/ui-plugin-manager/README.md). Both rows start disabled in the base bundle. To enable the registry and its optional commands together, apply this patch.
 
 ```yaml
 - id: plugin-compat
@@ -46,14 +46,16 @@ Both rows ship `disabled: true` in `dsh-base`; enable them together with a patch
 
 ### Import and enable a plugin
 
-Once enabled, a person drives every mutation through the registered commands — there is no automatic action on discovery:
+The optional command plugin manages local imports at global scope.
 
 - `/plugin-import <local plugin directory>` — scans the directory (a `.claude-plugin/plugin.json` or `.codex-plugin/plugin.json` manifest, or Claude's manifest-free `skills/`, `hooks/hooks.json`, `.mcp.json` layout) and records it at global scope. Skills are enabled; MCP servers and hooks are not.
 - `/plugin-list` — lists imported plugins, their components, and any diagnostics.
 - `/plugin-enable <plugin id> [skill|mcp|hook:<item id>]` / `/plugin-disable ...` — enables or disables a whole plugin or one component.
 - `/plugin-remove <plugin id>` — drops the association.
 
-A change takes effect the next time a session composes; `mountManagedPlugins` runs from `agent/created`, so an already-published agent keeps its existing composition. `PluginCompatService` also exposes `list`/`importLocal`/`remove`/`setEnabled`/`resetOverride` directly, including workspace-scoped selection layered over the global baseline, for a future settings surface to drive without a command line.
+Changes apply when a new agent is created. Workspace overrides for imports remain available through the service. The Plugins page manages global settings.
+
+The registry loads the scanner when a local plugin needs inspection. **Update from disk** checks the plugin’s original path, format and identity. If the files changed, fi retains the plugin ID and data directory, disables every component and clears all workspace component overrides. The plugin switch and workspace-level plugin switches retain their values. An unchanged scan preserves the revision and all approvals.
 
 ### Observable success and failures
 
@@ -73,14 +75,17 @@ A change takes effect the next time a session composes; `mountManagedPlugins` ru
 
 `PluginCompatService` (`src/index.ts`) owns one versioned JSON document (global plugins, plus workspace-local plugins and overrides) at `<dshHome>/plugin-compat.json`, written through `dsh-atomic-write`'s file lock and atomic rename. Every mutation serializes through one internal queue and carries an optimistic-concurrency revision. `resolveForWorkspace()` (invoked from `agent/created`) re-scans each enabled plugin and requires its fingerprint to still match the imported one before returning it for mounting.
 
+The Host loads the scanner and registry parser on demand. Packaging replaces previous bundles and includes only the public type entry alongside the bundled JavaScript.
+
 `src/runtime.ts` mounts each resolved, enabled, scanner-supported contribution as a child plugin scoped to the composing agent's own `agent.ctx` (so it unwinds with that agent): a skill contribution calls `ctx.skills.register()` directly; an MCP server mounts `dsh-mcp-client` with a translated `StdioConfig`/`StreamableHttpConfig`; hook contributions materialize a private, `0o600` temporary `hooks.json` (cleaned up on disposal) and mount `dsh-hooks-claude-code` or `dsh-hooks-codex` pointed at it — the same native bridges an unmodified deployment already uses.
 
-`src/command.ts` is the only shipped consent surface: five `dsh-commands` registrations that call the service at global scope. No Settings UI is shipped in this change (see [Known Limitations](#known-limitations-and-deferred-work)).
+The Plugins page sends one `IntegrationRequest` per read or change. Each write checks the revision. The returned `IntegrationSettings` snapshot exposes saved environment and header names only. These values live in the host registry file with mode `0600`. Changing the executable, arguments, working directory or URL requires replacing existing values. Each save disables the server for review.
 
 ### Source map
 
 | File | Role |
 |---|---|
+| [`src/document.ts`](src/document.ts) | Validates saved plugin and server settings when the host reads an existing registry |
 | [`src/manifest.ts`](src/manifest.ts) | Bounded, read-only scanner: discovery, containment checks, validation, diagnostics, fingerprint |
 | [`src/index.ts`](src/index.ts) | `PluginCompatService`: the persisted document, mutation queue, and `agent/created` activation |
 | [`src/runtime.ts`](src/runtime.ts) | Mounts resolved skills, MCP servers, and hooks onto one agent's scoped context |
@@ -118,7 +123,7 @@ No effect until a plugin is imported and a component enabled. Once mounted, an e
 
 These limits define what this package does not do. They are current package constraints, not a task backlog.
 
-- **No Settings UI.** `/plugin-import`, `/plugin-list`, `/plugin-enable`, `/plugin-disable`, and `/plugin-remove` are the only shipped consent surface. `PluginCompatService`'s public methods, including workspace-scoped selection, are ready for a future browser settings card to drive directly.
+- **Manual MCP servers are global.** Enabled servers start for each new agent. Use the native MCP client configuration for deployment-specific overrides.
 - **Local roots only.** Marketplace download and installation stay outside this package; import a plugin that is already present on disk.
 - **The fingerprint covers discovered files, not their behavior.** It hashes every manifest, skill, resource, MCP, and hook configuration file the scan discovers, but a hook command's own script, and any dependency it loads at run time, are outside the fingerprint and outside this package's execution-integrity guarantee.
 - **Unsupported components stay visible, never active.** A skill field, hook event, hook type, or manifest key the scanner does not recognize is recorded as a diagnostic and cannot be enabled; there is no override.
@@ -130,6 +135,6 @@ These limits define what this package does not do. They are current package cons
 <details>
 <summary>Working context for maintainers — click to expand</summary>
 
-This package owns compatibility scanning, the persisted import registry, and per-agent activation. It does not own scope persistence UI or agent composition beyond mounting on `agent/created` — a Settings surface presenting the resulting snapshots is future work.
+The [plugin manager](../../client/ui-plugin-manager/README.md) owns browser controls. The [MCP client](../../mcp/mcp-client/README.md) owns discovery, tool loading and reconnection.
 
 </details>

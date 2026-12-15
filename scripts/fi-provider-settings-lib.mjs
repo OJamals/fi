@@ -4,7 +4,7 @@ import * as fs from 'node:fs/promises'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 
-const REQUIRED_PROVIDERS = ['grokCode', 'antigravityCli', 'claudeCode', 'codexCli']
+const REQUIRED_PROVIDERS = ['opencodeConsole', 'grokCode', 'antigravityCli', 'claudeCode', 'codexCli']
 const SECRET_FIELD_NAMES = new Set([
   'accesstoken',
   'apikey',

@@ -119,9 +119,9 @@ describe('provider compatibility metadata', () => {
     expect(settings.codexCli.oauth.scopes).toContain('api.connectors.invoke')
     // Release versions advance with the daily metadata refresh; captured fingerprints change only by review.
     expect(settings.claudeCode.latestReleaseVersion).toMatch(/^\d+\.\d+\.\d+$/)
-    expect(settings.claudeCode.fingerprintCapturedVersion).toBe('2.1.316')
+    expect(settings.claudeCode.fingerprintCapturedVersion).toBe('2.1.347')
     expect(settings.antigravityCli.latestReleaseVersion).toMatch(/^\d+\.\d+\.\d+$/)
-    expect(settings.antigravityCli.fingerprintCapturedVersion).toBe('1.4.12')
+    expect(settings.antigravityCli.fingerprintCapturedVersion).toBe('1.5.31')
     expect(settings.claudeCode.fingerprintEvidence.artifact.binarySha256).toMatch(/^[a-f0-9]{64}$/)
     expect(settings.antigravityCli.releaseEvidence.verifiedArtifact.sha256).toMatch(/^[a-f0-9]{64}$/)
   })
@@ -186,13 +186,33 @@ describe('subscription headers', () => {
     expect(headers['X-Caller']).toBe('preserved')
   })
 
+  it.each([
+    ['claude-sonnet-5-5', true, true],
+    ['Claude-Opus-5-5', true, true],
+    ['claude-fable-5-1', true, true],
+    ['claude-opus-5', false, true],
+    ['claude-sonnet-5', false, false],
+    ['claude-future', false, false],
+    ['constructor', false, false],
+  ] as const)('uses the captured Claude features for %s', (model, perTurn, toolChanges) => {
+    const headers = subscriptionHeaders('anthropic', model, 'session-test', 45_000, {
+      Authorization: 'Bearer sk-ant-oat-test-placeholder',
+      'anthropic-beta': 'oauth-2025-04-20,custom-flag',
+    })
+    const betas = headers['anthropic-beta']!.split(',')
+    expect(betas.includes('per-turn-control-2026-07-01')).toBe(perTurn)
+    expect(betas.includes('mid-conversation-tool-changes-2026-07-01')).toBe(toolChanges)
+    expect(betas).toContain('custom-flag')
+    expect(new Set(betas).size).toBe(betas.length)
+  })
+
   it('uses the captured Haiku beta set and request metadata for Claude', () => {
     const headers = subscriptionHeaders('anthropic', 'claude-haiku-4-5', 'session-test', 45_001, {
       Authorization: 'Bearer sk-ant-oat-test-placeholder',
       'User-Agent': HARNESS_USER_AGENT,
     })
 
-    expect(headers['User-Agent']).toBe('claude-cli/2.1.316 (external, sdk-cli)')
+    expect(headers['User-Agent']).toBe('claude-cli/2.1.347 (external, sdk-cli)')
     expect(headers['X-Claude-Code-Session-Id']).toBe('session-test')
     expect(headers['X-Stainless-Timeout']).toBe('46')
     expect(headers['anthropic-beta']).toContain('claude-code-20250219')
@@ -255,7 +275,7 @@ describe('subscription fetch', () => {
       expect(urlOf(input)).toBe('https://api.anthropic.com/v1/messages?beta=true')
       const headers = headersOf(input, init)
       expect(headers.get('authorization')).toBe('Bearer sk-ant-oat-wire-placeholder')
-      expect(headers.get('user-agent')).toBe('claude-cli/2.1.316 (external, sdk-cli)')
+      expect(headers.get('user-agent')).toBe('claude-cli/2.1.347 (external, sdk-cli)')
       expect(headers.get('x-claude-code-session-id')).toBe('session-test')
       expect(headers.get('x-deepseek-harness-user-agent')).toBe(HARNESS_USER_AGENT)
       return Promise.resolve(new Response('{}'))

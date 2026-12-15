@@ -1,5 +1,6 @@
 /** Session commands whose activation policy is explicit at each Remote method. */
 
+import { chatOptionsSchema } from './model-selection-projection.ts'
 import { modelAvailable } from './catalog.ts'
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
@@ -14,10 +15,10 @@ import type {} from '@deepseek-ai/dsh-client-file-upload'
 import {
   ReasoningEffortId, assistantStreamChunks, createUserMessage, freezeMessage,
 } from '@deepseek-ai/dsh-llm'
-import type { MessageSource } from '@deepseek-ai/dsh-llm'
+import type { MessageId, MessageSource } from '@deepseek-ai/dsh-llm'
 import { buildForkSeed } from '@deepseek-ai/dsh-session/fork'
 import { SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session'
-import type { SessionEvent, SessionHeader, SessionId, UserMessage } from '@deepseek-ai/dsh-session'
+import type { Session, SessionEvent, SessionHeader, SessionId, UserMessage } from '@deepseek-ai/dsh-session'
 import { SessionQueryError, type SessionObservation } from '@deepseek-ai/dsh-session-query'
 import { SessionTitleInvalidError } from '@deepseek-ai/dsh-session-title'
 import { canonicalClientTimeZone } from '@deepseek-ai/dsh-util-time'
@@ -47,6 +48,7 @@ import type {
   SessionPromptValue,
   SessionRenameRequest,
   SessionRenameValue,
+  SessionChatOptionsRequest,
   SessionSelectModelRequest,
   SessionSelectModelValue,
   SessionUpdateQueueRequest,
@@ -86,6 +88,13 @@ function latestCompletedPrefixBoundary(events: readonly SessionEvent[]): Session
 
 /** Implements Session business commands delegated by the Session Controller Remote service. */
 export class SessionCommandController {
+  /** First-insertion facts cached per exact Session; the log remains the recovery source. */
+  private readonly promptReceipts = new WeakMap<Session, {
+    offset: SessionLogOffset
+    messages: Set<MessageId>
+    requests: Set<SessionRequestId>
+  }>()
+
   /**
    * @param ctx - Host context carrying Agent, model, attachment, title, and Workspace services.
    * @param agents - sole owner of create, resume, and Session-local model selection.
@@ -141,6 +150,23 @@ export class SessionCommandController {
     }
     const agentPreset = this.agents.presetForSession(adopted.session)
     return { sessionId, ...(agentPreset === undefined ? {} : { agentPreset }) }
+  }
+
+  /**
+   * Validate and replace one chat's request overrides without changing defaults.
+   * @param request - target chat and complete overrides.
+   */
+  async setChatOptions(request: SessionChatOptionsRequest): Promise<void> {
+    const parsed = chatOptionsSchema.safeParse(request.options)
+    if (!parsed.success) throw new RemoteError('session/invalid-options', parsed.error.issues[0]?.message ?? 'Invalid chat options', {})
+    const agent = await this.resolveAgent(request.sessionId)
+    this.agents.selectionFor(agent)
+    const { instructions, temperature, maxTokens } = parsed.data
+    agent.session.append('model/options', {
+      ...instructions === undefined ? {} : { instructions },
+      ...temperature === undefined ? {} : { temperature },
+      ...maxTokens === undefined ? {} : { maxTokens },
+    })
   }
 
   /**
@@ -298,15 +324,18 @@ export class SessionCommandController {
   }
 
   /**
-   * Reject empty content, then admit one prompt after Agent and attachment validation.
+   * Admit a prompt once, or continue the exact failed generation with an empty queued request.
    * @param request - Session identity, prompt content, source metadata, and delivery mode.
    * @returns acknowledgement that the Agent accepted the prompt.
    */
   async prompt(request: SessionPromptRequest): Promise<SessionPromptValue> {
-    if (!hasPromptContent(request.content)) {
+    if (request.continueFrom === undefined ? !hasPromptContent(request.content)
+      : request.mode !== 'queue' || request.content.length !== 0) {
       throw new RemoteError(
         'gateway/bad-request',
-        'prompt content must include non-whitespace text or an attachment',
+        request.continueFrom === undefined
+          ? 'prompt content must include non-whitespace text or an attachment'
+          : 'generation continuation requires an empty queued prompt',
         {},
       )
     }
@@ -321,8 +350,6 @@ export class SessionCommandController {
       )
     }
     const agent = await this.resolveAgent(request.sessionId)
-    if (hasPromptRequest(agent, request.requestId)) return { accepted: true }
-    await this.requireModel(this.agents.selectionFor(agent).current)
     const source: MessageSource = {
       kind: 'user',
       rpcId: request.requestId,
@@ -331,6 +358,21 @@ export class SessionCommandController {
     const hasImage = request.content.some(part => part.type === 'image')
     const admit = async (): Promise<SessionPromptValue> => {
       try {
+        if (this.hasPromptRequest(agent.session, request.requestId)) return { accepted: true }
+        await this.requireModel(this.agents.selectionFor(agent).current)
+        if (request.continueFrom !== undefined) {
+          if (this.hasPromptRequest(agent.session, request.requestId)) return { accepted: true }
+          return await agent.runMaintenance(() => {
+            const current = this.ctx.sessionProjections.stateOf(agent.session, 'conversationContinuation')
+            if (this.ctx.agents.get(agent.id) !== agent || current?.ending == null || current.ending !== request.continueFrom
+              || agent.inbox.nextTurn.length > 0 || agent.inbox.nextStep.some(message => message.source.kind === 'user')) {
+              throw new RemoteError('session/agent-busy', 'The failed generation is no longer available to continue.',
+                { reason: 'NO_CONTINUABLE_FAILURE_OR_PENDING_INPUT' })
+            }
+            agent.followup(createUserMessage({ content: [], source }))
+            return Promise.resolve({ accepted: true as const })
+          })
+        }
         if (hasImage) {
           const current = this.agents.selectionFor(agent).current
           const model = await this.ctx.llm.resolveModelInfo(current.provider, current.model)
@@ -347,6 +389,7 @@ export class SessionCommandController {
           receiptId => this.ctx.fileUploads.resolve(agent, receiptId),
         )
         const content = await this.ctx.attachments.admitPromptContent(admission.content)
+        if (this.hasPromptRequest(agent.session, request.requestId)) return { accepted: true }
         const message: UserMessage = createUserMessage({ content, source })
         if (this.ctx.agents.get(agent.id) !== agent) {
           throw new RemoteError(
@@ -360,6 +403,7 @@ export class SessionCommandController {
         else agent.followup(message)
         binding.commit()
       } catch (error) {
+        if (this.hasPromptRequest(agent.session, request.requestId)) return { accepted: true }
         if (remoteErrorOf(error) !== undefined) throw error
         if (error instanceof AttachmentError) {
           throw new RemoteError('session/attachment-invalid', error.message, { reason: error.code })
@@ -369,6 +413,32 @@ export class SessionCommandController {
       return { accepted: true }
     }
     return hasImage ? this.agents.serializeImageAdmission(agent, admit) : admit()
+  }
+
+  /** Recover first input acceptance, including claimed or removed messages, from unseen log entries. */
+  private hasPromptRequest(session: Session, requestId: SessionRequestId): boolean {
+    let receipts = this.promptReceipts.get(session)
+    if (receipts === undefined) {
+      receipts = { offset: SessionLogOffset(0), messages: new Set(), requests: new Set() }
+      this.promptReceipts.set(session, receipts)
+    }
+    if (receipts.offset !== session.seq) {
+      // oxlint-disable-next-line typescript/no-deprecated -- Existing prompt retry history read, retained for acceptance recovery.
+      for (const event of session.snapshotEvents(receipts.offset)) {
+        if (event.type !== 'agent/inbox/spliced' && event.type !== 'user/message') continue
+        const messages = event.type === 'agent/inbox/spliced' ? event.data.inserted : [event.data]
+        for (const message of messages) {
+          if (receipts.messages.has(message.id)) continue
+          receipts.messages.add(message.id)
+          // A copied input is not a new request in the child, even if later reinserted there.
+          if (event.seq < session.inheritedEventCount) continue
+          const source = message.source
+          if (source.kind === 'user' && 'rpcId' in source) receipts.requests.add(source.rpcId)
+        }
+      }
+      receipts.offset = session.seq
+    }
+    return receipts.requests.has(requestId)
   }
 
   private async requireModel(selection: Pick<AgentModelSelection, 'provider' | 'model'>): Promise<void> {
@@ -409,7 +479,7 @@ export class SessionCommandController {
       const stored = await this.ctx.attachments.readImage(ref)
       return {
         attachment: stored.ref,
-        data: Buffer.from(stored.data).toString('base64'),
+        data: Buffer.from(stored.data.buffer, stored.data.byteOffset, stored.data.byteLength).toString('base64'),
       }
     } catch (error) {
       if (error instanceof AttachmentError) {
@@ -594,19 +664,6 @@ function resolvePromptFileReceipts(
   return { content: resolved, receiptIds: [...receiptIds] }
 }
 
-function hasPromptRequest(agent: Agent, requestId: SessionRequestId): boolean {
-  const matches = (message: UserMessage): boolean => {
-    const source = message.source
-    return source.kind === 'user' && 'rpcId' in source && source.rpcId === requestId
-  }
-  if (agent.inbox.nextTurn.some(matches) || agent.inbox.nextStep.some(matches)) return true
-  // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
-  return agent.session.snapshotEvents().some((event) => {
-    if (event.type !== 'user/message') return false
-    const source = event.data.source
-    return source.kind === 'user' && 'rpcId' in source && source.rpcId === requestId
-  })
-}
 function imageBlockIn(
   content: unknown,
   match: (ref: ImageAttachmentRef) => boolean,

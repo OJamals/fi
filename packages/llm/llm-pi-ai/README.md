@@ -27,6 +27,8 @@ The package root also exports `toPiContext`, `toStreamChunks`, `createModels`, a
 <a id="use-this-package"></a>
 ## Use this package
 
+An image-capable route can expose `imageRequestPricing().target` so Computer Use maps clicks to the same image dimensions the provider receives.
+
 Mount this plugin when a composition routes model requests through pi-ai's provider catalogs or through gateways that pi-ai's installed catalog does not describe. The `providers` dictionary is the whole configuration surface: each key is the provider route name a request selects with `GenerateOptions.provider`.
 
 The adapter accepts the LLM service's [request-only user inputs](../llm/README.md#use-this-package) alongside durable history. User identity and attribution do not enter pi-ai content; assistant replay metadata and tool-call correlation remain attached to durable messages.
@@ -76,6 +78,7 @@ Each profile may set a `retryPolicy`; omission uses normal mode with five retrie
 
 | Field | Default | Meaning |
 |---|---|---|
+| `autoDiscover` | unrestricted API-key routes | Refresh eligible OpenAI and Anthropic endpoints in the background. Explicit lists require opt-in. |
 | `apiKeyEnv` | absent | Credential reference resolved per request; omission defers to pi-ai ambient discovery |
 | `displayName` | provider name | Label shown by selector surfaces |
 | `api` | catalog protocol | Wire protocol; only needed for routes the catalog does not supply |
@@ -87,6 +90,9 @@ Each profile may set a `retryPolicy`; omission uses normal mode with five retrie
 | `defaultMaxTokens` | `32,768` | Output-cap fallback for undescribed models |
 | `requestImagePixelBudget` | `4,194,304` | Total-pixel budget for each deterministic request image |
 | `requestImageMaxBytes` | `1 MiB` | Encoded-byte target for each request image before base64 expansion |
+| `requestImageMaxDimension` | Catalog width and height, otherwise `2000` px per edge | Override both edge limits while preserving the aspect ratio |
+| `maxRequestImages` | `50` | Retained user and tool images per request, capped by any lower catalog limit. Excess count triggers offload before image reads. |
+| `imageOffloadCountQuantum` | `10`, up to `maxRequestImages` | Offload the oldest images in batches to reduce repeated prefix changes |
 | `maxRequestImageBytes` | `20 MiB` | Aggregate base64 image-payload bound; a request whose retained images exceed it fails with `IMAGE_OFFLOAD_REQUIRED` |
 | `retryPolicy` | normal, 5 retries | Provider-owned retry policy executed by `dsh-llm-retry` |
 
@@ -102,9 +108,9 @@ A profile's `models` list replaces the route's installed catalog rather than ext
 
 ### Live model discovery for subscription routes
 
-An empty `models: []` list serves the installed catalog just like an omitted list, including live subscription discovery after settings validation supplies that empty default. A nonempty list remains an explicit selection and is never expanded. The discovery action still includes newly advertised subscription models outside that selection, so users can add them without clearing saved choices.
+Omitting `models` or setting `models: []` lets the picker show new subscription models alongside the installed catalog. A nonempty list limits the picker to that selection. Explicit discovery still lists other models for adoption.
 
-A full-catalog route (no `models` list of its own; `modelOverrides` may still reshape individual entries) whose stored credential resolves to `OAuth` — checked with pi-ai's own `Models.getAuth`, never a raw credential read — may see live model ids beyond the installed catalog. The adapter itself ships no provider-specific fetching: it calls the optional `llm-pi-ai/live-models` waterfall, and a plugin that knows how to list one subscription provider's live models (fi's `@fi/provider-compat` for Claude Code, Codex, and Grok) answers with ids and optional display names. A live id absent from the installed catalog is served as a clone of its closest catalog template — the model whose id shares the longest prefix, or the route's first model when none shares any — so it streams through the same api, baseUrl, and compat quirks as its family; only the id and name change. `listModels`, `resolveModel`, and a request naming a live-only id all resolve through this same path, and "Discover models from endpoints" (below) merges the same live ids into a full-catalog route's answer. A curated `models` list, and ambient or API-key authentication, are never augmented — they stay exactly as configured or resolved. Nothing here polls in the background; a listener is expected to cache its own network call and is called again on every `listModels`/discovery/request that reaches this path.
+Without `apiKeyEnv`, the adapter checks the subscription grant with pi-ai’s `Models.getAuth`. For an `OAuth` grant it asks the optional `llm-pi-ai/live-models` listener for IDs and names. fi’s [provider compatibility plugin](../../fi/provider-compat/README.md) supports Claude Code, Codex and Grok. A new model inherits the protocol, endpoint and capabilities of the catalog ID with the longest matching prefix, or the first entry if none match. A prepared call retains that descriptor through dispatch, so a change to the listing cannot interrupt it.
 
 ### Run with reasoning and wire compatibility
 
@@ -112,7 +118,7 @@ A full-catalog route (no `models` list of its own; `modelOverrides` may still re
 
 Exact-model metadata lists `reasoning.efforts` from least to greatest selectable effort. A configuration function can select from that list before `prepareCall()` validates the concrete effort. The adapter receives only the resolved controls. Selecting `off` does not guarantee disabled reasoning: a protocol that expresses it by omitting the reasoning field leaves the gateway's default in effect. Reasoning tokens at any selected level count toward the request's output cap.
 
-For self-hosted Chat Completions endpoints, `thinkingTokenBudgetField` selects the reasoning-budget parameter, and `vllmPriority` sets an integer scheduler priority when the server enables priority scheduling. Template arguments accept `$var: thinking.budget`. `openai-responses` gateways can set `supportsMaxOutputTokens: false` to omit `max_output_tokens`; Azure and Codex transports ignore this shared compatibility field. These controls are opt-in; catalog-owned Anthropic effort and fallback capabilities are not configurable switches.
+For self-hosted Chat Completions endpoints, `thinkingTokenBudgetField` selects the reasoning-budget parameter, and `vllmPriority` sets an integer scheduler priority when the server enables priority scheduling. Template arguments accept `$var: thinking.budget`. `openai-responses` gateways can set `supportsMaxOutputTokens: false` to omit `max_output_tokens`; Azure and Codex transports ignore this shared compatibility field. These controls are opt-in; catalog-owned Anthropic effort and fallback capabilities are not configurable switches. Custom Completions gateways use the system role unless a reasoning model enables `supportsDeveloperRole`. Use `requiresNonNullAssistantContent` for gateways that reject null tool-call content and `requiresToolsWithToolHistory` for those requiring a tools field alongside old calls. Completions and Responses profiles accept `promptCacheKeyMode` values `auto`, `enabled` and `disabled`.
 
 ### Change configuration at runtime
 
@@ -120,7 +126,11 @@ Each operation captures the current `providers` Config reference. New or changed
 
 ### Discover models from endpoints
 
-The plugin answers "which models can this provider serve?" for a route a configuration surface is editing or drafting. A route the installed catalog ships is answered from that catalog with no network call, preserving its `input` array as discovery `inputModalities`; only a route the catalog does not describe is interrogated over the wire. `openai-completions` and `openai-responses` use `GET {baseURL}/models` with bearer auth, while `anthropic-messages` uses native `GET /v1/models?limit=1000` semantics with `x-api-key` and `anthropic-version`; its listing URL accepts the API root with or without a trailing `/v1` because gateway documentation publishes both spellings, and only that listing URL normalizes the segment, so model requests receive the configured `baseURL` unchanged. A named configured route supplies its stored credential and profile `headers` inside the Host, so deployment headers configured through `cordis.patch.yml` or Cordis config reach model discovery without becoming discovery-request or Models-page fields; a key typed into the form still wins over the stored credential. The parser accepts either the standard `data` array or an enriched `models` map, normalizing each candidate's id, display name, context window, and output-token cap; Anthropic's `max_input_tokens` and `max_tokens` feed the same capacity fields, a map key remains the request id even when its entry names a different canonical id, primitive-valued map properties are ignored, and a missing display name falls back to that request id. The reply is candidate metadata a surface may offer for adoption — nothing is stored, and `cordis.patch.yml` remains the only thing that decides what a route serves. For a full-catalog route whose stored credential resolves to a subscription `OAuth` grant, the same reply also carries whatever ids "Live model discovery for subscription routes" (above) currently reports beyond the installed catalog — the adopt flow and the "fetch available models" action reach this list without a second mechanism.
+Explicit discovery keeps the draft separate from saved settings. For named catalog providers it returns installed capabilities and any additional subscription models. Other routes use `GET {baseURL}/models` with bearer authentication for Chat Completions and Responses, or `GET /v1/models?limit=1000` with `x-api-key` and `anthropic-version` for Anthropic. Anthropic listing URLs accept a trailing `/v1`. The Host supplies the saved route’s headers and credential unless the draft supplies a replacement key.
+
+The active picker refreshes eligible saved API routes in the background. A full catalog with `apiKeyEnv` refreshes by default. Set `autoDiscover: false` to disable it or `autoDiscover: true` to supplement an explicit model selection. Configured descriptors take precedence. A failed request keeps the previous listing, and a cancelled refresh publishes no staged entries.
+
+Both endpoint paths accept a `data` array or a `models` map whose keys are request IDs. The first occurrence of an ID wins. Listings can supply names, context and output limits, and supported text and image inputs. When a listing omits supported inputs, a new model uses the route’s `defaultInput`, which defaults to text.
 
 ### Failures and recovery
 
@@ -168,7 +178,7 @@ The plugin declares every installed catalog provider it can authenticate in the 
 
 ### Replay and vocabulary
 
-Successful assistant responses store a versioned, lossless-JSON replay state beside the provider and model that produced them — response-level facts plus one per-block entry per streamed block. At request time, `LlmRuntime` passes replay state only when the same adapter instance owns both routes; the adapter validates it and restores native response ids, provider signatures, and optional `providerThinkingLevel` effort metadata, keeping absent effort metadata absent. Replay validates the requested model identity against the assistant source and separately restores an Anthropic response model when the provider resolved an alias or fallback. Absent or unusable replay state degrades to provider-neutral content while preserving the assistant source’s required provider and model. pi-ai cannot carry raster content in an assistant message, so assistant image history remains an assistant message with deterministic identity and available read-only normalized-path text; it never sends pixels for that occurrence and does not disturb surrounding native replay metadata. pi-ai tool-call arguments are parsed objects, so the adapter parses input and re-stringifies output to the harness raw-JSON convention; pi-ai in-stream error events map to terminal `finish` chunks.
+Successful assistant responses store a versioned, lossless-JSON replay state beside the provider and model that produced them — response-level facts plus one per-block entry per streamed block. At request time, `LlmRuntime` passes replay state only when the same adapter instance owns both routes; the adapter validates it and restores native response ids, provider signatures, and optional `providerThinkingLevel` effort metadata, keeping absent effort metadata absent. Replay validates the requested model identity against the assistant source and separately restores an Anthropic response model when the provider resolved an alias or fallback. Absent or unusable replay state degrades to provider-neutral content while preserving the assistant source’s required provider and model. pi-ai cannot carry raster content in an assistant message, so assistant image history remains an assistant message with deterministic identity and available read-only normalized-path text; it never sends pixels for that occurrence and does not disturb surrounding native replay metadata. pi-ai tool-call arguments are parsed objects, so the adapter parses input and re-stringifies output to the harness raw-JSON convention; pi-ai in-stream error events map to terminal `finish` chunks. Anthropic Messages replay keeps signed and redacted thinking only while the system prompt, tools and preceding history match the recorded prefix digest. With manual thinking, the current tool round retains its thinking until the round closes.
 
 </details>
 
@@ -195,11 +205,11 @@ Read these pages when the package-level contract is not enough. They move from t
 
 #### What the model sees
 
-The selected catalog model receives one system prompt (`GenerateOptions.system`, otherwise the text of a leading `system` history message; a leading system message with empty text sends none), the remaining history, tools, and sampling fields supported by pi-ai's common streaming API. Each retained image is preceded by text naming its complete attachment id and actual request dimensions. When the current execution filesystem maps the attachment provider's host object, the text also carries a read-only normalized-object path and warns that normalization or request projection may have resized or re-encoded the upload. Each occurrence selected by a logged image-offload decision keeps its own identity and currently resolved access in replacement text, and its normalized attachment is not read or transformed. When the retained occurrences' exact base64 payload still exceeds the route's `maxRequestImageBytes`, the call fails with `IMAGE_OFFLOAD_REQUIRED` so `dsh-compaction-image-offload` records the selected occurrences in an `image/offload` event and retries the step. Provider-native replay metadata is restored only when the adapter validates it for the historical content.
+The selected catalog model receives one system prompt (`GenerateOptions.system`, otherwise the text of a leading `system` history message; a leading system message with empty text sends none), the remaining history, tools, and sampling fields supported by pi-ai's common streaming API. Each retained image is preceded by text naming its complete attachment id and actual request dimensions. When the current execution filesystem maps the attachment provider's host object, the text also carries a read-only normalized-object path and warns that normalization or request projection may have resized or re-encoded the upload. Each occurrence selected by a logged image-offload decision keeps its own identity and currently resolved access in replacement text, and its normalized attachment is not read or transformed. When the retained count exceeds `maxRequestImages` or the exact base64 payload exceeds `maxRequestImageBytes`, the call fails with `IMAGE_OFFLOAD_REQUIRED` so `dsh-compaction-image-offload` records the selected occurrences in an `image/offload` event and retries the step. Provider-native replay metadata is restored only when the adapter validates it for the historical content.
 
 #### Token effect
 
-Provider tokenization governs exact input. Retained images add the stable attachment and coordinate descriptor; the offload placeholder replaces an omitted image's visual tokens. Replay metadata may let a native API reuse provider-side state.
+Provider tokenization governs exact input. Retained images add the stable attachment and coordinate descriptor; the offload placeholder replaces an omitted image's visual tokens. Replay metadata may let a native API reuse provider-side state. For a configured catalog model, the meter uses pi-ai’s visual token estimate per retained image and counts the same preview dimensions and placeholder text used at dispatch. Estimation reads no image bytes.
 
 #### KV Cache effect
 
@@ -209,7 +219,7 @@ Conversion preserves logical request order, while image handles and offload plac
 
 #### What the model sees
 
-pi-ai events become harness reasoning, text, tool-call, usage, and finish chunks. The adapter passes parsed tool arguments to the harness as raw JSON strings.
+pi-ai events become harness reasoning, text, tool-call, usage, and finish chunks. The adapter passes parsed tool arguments to the harness as raw JSON strings. Each streamed tool call keeps its own block index and current identifier, including when arguments interleave or the provider supplies the id late. Replay preserves call order and pairs each result by id.
 
 #### Token effect
 
@@ -233,16 +243,16 @@ These limits define where the adapter stops and future work begins. They are cur
 - **Complete Config replacement can remove inherited dictionary entries** — a field reset instead restores its inherited value.
 - **`headers` can carry a credential the redactor never sees** — profile resolution rejects names and values Fetch cannot represent, but the dict remains plain strings; store credentials as `apiKeyEnv` references.
 - **Discovery does not change configured models** — adopt discovery results explicitly into the route configuration.
-- **Live model discovery ships no fetcher of its own** — this package only calls the `llm-pi-ai/live-models` waterfall; without a mounted listener that knows one subscription provider's live-listing endpoint, every route keeps exactly its installed catalog. The gate is also narrow by design: only subscription routes whose credential resolves to `OAuth` are asked; automatic picker expansion additionally requires a full-catalog route.
+- **Subscription listings are optional.** If the listener is absent or fails, the route still serves its configured models.
 - **Anthropic API-key discovery reads at most 1,000 models** — the request uses the API's maximum page size but does not traverse `has_more`; entries beyond the first page must be added by hand.
 - **One wire protocol per route** — a mixed-protocol catalog route cannot host a model of the other protocol; splitting the provider across two route keys is the workaround.
 - **A modality declaration is not verified** — a model declaring `image` its gateway does not serve is refused by the provider after prompt admission. The durable image remains in history and the same misdeclared model can fail again; switching to a text-only model remains possible because the shared LLM runtime projects image references into stable text for that request.
 - **An unauthenticated route depends on its protocol** — a route naming no credential resolves as configured-but-keyless, but pi-ai's OpenAI-compatible implementation still requires an API key or an `Authorization` header, so a keyless local server needs a placeholder credential referenced by `apiKeyEnv` or an `Authorization` entry in `headers`.
 - **`GenerateOptions.stop` is unsupported** — pi-ai's common stream options cannot guarantee stop-sequence behavior across providers.
 - **Only a leading in-history `system` message becomes pi-ai's `systemPrompt`** — pi-ai has one system slot, so a later `system` message, or a leading one when `GenerateOptions.system` is also set, folds into a `user` message at its position; provider-specific placement of the prompt follows pi-ai rather than a harness-owned wire override. System images, including a leading system image, fail with `UNSUPPORTED_CONTENT`; assistant images use the assistant-history text fallback instead.
-- **Provider HTTP status is unavailable** — pi-ai error events do not expose a stable HTTP status across providers.
+- **HTTP metadata depends on the transport.** The adapter reads an observed HTTP error status before numbers quoted in its body. Failures include a request id and a positive retry delay from `retry-after-ms` or `retry-after` when available. A stream failure after HTTP success retains only the request id. Without a response, the adapter checks the leading status and then the error text.
 - **Retry policy is provider-owned, not an SDK retry** — pi-ai SDK retries stay disabled so durable agent steps and `llm/retry` events own every visible attempt, and direct `ctx.llm.stream()` calls remain single-attempt.
-- **Streamed tool-call arguments are parsed once, when the call ends** — the installed pi-ai carries [`patches/@earendil-works__pi-ai@1.4.0.patch`](../../../patches/@earendil-works__pi-ai@1.4.0.patch), which removes the per-delta re-parse of the whole accumulated argument JSON in every stream adapter (upstream [earendil-works/pi#9265](https://github.com/earendil-works/pi/issues/9265)); unpatched, a multi-megabyte argument stream costs O(n²) CPU on the event loop and stalls every session in the process. Until `toolcall_end`, a pi-ai partial's tool-call `arguments` stays `{}`; this adapter reads only the delta strings and the finalized arguments. Re-apply or retire the patch on every pi-ai upgrade.
+- **Tool arguments** arrive as delta strings. The SDK parses them incrementally. If it reports invalid arguments on a completed call, the adapter rejects the attempt with `INVALID_TOOL_ARGUMENTS` before dispatch. Truncated responses keep their output-limit reason. The [pi-ai patch](../../../patches/@earendil-works__pi-ai@1.10.0.patch) preserves Codex connections and Gemini tool signatures.
 
 <a id="dev-note"></a>
 ### Dev Note

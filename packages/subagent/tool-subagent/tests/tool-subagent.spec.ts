@@ -268,6 +268,78 @@ describe('dsh-tool-subagent', () => {
     })
   })
 
+  it('uses a live user default without exposing model choices and clears incompatible parent effort', async () => {
+    const seen: SubagentStartRequest[] = []
+    const ctx = await setup({
+      provider: 'mock',
+      hostDefaultModel: { provider: 'alpha', model: 'child-model' },
+      parentAgentOptions: { provider: 'current-provider', model: 'parent-model', reasoningEffort: ReasoningEffortId('high') },
+      agentOptions: { maxTokens: 321 },
+      maxDepth: 'provider-managed',
+    }, { onStart: (request) => { seen.push(request) } })
+    ctx.llm.registerAdapter(['alpha'], new MockAdapter([]))
+    const invoke = () => callSubagent(ctx, { description: 'd', prompt: 'p' })
+    expect((await invoke()).isError).toBeFalsy()
+    const read = vi.spyOn(ctx.subagentModelSelection, 'defaultRoute')
+    read.mockReturnValue({ provider: 'alpha', model: 'other-model' })
+    expect((await invoke()).isError).toBeFalsy()
+    read.mockReturnValue({ provider: 'missing', model: 'other-model' })
+    expect((await invoke()).isError).toBe(true)
+    expect(seen.map(request => request.agentOptions)).toEqual([
+      { provider: 'alpha', model: 'child-model', maxTokens: 321 },
+      { provider: 'alpha', model: 'other-model', maxTokens: 321 },
+    ])
+    expect(ctx.tools.schemas(modelSelectionSetupAgent(ctx)).some(schema => schema.name === 'list_subagent_models')).toBe(false)
+  })
+
+  it('preserves a configured effort when the user default names the inherited route', async () => {
+    const route = { provider: 'alpha', model: 'parent-model' }
+    const seen: SubagentStartRequest[] = []
+    const ctx = await setup({
+      provider: 'mock',
+      hostDefaultModel: route,
+      parentAgentOptions: route,
+      agentOptions: { reasoningEffort: ReasoningEffortId('low') },
+      maxDepth: 'provider-managed',
+    }, { onStart: (request) => { seen.push(request) } })
+    try {
+      ctx.llm.registerAdapter(['alpha'], new MockAdapter([], {
+        efforts: [{ id: ReasoningEffortId('low'), name: 'Low' }],
+      }))
+      const args = { description: 'd', prompt: 'p' }
+      await callSubagent(ctx, args)
+      vi.spyOn(ctx.subagentModelSelection, 'defaultRoute').mockReturnValue({ ...route, model: 'other-model' })
+      await callSubagent(ctx, args)
+      expect(seen.map(request => request.agentOptions)).toEqual([
+        { ...route, reasoningEffort: 'low' },
+        { ...route, model: 'other-model' },
+      ])
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('keeps configured and permitted explicit routes ahead of the user default', async () => {
+    const seen: SubagentStartRequest[] = []
+    const ctx = await setup({
+      provider: 'mock',
+      withModelSelection: true,
+      hostDefaultModel: { provider: 'missing', model: 'child-model' },
+      agentOptions: { provider: 'alpha', model: 'configured-model' },
+      maxDepth: 'provider-managed',
+    }, { onStart: (request) => { seen.push(request) } })
+    ctx.llm.registerAdapter(['alpha'], new MockAdapter([]))
+    const args = { description: 'd', prompt: 'p' }
+    await callSubagent(ctx, args)
+    await callSubagent(ctx, { ...args, provider: 'alpha', model: 'other-model' })
+    const denied = await callSubagent(ctx, { ...args, provider: 'alpha', model: 'denied' })
+    expect(text(denied)).toContain('is not allowed')
+    expect(seen.map(request => request.agentOptions)).toEqual([
+      { provider: 'alpha', model: 'configured-model' },
+      { provider: 'alpha', model: 'other-model' },
+    ])
+  })
+
   it('does not inherit parent effort for a provider-owned route default', async () => {
     let seen: SubagentStartRequest | undefined
     const ctx = await setup({

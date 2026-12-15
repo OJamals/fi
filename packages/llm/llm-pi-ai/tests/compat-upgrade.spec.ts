@@ -21,6 +21,17 @@ describe('pi-ai gateway compatibility declarations', () => {
     expect(resolved({ vllmPriority: priority })).toMatchObject({ vllmPriority: priority })
   })
 
+  it.each(['openai-completions', 'openai-responses'])('sets cache keys explicitly on %s', (api) => {
+    for (const promptCacheKeyMode of ['auto', 'enabled', 'disabled']) {
+      expect(resolved({ promptCacheKeyMode }, api)).toMatchObject({ promptCacheKeyMode })
+    }
+  })
+
+  it('preserves the gateway requirements for tool history', () => {
+    const required = { requiresNonNullAssistantContent: true, requiresToolsWithToolHistory: true }
+    expect(resolved(required)).toMatchObject(required)
+  })
+
   it('preserves a disabled Responses output-cap parameter', () => {
     expect(resolved({ supportsMaxOutputTokens: false }, 'openai-responses'))
       .toMatchObject({ supportsMaxOutputTokens: false })
@@ -32,6 +43,8 @@ describe('pi-ai gateway compatibility declarations', () => {
   })
 
   it.each([
+    { promptCacheKeyMode: 'unknown' },
+    { requiresToolsWithToolHistory: 1 },
     { thinkingTokenBudgetField: 'unknown' },
     { vllmPriority: 'high' },
     { vllmPriority: 0.5 },
@@ -51,7 +64,7 @@ describe('pi-ai gateway compatibility declarations', () => {
   })
 
   it.each([
-    'supportsMidConvoEffort', 'allowedFallbackModels', 'supportsMidConvoSystemMessages',
+    'supportsMessageThreads', 'supportsMidConvoEffort', 'allowedFallbackModels', 'supportsMidConvoSystemMessages',
     'supportsMidConvoToolAdditions', 'supportsMidConvoToolChanges', 'sessionAffinityFormat',
   ])('withholds catalog-owned %s', (field) => {
     expect(() => resolved({ [field]: true }, 'anthropic-messages'))

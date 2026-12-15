@@ -46,6 +46,8 @@ fi-cli --profile web --no-open --port 8080
 
 ### 配置
 
+Web 和桌面配置均包含[电脑操作](../../computer-use/cua/README.zh.md)。配置所有者在插件中启用之前，该功能保持关闭。
+
 大多数用户不需要设置这些；命令行 flag 会提供给下面四个设置——`--host`、`--port` 与 `--trusted-host` 来自本次调用，`--no-open` 仅对本次调用关闭浏览器交接：
 
 | 字段 | 默认值 | 含义 |

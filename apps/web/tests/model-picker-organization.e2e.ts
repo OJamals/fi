@@ -78,6 +78,7 @@ describe('web e2e: organized model picker and compact subscription control', () 
   let browser: Browser
   let page: Page
   let tripwire: ReturnType<typeof watchConsole>
+  let optionsEvents: SessionEvent[]
   let selectionEvents: SessionEvent[]
   let stopEvents: (() => void) | undefined
   let selectionProjection: (() => unknown) | undefined
@@ -108,8 +109,10 @@ describe('web e2e: organized model picker and compact subscription control', () 
     await vi.waitFor(async () => {
       expect(await profilePatch()).toMatch(/id: fi-antigravity[\s\S]*?providers:\n\s+antigravity:/)
     }, { timeout: 5_000 })
+    optionsEvents = []
     selectionEvents = []
     stopEvents = scaffold.ctx.on('session/event', (session, event: SessionEvent) => {
+      if (event.type === 'model/options') optionsEvents.push(event)
       if (event.type !== 'model/selection') return
       selectionEvents.push(event)
       selectionProjection = () => scaffold.ctx.sessionProjections.snapshot(session).values.modelSelection?.next
@@ -262,6 +265,31 @@ describe('web e2e: organized model picker and compact subscription control', () 
       { timeout: 10_000 },
     ).toMatch(/id: agent-default-model[\s\S]*provider: kilo[\s\S]*model: shared-model/)
     expect(await trigger.textContent()).toContain(SELECTED_LABEL)
+    const editChat = async (): Promise<Locator> => {
+      await trigger.click()
+      await page.getByRole('menuitem', { name: /^Chat settings/ }).click()
+      return page.getByRole('dialog', { name: 'Chat settings' })
+    }
+    const settings = await editChat()
+    const instructions = 'Answer in short paragraphs. Label assumptions explicitly.'
+    await settings.getByLabel('Model instructions').fill(instructions)
+    await settings.getByLabel('Temperature').fill('0')
+    await settings.getByLabel('Max output tokens').fill('2048')
+    if (MODE !== 'record') {
+      await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'chat-settings.expected.md'),
+        await captureStableAria(page, '[role="dialog"][aria-label="Chat settings"]', scaffold.workspaceCwd), MODE)
+    }
+    await page.screenshot({ path: join(artifactDir, 'chat-settings.png'), animations: 'disabled' })
+    await settings.getByRole('button', { name: 'Save' }).click()
+    await settings.waitFor({ state: 'hidden' })
+    await expect.poll(() => optionsEvents.at(-1)?.data).toEqual({ instructions, temperature: 0, maxTokens: 2048 })
+    const saved = await editChat()
+    expect(await saved.getByLabel('Temperature').inputValue()).toBe('0')
+    expect(await saved.getByLabel('Model instructions').inputValue()).toBe(instructions)
+    await saved.getByRole('button', { name: 'Reset to defaults' }).click()
+    await saved.getByRole('button', { name: 'Save' }).click()
+    await saved.waitFor({ state: 'hidden' })
+    await expect.poll(() => optionsEvents.at(-1)?.data).toEqual({})
     // Selecting a model changes only the canonical session route; it never
     // starts a subscription interaction or mutates its credential state.
     expect(authorizationBegin).not.toHaveBeenCalled()
@@ -317,9 +345,10 @@ describe('web e2e: organized model picker and compact subscription control', () 
     const state = subscription.getByText('Not signed in', { exact: true })
     const action = subscription.getByRole('button').first()
     await expect.poll(() => provider.count(), { timeout: 10_000 }).toBe(1)
-    await expect.poll(() => provider.locator('option').count(), { timeout: 10_000 }).toBe(11)
+    const subscriptionCount = 10
+    await expect.poll(() => provider.locator('option').count(), { timeout: 10_000 }).toBe(subscriptionCount)
     expect(await provider.locator('option[value="fi-ollama/ollama-cloud"]').count()).toBe(1)
-    for (let index = 0; index < 11; index++) {
+    for (let index = 0; index < subscriptionCount; index++) {
       await provider.selectOption({ index })
       // Choosing a row exposes its operation without initiating it.
       await expect.poll(() => subscription.getByRole('button').count(), { timeout: 5_000 }).toBe(1)
@@ -407,7 +436,7 @@ describe('web e2e: organized model picker and compact subscription control', () 
   }, 60_000)
 
   it.skipIf(MODE === 'record')('keeps its owner-local model-picker ARIA fixture inventory closed', async () => {
-    await assertFixtureInventory(SNAPSHOT_DIR, ['picker.expected.md'])
+    await assertFixtureInventory(SNAPSHOT_DIR, ['chat-settings.expected.md', 'picker.expected.md'])
   })
 
   async function selectTheme(name: 'Light' | 'Dark', dark: boolean): Promise<string> {

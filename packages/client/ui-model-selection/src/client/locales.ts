@@ -10,6 +10,18 @@
 
 /** Simplified Chinese dictionary (the key-set source of truth). */
 export const zh = {
+  'chat.title': '对话设置',
+  'chat.description': '设置将应用于本对话的后续请求，切换模型后仍然有效。',
+  'chat.custom': '已自定义',
+  'chat.instructions': '模型指令',
+  'chat.example': '例如，先给出结论，再列出假设。',
+  'chat.temperature': '温度',
+  'chat.output': '最大输出词元数',
+  'chat.hint': '留空以使用默认值。温度范围为 0 至 2，部分模型不支持调节温度。',
+  'chat.reset': '恢复默认值',
+  'chat.cancel': '取消',
+  'chat.save': '保存',
+  'chat.close': '关闭',
   'provider.account': 'DeepSeek 账号',
   'command.label': '模型',
   'command.description': '选择本会话使用的模型',
@@ -43,6 +55,18 @@ export type ModelKey = keyof typeof zh
 
 /** English dictionary, checked complete against the zh key set. */
 export const en = {
+  'chat.title': 'Chat settings',
+  'chat.description': 'Applies to future requests in this chat, even when you switch models.',
+  'chat.custom': 'Custom',
+  'chat.instructions': 'Model instructions',
+  'chat.example': 'For example, lead with the answer and list your assumptions.',
+  'chat.temperature': 'Temperature',
+  'chat.output': 'Max output tokens',
+  'chat.hint': 'Leave fields blank for defaults. Temperature ranges from 0 to 2. Some models limit or ignore it.',
+  'chat.reset': 'Reset to defaults',
+  'chat.cancel': 'Cancel',
+  'chat.save': 'Save',
+  'chat.close': 'Close',
   'provider.account': 'DeepSeek Account',
   'command.label': 'Model',
   'command.description': 'Select the model for this conversation',

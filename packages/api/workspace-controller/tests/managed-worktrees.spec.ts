@@ -21,6 +21,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.reverse()) await cleanup()
   cleanups.length = 0
   vi.restoreAllMocks()
+  vi.unstubAllEnvs()
 })
 
 /** A temporary directory removed by the test's cleanup. */
@@ -85,13 +86,35 @@ describe('ManagedWorktrees.create', () => {
     expect(JSON.parse(await readFile(join(directory, owners[0]!, 'worktree.json'), 'utf8'))).toMatchObject({ state: 'creating', source })
   })
 
-  it('disables required clean and smudge filters while creating and inspecting checkouts', async () => {
+  it('ignores inherited repository and config selectors and suppresses lazy object fetches', async () => {
     const source = await repository()
-    await writeFile(join(source, '.gitattributes'), '*.txt filter=fixture\n')
+    const other = await repository()
+    const seen: NodeJS.ProcessEnv[] = []
+    const worktrees = await managed({}, (ctx) => {
+      const spawn = ctx.subprocess.spawn.bind(ctx.subprocess)
+      vi.spyOn(ctx.subprocess, 'spawn').mockImplementation((spec) => {
+        seen.push(spec.env ?? {})
+        return spawn(spec)
+      })
+    })
+    vi.stubEnv('GIT_DIR', join(other, '.git'))
+    vi.stubEnv('GIT_WORK_TREE', other)
+    vi.stubEnv('GIT_INDEX_FILE', join(other, '.git', 'index'))
+    vi.stubEnv('GIT_CONFIG_PARAMETERS', 'malformed')
+    const record = await worktrees.create(source)
+    expect((await worktrees.get(record.path))?.source).toBe(source)
+    await worktrees.remove(record)
+    expect(seen.length).toBeGreaterThan(0)
+    for (const env of seen) expect(env).toMatchObject({ GIT_NO_LAZY_FETCH: '1', GIT_LFS_SKIP_SMUDGE: '1' })
+  })
+
+  it.each(['fixture', 'fixture=special'])('disables required %s filters during checkout, inspection and removal', async (driver) => {
+    const source = await repository()
+    await writeFile(join(source, '.gitattributes'), `*.txt filter=${driver}\n`)
     git(source, 'add', '.gitattributes')
     git(source, 'commit', '-q', '-m', 'attributes')
-    for (const name of ['clean', 'smudge', 'process']) git(source, 'config', `filter.fixture.${name}`, 'exit 99')
-    git(source, 'config', 'filter.fixture.required', 'true')
+    for (const name of ['clean', 'smudge', 'process']) git(source, 'config', `filter.${driver}.${name}`, 'exit 99')
+    git(source, 'config', `filter.${driver}.required`, 'true')
     const worktrees = await managed()
     const record = await worktrees.create(source)
     expect(await readFile(join(record.path, 'f.txt'), 'utf8')).toBe('base\n')

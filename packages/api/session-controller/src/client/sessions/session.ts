@@ -2,7 +2,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { InboxState, InboxTarget } from '@deepseek-ai/dsh-agent/types'
-import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
+import { base64ToBytes, randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import type { AttachmentIdType, FileAttachmentRef, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { SubagentAddress } from '@deepseek-ai/dsh-subagent/client'
 import type { MessageId } from '@deepseek-ai/dsh-llm/brand'
@@ -268,7 +268,9 @@ export class Session implements SessionFace {
     let result: RemoteResult<{ accepted: true }>
     if (this.address === undefined) {
       const clientTimeZone = resolvedClientTimeZone()
+      const ending = content.length === 0 ? this.projections.faceOf('conversationContinuation').getSnapshot() : undefined
       result = await this.remote.session.prompt({
+        ...typeof ending === 'number' ? { continueFrom: SessionSeq(ending) } : {},
         requestId: requestId ?? randomUUID() as SessionRequestId,
         sessionId: this.sessionId,
         mode,
@@ -321,14 +323,13 @@ export class Session implements SessionFace {
    */
   async readAttachment(
     attachmentId: AttachmentIdType,
-  ): Promise<RemoteResult<{ attachment: ImageAttachmentRef; data: Uint8Array }>> {
+  ): Promise<RemoteResult<{ attachment: ImageAttachmentRef; data: Uint8Array<ArrayBuffer> }>> {
     const result = await this.remote.session.attachment({
       sessionId: this.sessionId,
       attachmentId,
     })
     if (!result.ok) return result
-    const binary = atob(result.value.data)
-    const data = Uint8Array.from(binary, char => char.charCodeAt(0))
+    const data = base64ToBytes(result.value.data)
     return { ok: true, value: { attachment: result.value.attachment, data } }
   }
 
@@ -728,8 +729,8 @@ export class Session implements SessionFace {
       if (result.retireAttemptId !== undefined) this.eventSource.settleAssistant(result.retireAttemptId)
       if (changed || result.retireAttemptId !== undefined) this.notifier.markDirty()
     } else if (result?.type === 'transient') {
+      // A live chunk changes no SessionSnapshot field; the event feed alone publishes it.
       this.eventSource.append(result.entry)
-      this.notifier.markDirty()
     }
   }
 

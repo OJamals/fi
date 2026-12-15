@@ -1,14 +1,14 @@
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import { createInboxStub } from '@deepseek-ai/dsh-agent-loop-testkit'
-import type { Agent, ModelSelectionRef } from '@deepseek-ai/dsh-agent'
+import type { Agent, InboxTarget, ModelSelectionRef } from '@deepseek-ai/dsh-agent'
 import AttachmentStore, { AttachmentId } from '@deepseek-ai/dsh-attachment'
 import type {
   FileAttachmentRef, ImageAttachmentRef, SaveFileAttachment, SaveFileStreamAttachment,
 } from '@deepseek-ai/dsh-attachment'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore, { Session, SessionId, SessionLogOffset, type SessionEvent } from '@deepseek-ai/dsh-session'
 import CommandRuntime from '@deepseek-ai/dsh-commands'
 import { createScope } from '@deepseek-ai/dsh-scope'
 import FileUploads from '@deepseek-ai/dsh-client-file-upload'
@@ -20,7 +20,7 @@ import type { SessionRequestId } from '../src/types.ts'
 
 const SESSION = SessionId('upload-session')
 
-async function uploadHarness(origin?: 'subagent'): Promise<{
+async function uploadHarness(origin?: 'subagent', seed?: readonly SessionEvent[]): Promise<{
   ctx: Context
   controller: SessionCommandController
   uploads: FileUploads
@@ -37,10 +37,16 @@ async function uploadHarness(origin?: 'subagent'): Promise<{
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(CommandRuntime)
   const session = ctx.sessions.create(SESSION, {
-    meta: { cwd: '/workspace', ...(origin === undefined ? {} : { origin }) },
+    ...(seed === undefined ? {} : { seed, inheritedEventCount: SessionLogOffset(seed.length) }),
+    meta: { cwd: '/workspace', ...(origin === undefined ? {} : { origin }), ...(seed === undefined ? {} : { isSeeded: true }) },
   })
   const inbox = createInboxStub()
-  const followup = vi.fn()
+  const accept = (target: InboxTarget, message: UserMessage): void => {
+    const pending = target === 'next-turn' ? inbox.nextTurn : inbox.nextStep
+    session.append('agent/inbox/spliced', { target, start: pending.length, inserted: [message] })
+    inbox.append(target, message)
+  }
+  const followup = vi.fn((message: UserMessage) => { accept('next-turn', message) })
   const agent = {
     id: session.id,
     session,
@@ -52,6 +58,7 @@ async function uploadHarness(origin?: 'subagent'): Promise<{
     cancel: vi.fn(),
   } as unknown as Agent
   ;(agent as { ctx: Context }).ctx = createScope(ctx, agent).ctx
+  vi.spyOn(agent, 'steer').mockImplementation((message) => { accept('next-step', message) })
   const disposeAgent = await ctx.agents.register(agent)
   const saveFile = vi.fn((input: SaveFileAttachment): Promise<FileAttachmentRef> => Promise.resolve({
     attachmentId: AttachmentId(`sha256:${'cd'.repeat(32)}`),
@@ -158,11 +165,14 @@ describe('Session file uploads', () => {
       height: 1,
     }
     saveImages.mockResolvedValueOnce([image])
-    await controller.prompt(promptRequest([
+    const request = promptRequest([
       { type: 'file', receiptId: receipt.receiptId },
       { type: 'image', mediaType: 'image/png', data: 'AAAA' },
       { type: 'text', text: 'read it' },
-    ]))
+    ])
+    await controller.prompt(request)
+    await expect(controller.prompt(request)).resolves.toEqual({ accepted: true })
+    expect(saveImages).toHaveBeenCalledOnce()
     expect(followup).toHaveBeenCalledTimes(1)
     const message = followup.mock.calls[0]?.[0] as UserMessage
     expect(message.content).toEqual([
@@ -355,11 +365,97 @@ describe('Session file uploads', () => {
   })
 
   it('deduplicates a retried rpcId already present in the Agent inbox', async () => {
-    const { controller, agent, followup } = await uploadHarness()
+    const { controller, followup } = await uploadHarness()
     const request = promptRequest([{ type: 'text', text: 'once' }])
     await controller.prompt(request)
-    agent.inbox.append('next-turn', followup.mock.calls[0]?.[0] as UserMessage)
     await expect(controller.prompt(request)).resolves.toEqual({ accepted: true })
+    expect(followup).toHaveBeenCalledOnce()
+  })
+
+  it.each(['claimed', 'removed'] as const)('deduplicates a %s input before user/message is logged', async (state) => {
+    const { controller, uploads, agent, followup } = await uploadHarness()
+    const file = await uploads.upload(agent, { data: 'AAAA' }, new AbortController().signal)
+    const request = promptRequest([{ type: 'file', receiptId: file.receiptId }])
+    await controller.prompt(request)
+    if (state === 'removed') {
+      await controller.updateQueue({ sessionId: agent.id, itemId: agent.inbox.nextTurn[0]!.id, action: { kind: 'remove' } })
+      expect(uploads.resolve(agent, file.receiptId)).toBeUndefined()
+    } else {
+      agent.session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, removedCount: 1, inserted: [] })
+      agent.inbox.clear()
+    }
+    expect(agent.inbox.nextTurn).toEqual([])
+    await expect(controller.prompt(request)).resolves.toEqual({ accepted: true })
+    expect(followup).toHaveBeenCalledOnce()
+  })
+
+  it('does not reuse inherited acceptance when a copied message is reinserted in the child', async () => {
+    const ancestor = Session.create(SessionId('ancestor'))
+    const message = createUserMessage({ content: [{ type: 'text', text: 'parent input' }], source: { kind: 'user', rpcId: 'req-1' as SessionRequestId } })
+    ancestor.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [message] })
+    ancestor.append('agent/inbox/spliced', { target: 'next-turn', start: 0, removedCount: 1, inserted: [] })
+    const { controller, agent, followup } = await uploadHarness(undefined, ancestor.snapshotEvents())
+    agent.session.append('agent/inbox/spliced', { target: 'next-step', start: 0, inserted: [message] })
+    const request = promptRequest([{ type: 'text', text: 'child input' }])
+    await controller.prompt(request)
+    await controller.prompt(request)
+    expect(followup).toHaveBeenCalledOnce()
+    expect(agent.inbox.nextTurn[0]?.id).not.toBe(message.id)
+  })
+
+  it('recovers acceptance from an insertion already removed before the first retry lookup', async () => {
+    const { controller, agent, followup } = await uploadHarness()
+    const message = createUserMessage({ content: [{ type: 'text', text: 'accepted' }], source: { kind: 'user', rpcId: 'req-1' as SessionRequestId } })
+    agent.session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [message] })
+    agent.session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, removedCount: 1, inserted: [], outcome: 'canceled' })
+    await expect(controller.prompt(promptRequest([{ type: 'text', text: 'retry' }]))).resolves.toEqual({ accepted: true })
+    expect(followup).not.toHaveBeenCalled()
+  })
+
+  it.each(['queue', 'steer'] as const)('accepts concurrent %s retries only once after asynchronous preparation', async (mode) => {
+    const { ctx, controller, agent, followup } = await uploadHarness()
+    const entered = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    let calls = 0
+    const admit = ctx.attachments.admitPromptContent.bind(ctx.attachments)
+    vi.spyOn(ctx.attachments, 'admitPromptContent').mockImplementation(async (content) => {
+      if (++calls === 2) entered.resolve(undefined)
+      await release.promise
+      return admit(content)
+    })
+    const request = { ...promptRequest([{ type: 'text', text: 'once' }]), mode }
+    const prompting = Promise.all([controller.prompt(request), controller.prompt(request)])
+    onTestFinished(async () => {
+      release.resolve(undefined)
+      await Promise.allSettled([prompting])
+    })
+    await entered.promise
+    release.resolve(undefined)
+    await expect(prompting).resolves.toEqual([{ accepted: true }, { accepted: true }])
+    expect(followup).toHaveBeenCalledTimes(mode === 'queue' ? 1 : 0)
+    expect(agent.inbox.nextTurn).toHaveLength(mode === 'queue' ? 1 : 0)
+    expect(agent.inbox.nextStep).toHaveLength(mode === 'steer' ? 1 : 0)
+  })
+
+  it('acknowledges acceptance when concurrent preparation fails after another call accepts', async () => {
+    const { ctx, controller, followup } = await uploadHarness()
+    const entered = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    vi.spyOn(ctx.attachments, 'admitPromptContent').mockImplementationOnce(async () => {
+      entered.resolve(undefined)
+      await release.promise
+      throw new Error('preparation failed')
+    })
+    const request = promptRequest([{ type: 'text', text: 'once' }])
+    const prompting = controller.prompt(request)
+    onTestFinished(async () => {
+      release.resolve(undefined)
+      await Promise.allSettled([prompting])
+    })
+    await entered.promise
+    await expect(controller.prompt(request)).resolves.toEqual({ accepted: true })
+    release.resolve(undefined)
+    await expect(prompting).resolves.toEqual({ accepted: true })
     expect(followup).toHaveBeenCalledOnce()
   })
 
@@ -447,7 +543,6 @@ describe('Session file uploads', () => {
     const receipt = await uploads.upload(agent, { data: 'AAAA' }, new AbortController().signal)
     await controller.prompt(promptRequest([{ type: 'file', receiptId: receipt.receiptId }]))
     const queued = followup.mock.calls[0]?.[0] as UserMessage
-    agent.inbox.append('next-turn', queued)
     expect(await controller.updateQueue({
       sessionId: SESSION,
       itemId: queued.id,

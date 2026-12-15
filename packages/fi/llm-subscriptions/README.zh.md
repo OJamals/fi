@@ -1,5 +1,5 @@
 ---
-description: "Cursor、Kiro、Cline Free/Pass 与 Gemini Code Assist 的原生授权和推理。"
+description: "Cursor、Kiro 和 Cline Free/Pass 的原生授权和推理。"
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-此私有插件通过原生账户协议连接 Cursor、Kiro、Cline Free/Pass 和 Google Code Assist。设置 → 模型提供授权流程；登录成功后创建对应提供方路由。GitHub Copilot 保留 pi-ai 设备登录和令牌刷新；本插件提供其实时聊天目录和推理。
+此私有插件通过原生账户协议连接 Cursor、Kiro 和 Cline Free/Pass。设置 → 模型提供授权流程；登录成功后创建对应提供方路由。GitHub Copilot 保留 pi-ai 设备登录和令牌刷新；本插件提供其实时聊天目录和推理。
 
 ## 目录
 
@@ -21,13 +21,13 @@ kind: "package-reference"
 <a id="authorization-and-configuration"></a>
 ## 授权与配置
 
-Copilot 凭据保留在 `llm-pi-ai/github-copilot`。其他凭据分别存储于 `fi-subscriptions/cursor`、`fi-subscriptions/kiro`、`fi-subscriptions/cline` 和 `fi-subscriptions/gemini-cli`。Cursor 使用浏览器批准及 PKCE 轮询，并在到期前五分钟通过 Cursor 的 OAuth 授权刷新访问令牌；没有刷新令牌或被 Cursor 撤销的授权需要重新登录。Kiro 使用 AWS 设备批准和串行 OIDC 刷新。Cline 接受 Free/Pass 账户页面生成的 API 密钥，并通过模型目录验证。Google 使用 PKCE、校验 state 的本地回调、刷新令牌和 Code Assist 项目资格检查。取消保留原有凭据。FI 不导入其他应用的凭据，也不运行代理进程。
+Copilot 凭据保留在 `llm-pi-ai/github-copilot`。其他凭据分别存储于 `fi-subscriptions/cursor`、`fi-subscriptions/kiro` 和 `fi-subscriptions/cline`。Cursor 使用浏览器批准及 PKCE 轮询，并在到期前五分钟通过 Cursor 的 OAuth 授权刷新访问令牌；没有刷新令牌或被 Cursor 撤销的授权需要重新登录。Kiro 使用 AWS 设备批准和串行 OIDC 刷新。Cline 接受 Free/Pass 账户页面生成的 API 密钥，并通过模型目录验证。取消保留原有凭据。FI 不导入其他应用的凭据，也不运行代理进程。
 
-`providers` 仅接受包括 `copilot` 在内的五个规范 ID。原生 `copilot` 路由与 pi-ai 的 `github-copilot` 目录条目独立；两者使用已有 GitHub OAuth 记录。每个 profile 接受 `displayName` 和所选 `models`；省略时展示所有公布模型，空数组隐藏选择器模型。发现忽略选择过滤。`kiroRegion` 选择 AWS 端点。账户需要 Cloud 项目时，由 `geminiProjectId` 提供；`geminiClientId`、`geminiClientSecret` 和 `geminiCallbackPort` 配置安装式应用 OAuth。必须显式配置两个 Google 客户端值；缺失值会在打开回调监听器前拒绝授权，并在网络访问前拒绝令牌刷新。
+`providers` 支持 `copilot`、`cursor`、`kiro` 和 `cline`。fi 会忽略已保存配置中的[旧版 Code Assist 路由](../../../docs/upgrade-guide/v1.0.3/gemini-code-assist/guide.zh.md)。原生 `copilot` 路由与 pi-ai 的 `github-copilot` 目录条目独立；两者使用已有 GitHub OAuth 记录。每个 profile 接受 `displayName` 和所选 `models`；省略时展示所有公布模型，空数组隐藏选择器模型。发现忽略选择过滤。`kiroRegion` 选择 AWS 端点。
 
 `requestTimeoutMs`、`streamIdleTimeoutMs`、`authTimeoutMs`、`pollIntervalMs` 和 `refreshMarginMs` 控制截止时间与刷新。目录未提供容量时，`defaultContextWindow` 和 `defaultMaxTokens` 提供保守默认值。准备后的调用固定使用同一账户及配置版本。认证端点拒绝重定向。移除登录只删除 FI 本地凭据；提供方撤销需单独完成。
 
-失败响应的 `Retry-After` 会作为提供方延迟传给重试策略，因此超出策略最大延迟的重置时间不会被重试。Kiro 的 `MONTHLY_REQUEST_COUNT`（429 或 402）和 Copilot 配额失败（402 或配额错误码）会变成 429，其延迟为真实的重置时间：先取已耗尽的配额窗口，再取账户重置日期，最后取下一个 UTC 月初。Copilot 隐藏策略为 `disabled` 的模型；`model_picker_enabled` 被忽略，因为 Free 账户会对所有模型报告 false。
+失败请求会尽可能保留 HTTP 状态和请求标识。重试策略优先读取 `Retry-After-Ms`，其次读取 `Retry-After`，因此超出策略最大延迟的重置时间不会被重试。Kiro 的 `MONTHLY_REQUEST_COUNT`（429 或 402）和 Copilot 配额失败（402 或配额错误码）会变成 429，其延迟为真实的重置时间：先取已耗尽的配额窗口，再取账户重置日期，最后取下一个 UTC 月初。Copilot 隐藏策略为 `disabled` 的模型；`model_picker_enabled` 被忽略，因为 Free 账户会对所有模型报告 false。
 
 Kiro 发现会在同一次 `requestTimeoutMs` 截止时间内遍历所有 `nextToken` 页面，保持账户和 profile 不变，并去除重复模型 ID。无效页面或重复令牌会使发现失败，而不会返回不完整目录。
 
@@ -36,9 +36,9 @@ Kiro 发现会在同一次 `requestTimeoutMs` 截止时间内遍历所有 `nextT
 <a id="protocol-sources"></a>
 ## 协议来源
 
-原生协议改编自本地 auth2api 仓库 `a269c56`。Cursor 和 Kiro 的线路协议参考 decolua/9router，Cursor 浏览器授权参考 kaitranntt/CLIProxyAPIPlus。Cursor 令牌刷新参考 PaceBar 提供方说明和 eisbaw/cursor_api_demo（由 auth2api 引用）；Kiro 客户端标识参考 Kiro 更新源和 kaitranntt/CLIProxyAPIPlus；Copilot 客户端标识参考 microsoft/vscode 1.144.0 发行版。Cursor 使用 HTTP/2 Connect protobuf；Kiro 使用 CRC 校验的 AWS 事件流；Cline 使用 OpenAI 兼容聊天及真实 FI 客户端头；Code Assist 复用 FI 的 Gemini 消息和 SSE 编解码器，但使用自身 Google 端点及项目封装。[NOTICE](NOTICE.md) 保留组件归属与分发限制。
+原生协议改编自本地 auth2api 仓库 `a269c56`。Cursor 和 Kiro 的线路协议参考 decolua/9router，Cursor 浏览器授权参考 kaitranntt/CLIProxyAPIPlus。Cursor 令牌刷新参考 PaceBar 提供方说明和 eisbaw/cursor_api_demo（由 auth2api 引用）；Kiro 客户端标识参考 Kiro 更新源和 kaitranntt/CLIProxyAPIPlus；Copilot 客户端标识参考 microsoft/vscode 1.150.0 发行版。Cursor 使用 HTTP/2 Connect protobuf；Kiro 使用 CRC 校验的 AWS 事件流；Cline 使用 OpenAI 兼容聊天，两个客户端请求头都采用当前 fi 版本。[NOTICE](NOTICE.md) 保留组件归属与分发限制。
 
-所呈现的客户端版本是协议常量：Cursor 3.27.22、Kiro 1.4.62，以及 VS Code 1.144.0 搭配 Copilot Chat 0.72.0。Copilot、Kiro 和 Cursor 的会话与机器标识由已登录账户派生。
+所呈现的客户端版本是协议常量：Cursor 3.34.23、Kiro 1.7.25，以及 VS Code 1.150.0 搭配 Copilot Chat 0.78.0。Copilot、Kiro 和 Cursor 的会话与机器标识由已登录账户派生。
 
 Cline 发送调用方的 `maxTokens`，省略时使用 `defaultMaxTokens`，不会按回退上下文估算缩减。其公布的目录不含上下文容量；上游提供方校验实际上下文和输出限制。
 
@@ -49,7 +49,7 @@ Cline 发送调用方的 `maxTokens`，省略时使用 `defaultMaxTokens`，不�
 
 #### 模型看到的内容
 
-模型接收已记录的 `GenerateOptions.system` 提示、对话和函数工具。Kiro 的 Claude 和 `auto` 模型接受推理强度，Kiro 将其作为思考预算接收（minimal 为 1,024 个 token，xhigh 和 max 为 32,000 个）；其推理以推理块返回。Cursor 协议握手公布这些工具；原生 shell 请求被拒绝，不会绕过 FI 执行。工具结果通过常规会话记录重放。授权令牌不会进入模型输入。Cursor、Kiro、Copilot 和 Gemini CLI 转发内联 base64 图像；Cline 只接受文本。所有 Cursor 和 Gemini CLI 模型都接受图像。Copilot 模型仅在其目录项含有不带 `vision: true` 的 `capabilities.supports` 对象时拒绝图像，Kiro 模型仅在其目录 `supportedInputTypes` 数组不含 `IMAGE` 时拒绝图像；两者都未声明的目录项接受图像，与 auth2api 一致。Cursor、Kiro 和 Copilot 接受 PNG、JPEG、GIF 和 WebP，Kiro 另接受 `image/jpg`；Gemini CLI 接受 PNG、JPEG、WebP、HEIC 和 HEIF。每张图像解码后上限为 20 MiB。Cursor 每个请求最多接受 10 张图像、解码后共 16 MiB 图像数据；Gemini CLI 将序列化请求（含文本）限制为 20 MiB。保留的历史超过 Cursor 图像数量或 Cursor、Gemini CLI 字节上限时，调用以 `IMAGE_OFFLOAD_REQUIRED` 失败，并指明必须卸载多少张最旧的图像。媒体类型不被该路由接受的用户或工具结果图像（如 Gemini CLI 上的 GIF）会在请求中替换为文本 `[image omitted: <media type> is not supported by <provider>]`。发送给不支持图像输入的模型，或缺少持久化附件服务时，图像在发出任何请求前以 `UNSUPPORTED_CONTENT` 失败。仍携带远程或非 base64 图像 URL、不支持的媒体类型或超出上限的图像集合的请求会得到带可读消息的 HTTP 400 `unsupported_media_for_provider` 响应，不会到达上游。文档不会转发。
+模型接收已记录的 `GenerateOptions.system` 提示、对话和函数工具。Kiro 的 Claude 和 `auto` 模型接受推理强度，Kiro 将其作为思考预算接收（minimal 为 1,024 个 token，xhigh 和 max 为 32,000 个）；其推理以推理块返回。Cursor 协议握手公布这些工具；原生 shell 请求被拒绝，不会绕过 FI 执行。工具结果通过常规会话记录重放。授权令牌不会进入模型输入。Cursor、Kiro 和 Copilot 转发内联 base64 图像；Cline 只接受文本。所有 Cursor 模型都接受图像。Copilot 模型仅在其目录项含有不带 `vision: true` 的 `capabilities.supports` 对象时拒绝图像，Kiro 模型仅在其目录 `supportedInputTypes` 数组不含 `IMAGE` 时拒绝图像；两者都未声明的目录项接受图像，与 auth2api 一致。Cursor、Kiro 和 Copilot 接受 PNG、JPEG、GIF 和 WebP，Kiro 另接受 `image/jpg`。每张图像解码后上限为 20 MiB。Cursor 每个请求最多接受 10 张图像、解码后共 16 MiB 图像数据。保留的历史超过 Cursor 图像数量或字节上限时，调用以 `IMAGE_OFFLOAD_REQUIRED` 失败，并指明必须卸载多少张最旧的图像。媒体类型不被该路由接受的用户或工具结果图像（如 Cursor 上的 HEIC）会在请求中替换为文本 `[image omitted: <media type> is not supported by <provider>]`。发送给不支持图像输入的模型，或缺少持久化附件服务时，图像在发出任何请求前以 `UNSUPPORTED_CONTENT` 失败。仍携带远程或非 base64 图像 URL、不支持的媒体类型或超出上限的图像集合的请求会得到带可读消息的 HTTP 400 `unsupported_media_for_provider` 响应，不会到达上游。文档不会转发。
 
 #### Token 影响
 
@@ -62,9 +62,7 @@ Cursor 在启动原生运行时序列化已记录的历史，随后在同一流�
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-缺少 Google OAuth 客户端配置只会阻止 Google 授权和令牌刷新；其他订阅提供方仍然可用。
-
-- 仅暴露函数工具；Cline 只接受文本，且没有路由转发文档。不支持停止序列覆盖，推理强度只有 Kiro 的 Claude 和 `auto` 模型接受；Cursor 还拒绝协议无法表达的采样控制，Kiro 接受 `temperature` 和 `top_p` 但不产生效果。目录存在不保证配额或资格。Copilot 仅列出 chat-completions 模型。重启或过期后不能继续待处理的 Cursor 结果。仅限 Cline 产品界面的模型仍不能被外部客户端使用。Google 可能以 `UNSUPPORTED_CLIENT` 拒绝消费者账户；仅有 Cloud 项目并不提供 Code Assist 许可，配额接口可能返回 `SUBSCRIPTION_REQUIRED`。免费层注册省略配置的项目元数据。
+- 仅暴露函数工具；Cline 只接受文本，且没有路由转发文档。不支持停止序列覆盖，推理强度只有 Kiro 的 Claude 和 `auto` 模型接受；Cursor 还拒绝协议无法表达的采样控制，Kiro 接受 `temperature` 和 `top_p` 但不产生效果。目录存在不保证配额或资格。Copilot 仅列出 chat-completions 模型。重启或过期后不能继续待处理的 Cursor 结果。仅限 Cline 产品界面的模型仍不能被外部客户端使用。
 
 **运行时不变量：** 不发布 companion。凭据存储串行处理自身变更，准备后的请求保留其账户，不维护独立身份镜像。
 

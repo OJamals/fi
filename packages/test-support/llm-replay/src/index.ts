@@ -1087,6 +1087,7 @@ export function installLlmReplay(ctx: Context, config: ReplayConfig): ReplayHand
           const signal = options.signal ?? new AbortController().signal
           const prepared = await extensions.prepare({
             // Replay reproduces post-2xx side effects, not the provider wire body.
+            hostname: 'api.deepseek.com',
             body: { messages: [] },
             signal,
             ...options.sessionId === undefined ? {} : { sessionId: String(options.sessionId) },

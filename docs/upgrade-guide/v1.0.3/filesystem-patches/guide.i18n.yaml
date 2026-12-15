@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v1.0.3/filesystem-patches/guide.md
+/:
+  en: 27d50b5a871ca22e
+  zh: ce79fcb3db833db9
+/implement-guarded-patch-operations-in-custom-filesystem-providers:
+  en: a31b55ba79c7eaf2
+  zh: d3c65fab4fb640f7
+/implement-guarded-patch-operations-in-custom-filesystem-providers/change:
+  en: c6535235dd6ca697
+  zh: c42ba4a5aee1ab14
+/implement-guarded-patch-operations-in-custom-filesystem-providers/migration:
+  en: aff3f892fa20f0be
+  zh: b932cce2643c2d54

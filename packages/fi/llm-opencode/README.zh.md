@@ -22,7 +22,7 @@ OpenCode Console 订阅登录位于设置 → 模型。授权组合包挂载此�
 
 设备授权显示浏览器 URL 和验证码，不监听回调端口。轮询遵守等待和减速响应、最长一小时的设备授权期限、请求超时以及取消信号。浏览器选择的令牌组织优先于旧版无组织范围令牌的排序回退。刷新在凭据存储的记录锁中运行，保留身份信息，在发现模型前保存轮换令牌和变更的组织。凭据撤销或缺失 SSO 时需要重新连接。
 
-`server`、`clientId` 和 `userAgent` 配置 Console 端点及公开客户端标识。端点、OAuth 和目录默认值来自 [`@fi/provider-compat`](../provider-compat/README.zh.md) 的规范 `opencodeConsole` 记录。默认 User-Agent 来自[已验证的客户端抓包](src/client-capture.json)，独立于发布元数据；更新它必须重新抓包并验证实时推理。`requestTimeoutMs`、`streamIdleTimeoutMs`、`refreshMarginMs`、`defaultContextWindow` 和 `defaultMaxTokens` 配置超时及远端未声明的容量。端点仅允许 HTTPS OpenCode 域名，所有请求拒绝重定向。
+`server`、`clientId` 和 `userAgent` 配置 Console 端点及公开客户端标识。端点、OAuth 和目录默认值来自 [`@fi/provider-compat`](../provider-compat/README.zh.md) 的规范 `opencodeConsole` 记录。OpenCode 2.5.1 的默认 User-Agent 来自[已验证的客户端抓包](src/client-capture.json)，独立于发布元数据；更新它必须重新抓包并验证实时推理。`requestTimeoutMs`、`streamIdleTimeoutMs`、`refreshMarginMs`、`defaultContextWindow` 和 `defaultMaxTokens` 配置超时及远端未声明的容量。端点仅允许 HTTPS OpenCode 域名，所有请求拒绝重定向。
 
 路由 profile 接受 `displayName` 和已选 id 数组 `models`。省略数组时显示所有已声明模型；空数组隐藏全部模型。发现始终返回完整的已认证目录。选择仅影响模型选择器，不限制显式解析或已准备调用；授权仍决定账户与组织。提供方默认名称使用小写路由 id。
 
@@ -42,7 +42,7 @@ OpenCode Console 订阅登录位于设置 → 模型。授权组合包挂载此�
 
 Console 返回省略包、端点或模型的工作区叠加配置时，由 `https://models.opencode.ai/api.json` 的公开注册表补全。只接纳已认证 Console 列出的提供者，Console 字段优先，`disabled` 条目保持隐藏，`opencode.ai` 之外的注册表路由被丢弃。注册表的 `modalities`、`limit`、`status`、`reasoning` 和 `reasoning_options` 填补 Console 省略的字段。注册表请求不携带凭据或组织标头并拒绝重定向；其副本通过 ETag 和 Last-Modified 重新验证，由并发读取方共享，上限 32 MiB。注册表缺少的提供者会被记录并省略，其他提供者不受影响。
 
-模型通过 Console 的 `capabilities.reasoning` 或注册表的 `reasoning_options` 列出推理强度。仅提供开关或令牌预算的 Anthropic 与 Google 路由模型提供 `low`、`medium`、`high`，开关型另加 `none`；控制方式未知的模型不提供任何强度。所选强度按路由编码：chat 使用 `reasoning_effort`，Responses 使用 `reasoning.effort`，Anthropic 按 Claude 系列使用带 `output_config.effort` 的 `thinking` 或低于 `max_tokens` 的令牌预算，Gemini 使用 `thinkingConfig`。思考开启时，Anthropic 请求会丢弃 `temperature` 和 `top_k`，因为该 API 会拒绝它们。`off` 在模型列出 `none` 时选择它，否则保留模型默认值；其他未声明的强度在发送前被拒绝。
+模型通过 Console 的 `capabilities.reasoning` 或注册表的 `reasoning_options` 列出推理强度。仅提供开关或令牌预算的 Anthropic 与 Google 路由模型提供 `low`、`medium`、`high`，开关型另加 `none`；控制方式未知的模型不提供任何强度。所选强度按路由编码：chat 使用 `reasoning_effort`，Responses 使用 `reasoning.effort`，Anthropic 按 Claude 系列使用带 `output_config.effort` 的 `thinking` 或低于 `max_tokens` 的令牌预算，Gemini 使用 `thinkingConfig`。思考开启时，Anthropic 请求会丢弃 `temperature` 和 `top_k`，因为该 API 会拒绝它们。`off` 在模型列出 `none` 时选择它，否则保留模型默认值；其他未声明的强度在发送前被拒绝。Anthropic 路由通过 [pi-ai 回放](../../llm/llm-pi-ai/README.zh.md#understand-the-implementation) 省略历史变更后失效的签名思考内容。对于 HTTP 失败，除 Console 的策略和账单错误外，还会保留可用的请求标识和重试延迟。
 
 Google 路由使用 pi-ai 的 OpenAI Chat 适配器构建请求，再由 [`@fi/llm-antigravity`](../llm-antigravity/README.zh.md) 的 `callGeminiChat` 转换为简洁的 Gemini 请求，发送至 `{baseURL}/models/{id}:streamGenerateContent?alt=sse`，携带 `x-goog-api-key` 和 OpenCode 客户端标头。路径取自目录项，绝不取自 SDK 请求体。端点准入、拒绝重定向以及 `402`、`429`、`403` 的分类与其他路由相同；OpenAI 兼容的免费层重试不适用。未选择强度时，Gemini 3 模型返回思考摘要。
 

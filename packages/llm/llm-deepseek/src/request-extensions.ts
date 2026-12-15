@@ -10,7 +10,7 @@ import type { DeepSeekAdapterOptions } from './types.ts'
  * to serialize, the payload is the base request alone and acceptance is a no-op,
  * so contributors resend their unaccepted state on a later request.
  * @param body - serialized Messages request before extension fields.
- * @param options - request identity, purpose, and cancellation.
+ * @param options - destination hostname, request identity, purpose, and cancellation.
  * @param prepare - contributor registry captured for this adapter.
  * @param onOmitted - receives the omitted field names and the serialization failure.
  * @returns HTTP payload and a commit to invoke only after a successful HTTP response.

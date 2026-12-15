@@ -36,9 +36,9 @@ it.each([false, true])('truncates Unicode and special text, closes the source, a
     'cursor/test',
     stream,
   )
-  const body = stream
-    ? (await response.text()).split('\n\n').filter(row => row.startsWith('data: {')).map(row => JSON.parse(row.slice(6)) as unknown)
-    : [await response.json() as unknown]
+  const body: unknown[] = stream
+    ? (await response.text()).split('\n\n').filter(row => row.startsWith('data: {')).map((row): unknown => JSON.parse(row.slice(6)))
+    : [await response.json()]
   const text = body.map(row => (row as { choices: { delta?: { content?: string }; message?: { content?: string } }[] }).choices[0]).map(choice => (choice?.delta ?? choice?.message)?.content ?? '').join('')
   assert.ok(original.startsWith(text))
   assert.ok(count(text) <= 7)

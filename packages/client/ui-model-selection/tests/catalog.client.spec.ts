@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import type { ModelCatalog } from '@deepseek-ai/dsh-api-remotes/client'
 import { RemoteError } from '@deepseek-ai/dsh-client-test-runtime'
 import { describe, expect, it, vi } from 'vitest'
@@ -114,4 +115,65 @@ describe('ModelCatalogDirectory', () => {
       })
     })
   })
+})
+
+it('revalidates once per interval while visible and catches up after an offline period', async () => {
+  vi.useFakeTimers()
+  const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
+  const models = vi.fn().mockResolvedValueOnce({ ok: true, value: { ...catalog('one'), refreshAfterMs: 1000 } })
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValue({ ok: true, value: { ...catalog('two'), refreshAfterMs: 1000 } })
+  const subject = directory(models)
+  const dispose = subject.watch()
+  try {
+    await subject.load()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(subject.store.getSnapshot()).toMatchObject({ status: 'ready', value: catalog('one') })
+    online.mockReturnValue(false)
+    window.dispatchEvent(new Event('offline'))
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(models).toHaveBeenCalledTimes(2)
+    online.mockReturnValue(true)
+    window.dispatchEvent(new Event('online'))
+    await vi.advanceTimersByTimeAsync(1)
+    expect(subject.store.getSnapshot()).toMatchObject({ value: catalog('two') })
+    dispose()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(models).toHaveBeenCalledTimes(3)
+  } finally { dispose(); online.mockRestore(); vi.useRealTimers() }
+})
+
+it('coalesces related change events and drops failed providers from a background result', async () => {
+  const first = catalog('one')
+  const partial = { ...first, groups: [], routableProviders: [], failures: [{ id: 'fixture', name: 'Fixture', message: 'down' }] }
+  const models = vi.fn().mockResolvedValueOnce({ ok: true, value: first }).mockResolvedValueOnce({ ok: true, value: partial })
+  const subject = directory(models)
+  subject.refresh()
+  subject.refresh()
+  await Promise.resolve()
+  await expect(subject.load()).resolves.toBe(first)
+  expect(models).toHaveBeenCalledTimes(1)
+  await expect(subject.load(true)).resolves.toBe(partial)
+  expect(subject.store.getSnapshot().value).toBe(partial)
+})
+
+it('recovers automatically after a failed first load and spaces retries after a failed change event', async () => {
+  vi.useFakeTimers()
+  const models = vi.fn().mockRejectedValueOnce(new Error('disconnected'))
+    .mockResolvedValueOnce({ ok: true, value: { ...catalog('one'), refreshAfterMs: 1000 } })
+    .mockRejectedValueOnce(new Error('transient'))
+    .mockResolvedValue({ ok: true, value: { ...catalog('two'), refreshAfterMs: 1000 } })
+  const subject = directory(models)
+  const dispose = subject.watch()
+  try {
+    await expect(subject.load()).rejects.toThrow('disconnected')
+    window.dispatchEvent(new Event('online'))
+    await vi.advanceTimersByTimeAsync(1)
+    expect(subject.store.getSnapshot().value).toMatchObject(catalog('one'))
+    subject.refresh()
+    await vi.advanceTimersByTimeAsync(999)
+    expect(models).toHaveBeenCalledTimes(3)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(subject.store.getSnapshot().value).toMatchObject(catalog('two'))
+  } finally { dispose(); vi.useRealTimers() }
 })

@@ -46,6 +46,7 @@ export class ModelDirectoryResolver extends Service {
   constructor(ctx: Context) {
     super(ctx, 'modelDirectories')
     this.catalog = new ModelCatalogDirectory(ctx)
+    if (typeof document !== 'undefined') ctx.effect(() => this.catalog.watch(), 'ui-model-selection: foreground refresh')
     void this.catalog.load().catch(() => { /* selectors expose the shared error */ })
     ctx.on('connection/reset', () => {
       this.catalog.resetGeneration()

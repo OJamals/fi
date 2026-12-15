@@ -1118,7 +1118,7 @@ describe('headless recorded-session snapshots', () => {
       let finalWorkspace: WorkspaceSnapshotEntry[] | undefined
       const spillRoot = await mkdtemp(join(tmpdir(), 'acp-snap-spill-'))
       const locatorRoot = snapshotSpillRoot(join(scenario.dir, fixtureFiles[0] as string))
-      const mcpDemo = scenario.name === 'plugin-manager-mcp' ? await startHttpMcpFixture() : undefined
+      const mcpDemo = ['plugin-manager-mcp', 'mcp-tool-loading'].includes(scenario.name) ? await startHttpMcpFixture() : undefined
       let result: Awaited<ReturnType<typeof runLoaderSmoke>>
       try {
         result = await runLoaderSmoke({
@@ -1170,7 +1170,7 @@ describe('headless recorded-session snapshots', () => {
                 materializeProfilePatch(source, cwd, 'headless', join(cwd, patchRoot), index)
               }
             })
-            if (mcpDemo !== undefined) {
+            if (scenario.name === 'plugin-manager-mcp') {
               const profileDir = join(cwd, '.dsh/profiles/headless')
               await mkdir(profileDir, { recursive: true })
               await copyFile(join(scenario.dir, 'profile.patch.yml'), join(profileDir, 'cordis.patch.yml'))
@@ -1190,9 +1190,15 @@ describe('headless recorded-session snapshots', () => {
               expect(log).toContain('mcp__demo__ping')
               expect(log).toContain('pong')
               expect(mcpDemo.calls).toEqual(['ping'])
-              const saved = await readFile(join(cwd, '.dsh/profiles/headless/cordis.patch.yml'), 'utf8')
-              expect(saved).toContain('id: demo')
-              expect(saved).toContain('disabled: false')
+              if (scenario.name === 'mcp-tool-loading') {
+                const headers = parseSessionLog(log).flatMap(event => event.type === 'request/header' ? [event.data.header] : [])
+                expect(headers[0]?.tools?.some(tool => tool.name === 'mcp__demo__ping')).toBe(false)
+                expect(headers.at(-1)?.tools?.some(tool => tool.name === 'mcp__demo__ping')).toBe(true)
+              } else {
+                const saved = await readFile(join(cwd, '.dsh/profiles/headless/cordis.patch.yml'), 'utf8')
+                expect(saved).toContain('id: demo')
+                expect(saved).toContain('disabled: false')
+              }
             }
             if (scenario.name === 'session-query-spill') {
               await verifySessionQuerySpill(actualLogs[0]!.content, spillRoot, locatorRoot)

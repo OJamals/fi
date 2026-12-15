@@ -26,6 +26,7 @@ Choose one provider and mount the shared registration service.
 
 | Package | Role | ctx key |
 |---|---|---|
+| [`cua`](cua/README.md) | Native application consent, access and input | `ctx.cuaAccess` |
 | [`computer-use`](computer-use/README.md) | Exclusive named provider registration | `ctx.computerUse` |
 
 <a id="related-documentation"></a>

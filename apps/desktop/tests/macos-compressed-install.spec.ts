@@ -1,6 +1,6 @@
 /** Signed application replacement preserves bytes and rejects invalid updates. */
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
@@ -24,6 +24,10 @@ it.skipIf(process.platform !== 'darwin')('installs and updates compressed signed
     await expect(installMacOSApplication(app, join(app, 'nested.app'))).rejects.toThrow('outside the source')
     await installMacOSApplication(app, target)
     expect(readFileSync(join(target, 'Contents/Resources/alias'), 'utf8')).toBe(data)
+    // The temporary volume may lack compression. Compare with a fresh copy on that same volume.
+    const probe = join(root, 'compressed-data')
+    execFileSync('/usr/bin/ditto', ['--noclone', '--hfsCompression', join(app, 'Contents/Resources/data'), probe])
+    expect(statSync(join(target, 'Contents/Resources/data')).blocks).toBeLessThanOrEqual(statSync(probe).blocks)
     writeFileSync(join(app, 'Contents/Resources/data'), 'updated')
     await expect(installMacOSApplication(app, target)).rejects.toThrow()
     expect(readFileSync(join(target, 'Contents/Resources/data'), 'utf8')).toBe(data)

@@ -15,7 +15,7 @@ const OAUTH_GRANT: Credential = {
   expires: Date.now() + 60 * 60_000,
 }
 
-async function drainRequest(adapter: PiAiAdapter, provider: string, model: string): Promise<StreamChunk[]> {
+async function drainRequest(adapter: Pick<PiAiAdapter, 'stream'>, provider: string, model: string): Promise<StreamChunk[]> {
   const chunks: StreamChunk[] = []
   for await (const chunk of adapter.stream({
     provider,
@@ -92,6 +92,19 @@ describe('live model discovery', () => {
     expect(resolveLiveModels).not.toHaveBeenCalled()
   })
 
+  it('keeps a stored subscription separate from an explicit API-key route', async () => {
+    const resolveLiveModels = vi.fn(() => Promise.resolve([{ id: 'subscription-only' }]))
+    const adapter = new PiAiAdapter({
+      profiles: () => resolveProfiles({ xai: { apiKeyEnv: 'GATEWAY_KEY' } }),
+      resolveApiKey: () => Promise.resolve('gateway-key'),
+      auth: memoryAuth({ xai: OAUTH_GRANT }),
+      resolveLiveModels,
+    })
+    expect((await adapter.listModels('xai')).map(model => model.id)).not.toContain('subscription-only')
+    expect(await adapter.liveModelIds('xai')).toEqual([])
+    expect(resolveLiveModels).not.toHaveBeenCalled()
+  })
+
   it('discovers new subscription models outside a saved selection without changing the picker', async () => {
     const adapter = new PiAiAdapter({
       profiles: () => resolveProfiles({ xai: { models: [{ id: 'grok-4.3' }] } }),
@@ -139,6 +152,23 @@ describe('live model discovery', () => {
     expect(await adapter.liveModelIds('xai', new AbortController().signal)).toEqual([
       { id: 'grok-9-preview', name: 'Grok 9 Preview' },
     ])
+  })
+
+  it('lists the same endpoint and subscription ID once without sending the grant to the endpoint', async () => {
+    const server = await mockServer([{ body: JSON.stringify({ data: [{ id: 'grok-new', name: 'Directory' }] }) }])
+    try {
+      const profiles = resolveProfiles({ xai: { baseURL: server.url, autoDiscover: true } })
+      const adapter = new PiAiAdapter({
+        profiles: () => profiles,
+        resolveApiKey: () => Promise.resolve(undefined),
+        auth: memoryAuth({ xai: OAUTH_GRANT }),
+        resolveLiveModels: () => Promise.resolve([{ id: 'grok-new', name: 'Subscription' }]),
+      })
+      await adapter.refreshModels(new AbortController().signal, vi.fn())
+      const listed = (await adapter.listModels('xai')).filter(model => model.id === 'grok-new')
+      expect(listed.map(model => model.name)).toEqual(['Directory'])
+      expect(server.headers[0]?.authorization).toBeUndefined()
+    } finally { await closeMockServers() }
   })
 
   it('does not duplicate a live id the installed catalog already lists', async () => {
@@ -222,7 +252,7 @@ describe('live model discovery', () => {
     await expect(adapter.resolveModel('xai', 'not-a-real-model')).rejects.toThrow(/no configured model/)
   })
 
-  it('streams a live-only id via its cloned template, through the same endpoint', async () => {
+  it.each(['direct', 'prepared'])('streams a live-only id with one listing per %s call', async (mode) => {
     // xai's installed catalog speaks the Responses protocol, so the clone
     // (which inherits its template's api/baseUrl) is exercised through the
     // same event shape a real grok-4.3 request would receive.
@@ -235,15 +265,19 @@ describe('live model discovery', () => {
     ]
     const server = await mockServer([{ events: responsesEvents }])
     try {
+      const resolveLiveModels = vi.fn(() => Promise.resolve<{ id: string }[]>([]))
+        .mockResolvedValueOnce([{ id: 'grok-9-preview' }])
       const adapter = new PiAiAdapter({
         profiles: () => resolveProfiles({ xai: { baseURL: server.url } }),
         resolveApiKey: () => Promise.resolve(undefined),
         auth: memoryAuth({ xai: OAUTH_GRANT }),
-        resolveLiveModels: () => Promise.resolve([{ id: 'grok-9-preview' }]),
+        resolveLiveModels,
       })
 
-      const chunks = await drainRequest(adapter, 'xai', 'grok-9-preview')
+      const call = mode === 'direct' ? adapter : await adapter.prepareCall('xai', 'grok-9-preview')
+      const chunks = await drainRequest(call, 'xai', 'grok-9-preview')
 
+      expect(resolveLiveModels).toHaveBeenCalledOnce()
       expect(server.paths).toHaveLength(1)
       const finish = chunks.find(chunk => chunk.type === 'finish')
       expect(finish?.type === 'finish' && finish.reason.kind).toBe('stop')

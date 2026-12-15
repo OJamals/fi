@@ -22,10 +22,13 @@
         - text: 自定义设置 API 地址
         - textbox "API 地址":
           - /placeholder: https://api.deepseek.com/anthropic
-        - text: 请填写兼容 Anthropic Messages 协议的 API 地址。
+        - text: DeepSeek API 地址。留空使用 https://api.deepseek.com/anthropic；模型发现使用对应的 /models 接口。
+        - checkbox "自动添加此接口提供的新模型" [checked]
+        - text: 自动添加此接口提供的新模型
         - region "模型目录":
           - text: 模型目录 已自定义模型目录
           - button "恢复默认模型"
+          - button "获取可用模型"
           - textbox "模型 ID 1":
             - /placeholder: 模型 ID
             - text: private-preview

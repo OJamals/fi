@@ -15,6 +15,8 @@ Read an existing file before overwriting it with write (the default fs-observati
 
 Read a file before editing it (the default fs-observation-policy requires it), unless you just created or edited it in this session.
 
+Use apply_patch for multi-file or multi-hunk changes. Read existing targets first. Preflight failures change nothing. After a partial failure, re-read affected files before retrying.
+
 Use the glob tool — not shell find — to discover files by path pattern.
 
 Use the grep tool — not shell grep or rg — to search file contents. Use read on a matched file when you need surrounding context.
@@ -45,6 +47,38 @@ from typing import Any, Literal, NotRequired, Protocol, TypedDict
 
 class ToolCallError(Exception):
     toolName: str
+
+class ApplyPatchArgs(TypedDict):
+    # Start with *** Begin Patch and end with *** End Patch. Use *** Add File: path (+ lines), *** Delete File: path, or *** Update File: path with optional *** Move to: path. Use @@ hunks with space for context, - for removal and + for addition. *** End of File anchors the last hunk. Paths are session-relative.
+    input: str
+    # The narrowest wider sandbox mode for a one-shot retry of the exact operation the sandbox just denied; the retry asks the user for approval.
+    sandbox_permissions: NotRequired[Literal["workspace-write", "danger-full-access"]]
+    # Required with sandbox_permissions: one sentence for the user explaining why this exact file operation needs the wider access. Use the language of the user’s current request.
+    justification: NotRequired[str]
+    # Additional keys beyond those declared are allowed.
+
+class ApplyPatchOutputOperationsChanges(TypedDict):
+    path: str
+    before: str | None
+    after: str | None
+
+class ApplyPatchOutputOperations(TypedDict):
+    index: int
+    kind: Literal["add", "update", "delete", "move"]
+    path: str
+    destination: NotRequired[str]
+    patchLine: int
+    status: Literal["completed", "failed", "unknown", "skipped"]
+    code: NotRequired[str]
+    message: NotRequired[str]
+    hunkLine: NotRequired[int]
+    changes: NotRequired[list[ApplyPatchOutputOperationsChanges]]
+
+class ApplyPatchOutput(TypedDict):
+    phase: Literal["commit"]
+    cancelled: bool
+    operations: list[ApplyPatchOutputOperations]
+    affectedPaths: list[str]
 
 class BashArgs(TypedDict):
     # The bash command to execute.
@@ -186,6 +220,8 @@ class GlobArgs(TypedDict):
 class GlobOutput(TypedDict):
     root: str
     paths: list[str]
+    # Ripgrep's diagnostics for what it could not search, present only when part of the search failed; the paths are everything ripgrep found in the paths it could search. Empty when ripgrep printed no diagnostics.
+    incomplete: NotRequired[str]
 
 class GrepArgs(TypedDict):
     # Regular expression to search for (ripgrep syntax).
@@ -203,6 +239,8 @@ class GrepOutputMatches(TypedDict):
 
 class GrepOutput(TypedDict):
     matches: list[GrepOutputMatches]
+    # Ripgrep's diagnostics for what it could not search, present only when part of the search failed; the matches are everything ripgrep found in the paths it could search. Empty when ripgrep printed no diagnostics.
+    incomplete: NotRequired[str]
 
 class InterruptAgentArgs(TypedDict):
     # The id of an agent created under you: your direct child or a deeper descendant.
@@ -264,11 +302,20 @@ class JobOutputOutput(TypedDict):
     job: JobOutputOutputJob
 
 class ListAgentsArgs(TypedDict):
-    # children (default) lists direct children, which accept send_message in any status. descendants lists the whole tree below you with each entry's parent session id and depth; entries deeper than 1 accept only interrupt_agent.
-    scope: NotRequired[Literal["children", "descendants"]]
+    # children (default) lists direct continuable children. descendants includes their tree. host lists live IDs, roles, status and availability for send_message(scope="host").
+    scope: NotRequired[Literal["children", "descendants", "host"]]
     # Additional keys beyond those declared are allowed.
 
 class ListAgentsOutput1(TypedDict):
+    kind: Literal["agent"]
+    id: str
+    self: bool
+    role: Literal["root", "subagent"]
+    status: Literal["running", "idle"]
+    canMessage: bool
+    parent: NotRequired[str]
+
+class ListAgentsOutput2(TypedDict):
     kind: Literal["child"]
     id: str
     label: str
@@ -276,7 +323,7 @@ class ListAgentsOutput1(TypedDict):
     parent: NotRequired[str]
     depth: NotRequired[float]
 
-class ListAgentsOutput2(TypedDict):
+class ListAgentsOutput3(TypedDict):
     kind: Literal["diagnostic"]
     id: str
     reason: Literal["corrupt", "unsupported", "unavailable"]
@@ -325,8 +372,10 @@ class ReadImageOutput(TypedDict):
     image: ReadImageOutputImage
 
 class SendMessageArgs(TypedDict):
-    # The agent id of your direct continuable child, or your direct parent when you are a resident continuable child.
+    # Target ID from list_agents or the sender of a received message.
     agent_id: str
+    # adjacent (default) reaches a direct continuable child or its parent. host reaches a live peer across chats.
+    scope: NotRequired[Literal["adjacent", "host"]]
     # The message to deliver to the agent.
     message: str
     # Additional keys beyond those declared are allowed.
@@ -511,6 +560,8 @@ class WriteOutput(TypedDict):
     after: str
 
 class Tools(Protocol):
+    async def apply_patch(self, args: ApplyPatchArgs) -> ApplyPatchOutput:
+        """Add, update, move or delete UTF-8 files in one patch."""
     async def bash(self, args: BashArgs) -> BashOutput1 | BashOutput2 | BashOutput3:
         """Execute a bash command (`bash -c`) and return its stdout/stderr. Each call runs in a fresh shell; pass `workdir` instead of using `cd`. Managed `$DSH_*` variables expose current harness environment facts. Long output is truncated to its tail; the full output is saved to a file whose path is reported when available. Before any delete or move, verify that the resolved absolute target path is the intended one; never run it against a computed path you have not checked. An unset variable expands to an empty string, so guard variables in such paths with `${VAR:?}`. Commands may run under a file sandbox; a blocked file operation is reported as `[sandbox: file access denied under <mode> mode]`, a policy denial: do not retry another way."""
     async def create_goal(self, args: CreateGoalArgs) -> CreateGoalOutput1 | CreateGoalOutput2:
@@ -533,14 +584,14 @@ class Tools(Protocol):
         """List your background jobs (running and finished) with their ids, kinds, and statuses."""
     async def job_output(self, args: JobOutputArgs) -> JobOutputOutput:
         """Read a background job: output since the previous read for stream jobs, or the result of a finished final-output job."""
-    async def list_agents(self, args: ListAgentsArgs) -> list[ListAgentsOutput1 | ListAgentsOutput2]:
-        """List subagents you started, with their ids, labels, and status. running means it is working; inactive means it is not currently working. You will be notified when a subagent finishes; there is no need to keep checking its status. Use send_message to continue the conversation."""
+    async def list_agents(self, args: ListAgentsArgs) -> list[ListAgentsOutput1 | ListAgentsOutput2 | ListAgentsOutput3]:
+        """Discover agents. Use scope=\"host\" for yourself and live agents across chats. Child completion is announced automatically."""
     async def read(self, args: ReadArgs) -> ReadOutput:
         """Read a UTF-8 text file and return line-numbered content."""
     async def read_image(self, args: ReadImageArgs) -> ReadImageOutput:
         """Read a PNG/JPEG/WebP/GIF file and return the image itself. Large images are downscaled automatically; do not install image libraries or create thumbnails to inspect an image."""
     async def send_message(self, args: SendMessageArgs) -> SendMessageOutput:
-        """Send a message to an agent. A working agent receives it at its next step; an idle agent starts a new turn with it. Returns delivery confirmation, not the agent's answer."""
+        """Send text to one agent. A working agent receives it at its next step. An idle agent wakes. Returns delivery confirmation. Never forward secrets or private chat history."""
     async def skill(self, args: SkillArgs) -> SkillOutput:
         """Load the full instructions for a skill. Call it before acting on a task that names or clearly matches a skill in the session skill catalog."""
     async def subagent(self, args: SubagentArgs) -> SubagentOutput1 | SubagentOutput2 | SubagentOutput3:

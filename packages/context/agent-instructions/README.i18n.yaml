@@ -18,8 +18,8 @@
   en: d8c9258bcc5c9b32
   zh: 1bbeb9c58828d83c
 /deepseek-ai-dsh-agent-instructions/use-this-package/what-the-agent-gets:
-  en: 8c45abeb4d9d6642
-  zh: f3b0b09933e6bc69
+  en: 7baee40dc97474be
+  zh: c111160d5249f48f
 /deepseek-ai-dsh-agent-instructions/use-this-package/configuration:
   en: 706cd184c7debb00
   zh: df9b900ade0a76c4
@@ -36,8 +36,8 @@
   en: 737fdf08415bc08d
   zh: 625d53b1418ab6bb
 /deepseek-ai-dsh-agent-instructions/understand-the-implementation/main-flow:
-  en: d881b9055f823929
-  zh: 87b25f0bf8e204e9
+  en: f0f0afe48898a49b
+  zh: c220dd01f4421585
 /deepseek-ai-dsh-agent-instructions/understand-the-implementation/invariants:
   en: 7f6e9b5356da91fd
   zh: 7b99f255d23d982e
@@ -93,8 +93,8 @@
   en: 2fbf2175168e8244
   zh: f681f89596f500f5
 /deepseek-ai-dsh-agent-instructions/known-limitations-and-deferred-work:
-  en: 81d3c05b591b8a65
-  zh: 2b6eb7f88d13c766
+  en: 1653c6fc2be210ff
+  zh: 3918ff7a8baa2668
 /deepseek-ai-dsh-agent-instructions/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

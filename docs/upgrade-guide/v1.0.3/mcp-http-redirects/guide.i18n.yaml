@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v1.0.3/mcp-http-redirects/guide.md
+/:
+  en: 4e2b595f738677cf
+  zh: 681efdb83e4e3fb6
+/configure-the-final-url-for-each-http-mcp-server:
+  en: 1cb464310f8ba2ea
+  zh: 471f32c067106d24
+/configure-the-final-url-for-each-http-mcp-server/change:
+  en: bfbcb5a493c6b490
+  zh: d521ee437864fd5e
+/configure-the-final-url-for-each-http-mcp-server/migration:
+  en: 78a4bc70319bd26c
+  zh: e982715c084a9b45

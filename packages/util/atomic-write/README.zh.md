@@ -29,6 +29,8 @@ kind: "package-library"
 
 ### 原子写入文件
 
+`writeFileAtomic` 接受字符串或 `Uint8Array`。将 `AbortSignal` 作为 `withFileLock` 的 `signal` 参数传入可取消等待。进入临界区后由操作负责处理取消。
+
 ```ts
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 

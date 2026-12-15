@@ -141,7 +141,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     yield async () => { await provider.dispose() }
   }, 'skill-filesystem watcher')
   ctx.on('fs/observed', (target, _observation, actor) => {
-    if (mutationToolName(actor) === undefined) return
+    if (!isMutation(actor)) return
     provider.observeHostMutation(target.displayPath)
   })
 }
@@ -694,10 +694,8 @@ function containedSegments(root: string, path: string): string[] | undefined {
   return child.split(sep)
 }
 
-function mutationToolName(actor: object | undefined): 'edit' | 'write' | undefined {
-  if (actor === undefined || !('name' in actor)) return undefined
-  const value = actor.name
-  return value === 'edit' || value === 'write' ? value : undefined
+function isMutation(actor: object | undefined): boolean {
+  return actor !== undefined && 'name' in actor && (actor.name === 'edit' || actor.name === 'write' || actor.name === 'apply_patch')
 }
 
 function assertPositiveInteger(field: string, value: number): void {

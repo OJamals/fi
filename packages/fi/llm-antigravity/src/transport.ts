@@ -2463,62 +2463,6 @@ export async function callAntigravityChat(
   )
 }
 
-/** Endpoint-specific parts of a Gemini SSE chat call; the shared codec owns everything else. */
-interface GeminiSseTarget {
-  /** Names the endpoint in errors. */
-  readonly label: string
-  readonly url: string
-  readonly headers: Record<string, string>
-  /** Complete JSON request body. */
-  readonly wireBody: string
-  readonly requestIdPrefix: string
-  /** Answers a non-success upstream reply, which the caller owns. */
-  readonly failure: (upstream: Response) => Response | Promise<Response>
-}
-
-/** Send a translated request to a Gemini SSE endpoint and answer in the OpenAI Chat format. */
-async function relayGeminiChat(body: OpenAIRequest, target: GeminiSseTarget, signal?: AbortSignal): Promise<Response> {
-  if (Buffer.byteLength(target.wireBody) >= MAX_CLOUD_CODE_REQUEST_BYTES) throw new Error(`${target.label} request exceeds byte limit`)
-  const upstream = await fetch(target.url, {
-    method: 'POST', redirect: 'error', signal,
-    headers: { ...target.headers, 'content-type': 'application/json' }, body: target.wireBody,
-  })
-  if (!upstream.ok) return target.failure(upstream)
-  if (!upstream.body || !isEventStream(upstream)) {
-    await upstream.body?.cancel()
-    throw new Error(`${target.label} returned no SSE stream`)
-  }
-  const model = stringValue(body.model)
-  const requestId = `${target.requestIdPrefix}${randomUUID()}`
-  if (!body.stream) return aggregateResponse(upstream, model, requestId, undefined, signal)
-  return new Response(streamAsOpenAI(upstream.body, model, requestId, undefined), { headers: { 'content-type': 'text/event-stream' } })
-}
-
-/**
- * Translate a Code Assist request using the shared Gemini message and SSE codec.
- * @param input - OpenAI-compatible request data.
- * @param accessToken - Google access token.
- * @param projectId - entitled Code Assist project.
- * @param signal - caller cancellation and deadline.
- * @returns OpenAI-compatible response from the fixed Code Assist endpoint.
- */
-export async function callCodeAssistChat(input: unknown, accessToken: string, projectId: string, signal?: AbortSignal): Promise<Response> {
-  const body = parseOpenAIRequest(input)
-  const model = stringValue(body.model)
-  if (!/^gemini-[A-Za-z0-9._-]+$/.test(model) || !projectId) throw new Error('Invalid Code Assist model or project')
-  const request = transformOpenAIToAntigravity(body, projectId).request
-  return relayGeminiChat(body, {
-    label: 'Code Assist', requestIdPrefix: 'chatcmpl-codeassist-',
-    url: 'https://cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse',
-    headers: { authorization: `Bearer ${accessToken}`, 'user-agent': 'fi-code-assist/0.2.0' },
-    wireBody: JSON.stringify({ model, project: projectId, request }),
-    failure: async (upstream) => {
-      await upstream.body?.cancel()
-      return Response.json({ error: { message: `Code Assist upstream answered ${upstream.status}`, type: 'upstream_error' } }, { status: upstream.status })
-    },
-  }, signal)
-}
-
 /** Public Gemini API endpoint and request additions for {@link callGeminiChat}. */
 export interface GeminiChatTarget {
   /** HTTPS API root without credentials or query; the model path is appended. */
@@ -2554,11 +2498,20 @@ export async function callGeminiChat(input: unknown, target: GeminiChatTarget, s
     ...target.generation, ...wireRecord(request.generationConfig),
     ...target.thinkingConfig === undefined ? {} : { thinkingConfig: target.thinkingConfig },
   }
-  return relayGeminiChat(body, {
-    label: 'Gemini', requestIdPrefix: 'chatcmpl-gemini-',
-    url: `${target.baseUrl.replace(/\/+$/, '')}/models/${encodeURIComponent(target.model)}:streamGenerateContent?alt=sse`,
-    headers: { ...target.headers, accept: 'text/event-stream', 'x-goog-api-key': target.apiKey },
-    wireBody: JSON.stringify({ ...request, generationConfig }),
-    failure: upstream => upstream,
-  }, signal)
+  const wireBody = JSON.stringify({ ...request, generationConfig })
+  const url = `${target.baseUrl.replace(/\/+$/, '')}/models/${encodeURIComponent(target.model)}:streamGenerateContent?alt=sse`
+  if (Buffer.byteLength(wireBody) >= MAX_CLOUD_CODE_REQUEST_BYTES) throw new Error('Gemini request exceeds byte limit')
+  const upstream = await fetch(url, {
+    method: 'POST', redirect: 'error', signal,
+    headers: { ...target.headers, accept: 'text/event-stream', 'x-goog-api-key': target.apiKey, 'content-type': 'application/json' }, body: wireBody,
+  })
+  if (!upstream.ok) return upstream
+  if (!upstream.body || !isEventStream(upstream)) {
+    await upstream.body?.cancel()
+    throw new Error('Gemini returned no SSE stream')
+  }
+  const model = stringValue(body.model)
+  const requestId = `chatcmpl-gemini-${randomUUID()}`
+  if (!body.stream) return aggregateResponse(upstream, model, requestId, undefined, signal)
+  return new Response(streamAsOpenAI(upstream.body, model, requestId, undefined), { headers: { 'content-type': 'text/event-stream' } })
 }

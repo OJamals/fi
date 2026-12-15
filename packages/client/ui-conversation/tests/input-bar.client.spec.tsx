@@ -56,6 +56,8 @@ function snapshotOf(overrides: Partial<SessionSnapshot> = {}): SessionSnapshot {
 }
 
 interface BenchOptions {
+  failure?: number
+  retry?: NonNullable<InputBarProps['retry']>
   planEntry?: React.ReactNode
   /** The `plan` projection value the standard-kit useProjection serves. */
   plan?: { active: boolean; pending: boolean }
@@ -126,6 +128,7 @@ function bench(over?: BenchOptions) {
   const lex = over?.lexicon
   const session = createSnapshotStore<SessionSnapshot>(snapshotOf({
     running: over?.running ?? false,
+    openState: 'open',
     subagent: over?.subagent ?? null,
     removed: over?.disabled ?? false,
     promptError: over?.promptError ?? null,
@@ -190,9 +193,10 @@ function bench(over?: BenchOptions) {
     useProjection: ((key: string, selector?: (v: unknown) => unknown) =>
       (selector ?? (v => v))(key === 'plan'
         ? over?.plan
-        : key === 'goal' ? over?.goal
-          : key === 'imageLimits' ? over?.imageLimits
-            : key === 'contextPressure' ? over?.contextPressure : undefined)),
+        : key === 'conversationContinuation' ? over?.failure
+          : key === 'goal' ? over?.goal
+            : key === 'imageLimits' ? over?.imageLimits
+              : key === 'contextPressure' ? over?.contextPressure : undefined)),
     useInput: bindSnapshotSelector(shell.state),
     inputActions: shell.actions,
     keyboard: shell,
@@ -211,6 +215,7 @@ function bench(over?: BenchOptions) {
     useLexicon: bindSnapshotSelector(shell.lexicon),
     useMenuLauncher: bindSnapshotSelector(menuLauncher),
     stop,
+    ...over?.retry === undefined ? {} : { retry: over.retry },
     // Mirrors the real lookup chain (conversation namespace, then common).
     t: over?.t ?? makeTranslate(zh, commonZh),
     renderSlot,
@@ -1857,4 +1862,19 @@ it('places context usage below the composer and hides it until the activity clos
   fireEvent.click(view.getByRole('button', { name: '上下文已用 25%' }))
   expect(view.getByRole('dialog', { name: '上下文已用' })).toBeTruthy()
   expect(view.getByRole('button', { name: '发送消息' })).toBeTruthy()
+})
+
+it('continues the exact failed turn only on an explicit click with an empty idle composer', async () => {
+  const retry = vi.fn(async () => {})
+  const { view, textarea, sink } = bench({ failure: 9, retry })
+  const button = view.getByRole('button', { name: '继续生成' })
+  fireEvent.keyDown(textarea, { key: 'Enter' })
+  expect(retry).not.toHaveBeenCalled()
+  await act(async () => { fireEvent.click(button) })
+  expect(retry).toHaveBeenCalledWith(9)
+  expect(sink).not.toHaveBeenCalled()
+  view.unmount()
+  const draft = bench({ failure: 9, retry, draft: 'different instructions' })
+  expect(draft.view.queryByRole('button', { name: '继续生成' })).toBeNull()
+  expect(draft.button.disabled).toBe(false)
 })

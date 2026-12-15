@@ -31,6 +31,8 @@
           - option "OpenAI Chat Completions" [selected]
           - option "OpenAI Responses"
           - option "Anthropic Messages"
+        - checkbox "自动添加此接口提供的新模型"
+        - text: 自动添加此接口提供的新模型
         - region "模型目录":
           - text: 模型目录 已自定义模型目录
           - button "恢复默认模型"

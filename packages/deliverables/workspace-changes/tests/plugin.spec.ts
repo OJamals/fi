@@ -5,6 +5,8 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent'
+import { FsTargetKey } from '@deepseek-ai/dsh-fs'
+import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import SessionStore, { SessionId, type Session } from '@deepseek-ai/dsh-session'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import * as WorkspaceChanges from '../src/index.ts'
@@ -528,4 +530,25 @@ describe('workspace-changes without git', () => {
       await ctx.fiber.dispose()
     }
   })
+})
+
+it('captures the source, destination, and deletion of an ignored patch through guarded intents', async () => {
+  const cwd = await repository()
+  const { ctx } = await boot()
+  const session = ctx.sessions.create(SessionId('ignored-patch'), { meta: { cwd } })
+  await writeFile(join(cwd, '.env-old'), 'old\n')
+  await writeFile(join(cwd, '.env-delete'), 'gone\n')
+  startTurn(session, 1)
+  const actor = { agent: { session }, name: 'apply_patch', arguments: {} } as ToolExecution
+  await ctx.waterfall('tools/pre-execute', actor, async () => ({ kind: 'allow' }))
+  const target = (file: string) => ({ displayPath: join(cwd, file), targetKey: FsTargetKey(join(cwd, file)) })
+  await ctx.waterfall('fs/edit-intent', target('.env-old'), actor, () => undefined)
+  await ctx.waterfall('fs/write-intent', target('.env-new'), actor, () => undefined)
+  await ctx.waterfall('fs/delete-intent', target('.env-delete'), actor, () => undefined)
+  await rename(join(cwd, '.env-old'), join(cwd, '.env-new'))
+  await rm(join(cwd, '.env-delete'))
+  toolCall(session, 1, 'apply_patch', {})
+  endTurn(session, 1)
+  await settle(ctx, session)
+  expect(changes(ctx, session)[0]?.files.map(file => file.path)).toEqual(['.env-delete', '.env-new', '.env-old'])
 })

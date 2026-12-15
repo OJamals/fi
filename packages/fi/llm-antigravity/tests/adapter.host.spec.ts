@@ -130,7 +130,7 @@ describe('catalog', () => {
       'https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist?alt=json',
     )
     expect(ANTIGRAVITY_USER_AGENT).toMatch(
-      /^antigravity\/cli\/1\.4\.12 \(aidev_client; os_type=.+; arch=.+; cl=1010700967; auth_method=consumer\)$/,
+      /^antigravity\/cli\/1\.5\.31 \(aidev_client; os_type=.+; arch=.+; cl=1044443475; auth_method=consumer\)$/,
     )
   })
 

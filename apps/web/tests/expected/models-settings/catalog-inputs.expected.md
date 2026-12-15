@@ -30,6 +30,8 @@
         - text: 自定义设置 API 地址
         - textbox "API 地址":
           - /placeholder: 提供商默认
+        - checkbox "自动添加此接口提供的新模型"
+        - text: 自动添加此接口提供的新模型
         - region "模型目录":
           - text: 模型目录 已自定义模型目录
           - button "恢复默认模型"

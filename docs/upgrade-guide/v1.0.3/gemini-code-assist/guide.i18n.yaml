@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v1.0.3/gemini-code-assist/guide.md
+/:
+  en: 969d324f20ad0483
+  zh: e32c4b57ebde0cda
+/replace-the-gemini-code-assist-route:
+  en: fe4af7bb2e32e9bd
+  zh: 22cb6ca1cbb39ea6
+/replace-the-gemini-code-assist-route/change:
+  en: ac1ffebbdd304ce3
+  zh: 57f055460dc03085
+/replace-the-gemini-code-assist-route/migration:
+  en: e354227205aa9232
+  zh: f7202951c0fe7517

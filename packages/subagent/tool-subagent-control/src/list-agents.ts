@@ -19,7 +19,7 @@ import { assertNever } from '@deepseek-ai/dsh-util-values'
 export const name = 'tool-subagent-list-agents'
 export const inject = ['tools', 'subagents', 'agents']
 
-type ListAgentsScope = 'children' | 'descendants'
+type ListAgentsScope = 'children' | 'descendants' | 'host'
 
 interface ListAgentsRequest {
   readonly scope?: ListAgentsScope
@@ -86,16 +86,13 @@ export function apply(ctx: Context): void {
   ctx.tools.register(defineTool({
     name: 'list_agents',
     description:
-      'List subagents you started, with their ids, labels, and status. '
-      + 'running means it is working; inactive means it is not currently working. '
-      + 'You will be notified when a subagent finishes; there is no need to keep checking its status. '
-      + 'Use send_message to continue the conversation.',
+      'Discover agents. Use scope="host" for yourself and live agents across chats. Child completion is announced automatically.',
     parameters: {
       scope: {
         type: 'string',
-        enum: ['children', 'descendants'],
-        description: 'children (default) lists direct children, which accept send_message in any status. '
-          + 'descendants lists the whole tree below you with each entry\'s parent session id and depth; entries deeper than 1 accept only interrupt_agent.',
+        enum: ['children', 'descendants', 'host'],
+        description: 'children (default) lists direct continuable children. descendants includes their tree. '
+          + 'host lists live IDs, roles, status and availability for send_message(scope="host").',
       },
     },
     output: {
@@ -103,6 +100,19 @@ export function apply(ctx: Context): void {
         type: 'array',
         items: {
           oneOf: [
+            {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                kind: { type: 'string', required: true, enum: ['agent'] },
+                id: { type: 'string', required: true },
+                self: { type: 'boolean', required: true },
+                role: { type: 'string', required: true, enum: ['root', 'subagent'] },
+                status: { type: 'string', required: true, enum: ['running', 'idle'] },
+                canMessage: { type: 'boolean', required: true },
+                parent: { type: 'string' },
+              },
+            },
             {
               type: 'object',
               additionalProperties: false,
@@ -136,6 +146,11 @@ export function apply(ctx: Context): void {
           text: entries.length === 0
             ? '(no subagents)'
             : entries.map((entry) => {
+              if (entry.kind === 'agent') {
+                const parent = entry.parent === undefined ? '' : ` parent=${JSON.stringify(entry.parent)}`
+                const access = entry.self ? 'self' : entry.canMessage ? 'messageable' : 'read-only'
+                return `${JSON.stringify(entry.id)} [${entry.role}, ${entry.status}, ${access}]${parent}`
+              }
               // A descendants row always carries its position; children rows
               // never render it. String() spans the schema-optional shape
               // without a dead fallback branch.
@@ -157,6 +172,8 @@ export function apply(ctx: Context): void {
       }
       const request = resolveListAgentsRequest(args)
       switch (request.scope) {
+        case 'host':
+          return ctx.subagents.listLiveAgents(parent, exec.signal)
         case 'children': {
           const entries = await ctx.subagents.listChildren(parent.id, exec.signal)
           return entries

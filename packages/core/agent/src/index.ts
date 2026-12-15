@@ -216,6 +216,8 @@ interface AgentEntry {
   readonly carrier: Scoped<Agent>
   announced: boolean
   announcing: boolean
+  /** Null until creation listeners finish. Factory Agents carry their lifetime signal. */
+  lifetime: AbortSignal | null | undefined
   detachRequested: boolean
 }
 
@@ -472,6 +474,7 @@ export class AgentRegistry extends Service {
       carrier,
       announced: false,
       announcing: false,
+      lifetime: null,
       detachRequested: false,
     }
     this.store.set(id, entry)
@@ -552,6 +555,7 @@ export class AgentRegistry extends Service {
         source,
         ...signal === undefined ? {} : { signal },
       })
+      entry.lifetime = signal
     } finally {
       entry.announcing = false
       if (entry.detachRequested) this.detachEntered(entry)
@@ -565,6 +569,16 @@ export class AgentRegistry extends Service {
    */
   get(id: SessionId): Agent | undefined {
     return this.store.get(id)?.agent
+  }
+
+  /**
+   * Check delivery readiness after publication and before teardown.
+   * @param agent - exact live identity, independent of session id reuse.
+   * @returns whether this registry can still admit work for the Agent.
+   */
+  isReady(agent: Agent): boolean {
+    const entry = this.store.get(agent.id)
+    return entry?.agent === agent && entry.lifetime !== null && !entry.lifetime?.aborted
   }
 
   /**

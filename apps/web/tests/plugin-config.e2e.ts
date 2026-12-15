@@ -5,7 +5,7 @@
 // registered by its own browser half. Zero model calls: everything is client
 // state plus the settings document and the profile on a blank frame, so there
 // is no fixture and a stray stream would fail loud on the open llm seam.
-import { readFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import type { Browser, Locator, Page } from 'playwright'
 import { chromium } from 'playwright'
@@ -109,6 +109,110 @@ describe('web e2e: plugin configuration pages', () => {
     expect(tripwire.pageErrors).toEqual([])
   }, 60_000)
 
+  it('opens Computer Use without starting a native process or changing the profile', async () => {
+    onTestFailed(() => saveFailureShot(page, 'web-e2e-computer-use'))
+    const before = await settingsDocument()
+    const panel = await openPlugins()
+    await openPage(panel, '电脑操作')
+    if (process.platform === 'darwin' || process.platform === 'win32') {
+      const control = panel.getByRole('switch', { name: '电脑操作' })
+      await control.waitFor()
+      expect(await control.getAttribute('aria-checked')).toBe('false')
+      expect(scaffold.ctx.tools.get('cua')).toBeUndefined()
+    } else {
+      await panel.getByText(/macOS 14/).waitFor()
+    }
+    expect(await settingsDocument()).toBe(before)
+  })
+
+  it('configures manual MCP servers, keeps saved values private and requires enablement after edits', async () => {
+    onTestFailed(() => saveFailureShot(page, 'web-e2e-manual-mcp'))
+    const panel = await openPlugins()
+    await openPage(panel, 'MCP 服务器')
+    const click = (name: string) => panel.getByRole('button', { name, exact: true }).click()
+    const enabled = panel.getByRole('switch', { name: '启用 notes', exact: true })
+    const remove = async () => {
+      await click('移除')
+      await click('确认移除')
+      await panel.getByText('还没有手动添加的服务器。').waitFor()
+    }
+    await click('添加服务器')
+    await panel.getByLabel('服务器名称').fill('notes')
+    await panel.getByLabel('可执行文件').fill(process.execPath)
+    const fixture = fileURLToPath(new URL('../../../packages/mcp/mcp-client/tests/fixture-server.ts', import.meta.url))
+    await panel.getByLabel('参数，每行一个').fill(['--import', import.meta.resolve('tsx/esm'), fixture].join('\n'))
+    await click('保存服务器')
+    await expect.poll(() => enabled.getAttribute('aria-checked')).toBe('false')
+    await click('测试连接')
+    await panel.getByText(/这会运行上方的命令/).waitFor()
+    await click('开始测试')
+    await panel.getByText('连接成功，发现 6 个工具。').waitFor({ timeout: 15000 })
+    expect(await enabled.getAttribute('aria-checked')).toBe('false')
+    await enabled.click()
+    await expect.poll(() => enabled.getAttribute('aria-checked')).toBe('true')
+    await click('编辑')
+    await panel.getByLabel('工具超时（秒）').fill('12')
+    await click('保存服务器')
+    await expect.poll(() => enabled.getAttribute('aria-checked')).toBe('false')
+    await remove()
+
+    await click('添加服务器')
+    await click('远程 · HTTP')
+    await panel.getByLabel('服务器名称').fill('notes')
+    await panel.getByLabel('流式 HTTP 网址').fill('http://localhost:8080/mcp')
+    await click('添加值')
+    await panel.getByPlaceholder('名称', { exact: true }).fill('Authorization')
+    await panel.getByPlaceholder('值', { exact: true }).fill('fixture-only')
+    await click('保存服务器')
+    await click('编辑')
+    await panel.getByText('已保存的键 · Authorization').waitFor()
+    expect(await panel.locator('input[type="password"]').count()).toBe(0)
+    const snapshot = await captureStableAria(page, '[data-plugin-panel]', scaffold.workspaceCwd)
+    expect(snapshot).not.toContain('fixture-only')
+    await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'mcp.expected.md'), snapshot, MODE)
+    await click('取消')
+    await remove()
+    expect(tripwire.pageErrors).toEqual([])
+  }, 60_000)
+
+  it('imports local Codex and Claude plugins with separate consent for commands', async () => {
+    onTestFailed(() => saveFailureShot(page, 'web-e2e-plugin-import'))
+    const panel = await openPlugins()
+    await openPage(panel, 'Codex 与 Claude Code')
+    for (const origin of ['codex', 'claude']) {
+      const path = join(scaffold.harnessHome, origin)
+      const manifest = join(path, '.' + origin + '-plugin')
+      const skill = join(path, 'skills', 'greet')
+      await mkdir(manifest, { recursive: true })
+      await mkdir(skill, { recursive: true })
+      await writeFile(join(manifest, 'plugin.json'), JSON.stringify({ name: origin, skills: ['./skills'] }))
+      await writeFile(join(skill, 'SKILL.md'), '---\nname: greet\ndescription: Greet a visitor.\n---\nSay hello.\n')
+      await writeFile(join(path, '.mcp.json'), JSON.stringify({ mcpServers: { notes: { command: 'node' } } }))
+      await panel.getByLabel('主机上的插件目录绝对路径').fill(path)
+      await panel.getByRole('button', { name: '导入插件' }).click()
+      const switches = panel.getByRole('switch')
+      await expect.poll(() => switches.count()).toBe(3)
+      expect(await switches.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-checked')))).toEqual(['true', 'true', 'false'])
+      await switches.last().click()
+      await expect.poll(() => switches.last().getAttribute('aria-checked')).toBe('true')
+      const rescan = async () => {
+        await panel.getByRole('button', { name: '从磁盘更新' }).click()
+        await panel.getByRole('button', { name: '确认更新' }).click()
+      }
+      await rescan()
+      await panel.getByText('插件已是最新版本。').waitFor()
+      expect(await switches.last().getAttribute('aria-checked')).toBe('true')
+      await writeFile(join(skill, 'SKILL.md'), '---\nname: greet\ndescription: A changed greeting.\n---\nWelcome.\n')
+      await rescan()
+      await panel.getByText('插件已更新。请查看并启用所需组件。').waitFor()
+      expect(await switches.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-checked')))).toEqual(['true', 'false', 'false'])
+      await panel.getByRole('button', { name: '移除', exact: true }).click()
+      await panel.getByRole('button', { name: '确认移除' }).click()
+      await panel.getByText('尚未导入本地插件。').waitFor()
+    }
+    expect(tripwire.pageErrors).toEqual([])
+  }, 60_000)
+
   it('saves subagent limits and resets them to the deployment defaults', async () => {
     const panel = await openPlugins()
     await openPage(panel, '子智能体')
@@ -167,6 +271,36 @@ describe('web e2e: plugin configuration pages', () => {
     await openPage(panel, '子智能体')
     expect(await depth.inputValue()).toBe('1')
   })
+
+  it('saves and clears a default subagent model without granting model selection', async () => {
+    onTestFailed(() => saveFailureShot(page, 'web-e2e-plugin-config-subagent-default'))
+    const panel = await openPlugins()
+    await openPage(panel, '子智能体')
+    const picker = panel.getByRole('button', { name: /^子智能体默认模型/ })
+    const toggle = panel.getByRole('switch', { name: '允许 Agent 为子智能体选择模型' })
+    const save = panel.getByRole('button', { name: '保存', exact: true })
+    expect(await picker.textContent()).toBe('与父 Agent 相同')
+    await picker.click()
+    await page.getByRole('menu').getByRole('menuitem').nth(1).click()
+    const chosen = await picker.textContent()
+    expect(chosen).not.toBe('与父 Agent 相同')
+    await save.click()
+    await expect.poll(() => save.isDisabled()).toBe(true)
+    const saved = await settingsDocument()
+    expect(saved).toContain('defaultModel:')
+    expect(saved).not.toContain('allowedModels:')
+
+    await openPlugins()
+    await openPage(panel, '子智能体')
+    await expect.poll(() => picker.textContent()).toBe(chosen)
+    expect(await toggle.getAttribute('aria-checked')).toBe('false')
+    await picker.click()
+    await page.getByRole('menuitem', { name: '与父 Agent 相同', exact: true }).click()
+    await save.click()
+    await expect.poll(settingsDocument).toContain('defaultModel: parent')
+    expect(await toggle.getAttribute('aria-checked')).toBe('false')
+    expect(tripwire.pageErrors).toEqual([])
+  }, 60_000)
 
   it('saves limits and the model allowlist together from the shared card', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-plugin-config-subagent-model-selection'))
@@ -352,7 +486,7 @@ describe('web e2e: plugin configuration pages', () => {
 
   it.skipIf(MODE === 'record')('keeps the fixture inventory closed', async () => {
     expect(tripwire.warnings).toEqual([])
-    await assertFixtureInventory(SNAPSHOT_DIR, ['bundle.expected.md', 'official.expected.md', 'row.expected.md', 'subagent.expected.md'])
+    await assertFixtureInventory(SNAPSHOT_DIR, ['bundle.expected.md', 'mcp.expected.md', 'official.expected.md', 'row.expected.md', 'subagent.expected.md'])
   })
 
 

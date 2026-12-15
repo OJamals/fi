@@ -9,6 +9,8 @@ English | [中文](README.zh.md)
 
 ## Summary
 
+With `autoDiscover` enabled by default, the active model picker checks the saved API endpoint in the background. Configured rows take precedence. A failed refresh preserves the previous additions.
+
 Register authentication and model discovery for `deepseek-official`. This plugin shares the [Messages transport](../llm-deepseek/README.md) and owns credential resolution and catalog availability.
 
 Authentication resolution returns the validated API key in `x-api-key` for both Messages and Files requests.

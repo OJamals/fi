@@ -55,6 +55,7 @@ import type {
   ContinuableCreateSpec,
   ContinuableStart,
   ContinuableStartSpec,
+  LiveAgentEntry,
   ResolvedSubagentStartRequest,
   SubagentCapabilities,
   SubagentInterruptAuthority,
@@ -89,6 +90,7 @@ export type {
   ContinuableCreateSpec,
   ContinuableStart,
   ContinuableStartSpec,
+  LiveAgentEntry,
   ResolvedSubagentStartRequest,
   SubagentCapabilities,
   SubagentInterruptAuthority,
@@ -263,15 +265,25 @@ export class SubagentRuntime extends TypertRemoteService {
   }
 
   /**
-   * Steer one model-authored message to the sender's direct parent or direct
-   * continuable child. A running target admits it at the nearest step boundary;
+   * List ready Agent identities in the caller's trusted Host without reading logs.
+   * @param caller - exact live Agent requesting discovery.
+   * @param signal - caller cancellation before discovery.
+   * @returns the caller and visible peers in registration order.
+   */
+  listLiveAgents(caller: Agent, signal: AbortSignal): LiveAgentEntry[] {
+    return this.requireContinuations().peers.list(caller, signal)
+  }
+
+  /**
+   * Steer one model-authored message to a live Host peer or, by default, a
+   * direct parent or continuable child. A running target admits it at the nearest step boundary;
    * an idle target starts a turn, and an absent direct child cold-resumes from
    * persistence. The service derives durable sender attribution from the exact
    * live sender. Caller cancellation stops only pre-acceptance work.
    * @param sender - exact live Agent authorizing and originating the message.
-   * @param targetId - durable direct-parent or direct-child session id.
+   * @param targetId - durable recipient session id.
    * @param content - model-authored content to deliver.
-   * @param options - caller cancellation before inbox acceptance.
+   * @param options - delivery scope and caller cancellation before inbox acceptance.
    * @returns the accepted message's inbox id.
    * @throws when continuation services are unavailable, adjacency is rejected,
    *   or the message was not admitted.
@@ -282,7 +294,9 @@ export class SubagentRuntime extends TypertRemoteService {
     content: ContentBlock[],
     options: SubagentSendMessageOptions,
   ): Promise<MessageId> {
-    return this.requireContinuations().sendMessage(sender, targetId, content, options)
+    const manager = this.requireContinuations()
+    if (options.scope === 'host') return manager.peers.send(sender, targetId, content, options.signal)
+    return manager.sendMessage(sender, targetId, content, options)
   }
 
   /**

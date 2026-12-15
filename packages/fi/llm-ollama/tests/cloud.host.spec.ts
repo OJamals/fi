@@ -223,7 +223,7 @@ describe('Ollama inference', () => {
     await result
   })
 
-  it('round-trips a streamed tool call through the signed cloud transport', async () => {
+  it('round-trips parallel tool calls through the signed cloud transport', async () => {
     let requests = 0
     script(async (request) => {
       const path = new URL(request.url).pathname
@@ -231,11 +231,20 @@ describe('Ollama inference', () => {
       if (path === '/api/show') return Response.json(detail)
       const body = z.record(z.string(), z.unknown()).parse(await request.json())
       expect(body['tools']).toMatchObject([{ function: { name: 'get_status' } }])
+      expect(body['parallel_tool_calls']).not.toBe(false)
       if (++requests === 2) {
-        expect(body['messages']).toContainEqual(expect.objectContaining({ role: 'tool', content: 'READY' }))
+        expect(body['messages']).toMatchObject([
+          { role: 'user' },
+          { role: 'assistant', tool_calls: [{ id: 'call1' }, { id: 'call2' }] },
+          { role: 'tool', tool_call_id: 'call1', content: 'READY' },
+          { role: 'tool', tool_call_id: 'call2', content: 'BUSY' },
+        ])
         return sse()
       }
-      const chunk = { id: 'tool-response', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call1', type: 'function', function: { name: 'get_status', arguments: '{}' } }] }, finish_reason: 'tool_calls' }] }
+      const tool_calls = ['call1', 'call2'].map((id, index) => ({
+        index, id, type: 'function', function: { name: 'get_status', arguments: '{}' },
+      }))
+      const chunk = { id: 'tool-response', choices: [{ index: 0, delta: { tool_calls }, finish_reason: 'tool_calls' }] }
       return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } })
     })
     const adapter = new OllamaAdapter(() => config, async () => seed, () => undefined)
@@ -243,11 +252,12 @@ describe('Ollama inference', () => {
     const assembler = new BlockAssembler()
     for await (const chunk of adapter.stream(options)) assembler.push(chunk)
     const assistant = assembler.message({ provider: input.provider, model: input.model, replayState: assembler.replayState })
-    const call = assistant.content.find(block => block.type === 'tool-call')
-    expect(call).toMatchObject({ name: 'get_status' })
-    if (call?.type !== 'tool-call') throw new Error('missing tool call')
-    const result = createToolResultMessage({ callId: call.id, isError: false, content: [{ type: 'text', text: 'READY' }] })
-    expect(await collect(adapter.stream({ ...options, messages: [...options.messages, assistant, result] })))
+    const calls = assistant.content.filter(block => block.type === 'tool-call')
+    expect(calls).toMatchObject([{ id: 'call1', name: 'get_status' }, { id: 'call2', name: 'get_status' }])
+    const results = calls.map((call, index) => createToolResultMessage({
+      callId: call.id, isError: false, content: [{ type: 'text', text: index === 0 ? 'READY' : 'BUSY' }],
+    }))
+    expect(await collect(adapter.stream({ ...options, messages: [...options.messages, assistant, ...results] })))
       .toContainEqual(expect.objectContaining({ type: 'text-delta', text: 'Hello' }))
     expect(requests).toBe(2)
   })

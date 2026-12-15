@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-该包扫描本地 Claude Code 或 Codex 插件目录而不执行其中任何内容，并维护一个持久化的全局注册表，记录用户显式导入过的插件。每一次导入、每一次对 skill、MCP 服务器或 hook 的启用都是一次明确的命令；发现阶段不会触发任何激活。skill 默认启用，而会启动本地命令或连接网络服务器的 MCP 服务器与 hook 默认禁用，需按名称显式启用。已启用且仍然有效的贡献会在新会话组合时，通过既有的 `dsh-skill`、`dsh-mcp-client`、`dsh-hooks-claude-code` 与 `dsh-hooks-codex` 能力挂载。
+fi 从本地 Codex 和 Claude Code 目录导入技能、MCP 服务器与命令钩子。扫描只读取文件。导入后会启用支持的技能，每个服务器和钩子均需单独授权。用户也可以手动添加独立的 MCP 服务器。
 
 ## 目录
 
@@ -31,7 +31,7 @@ kind: "package-reference"
 
 ### 启用插件与命令
 
-这两行在 `dsh-base` 中都以 `disabled: true` 随附;需要一起用补丁启用:
+Web 配置为[插件](../../client/ui-plugin-manager/README.zh.md)页面启用注册表。基础包默认禁用这两行。应用以下补丁可同时启用注册表及可选命令。
 
 ```yaml
 - id: plugin-compat
@@ -46,14 +46,16 @@ kind: "package-reference"
 
 ### 导入并启用一个插件
 
-启用后,用户通过已注册的命令驱动每一次变更——发现阶段不会有任何自动动作:
+可选命令插件可在全局范围内管理本地导入。
 
 - `/plugin-import <本地插件目录>`——扫描该目录(`.claude-plugin/plugin.json` 或 `.codex-plugin/plugin.json` 清单,或 Claude 的无清单 `skills/`、`hooks/hooks.json`、`.mcp.json` 布局),并以全局作用域记录它。skill 会被启用;MCP 服务器与 hook 不会。
 - `/plugin-list`——列出已导入的插件、其组件以及任何诊断信息。
 - `/plugin-enable <plugin id> [skill|mcp|hook:<item id>]` / `/plugin-disable ...`——启用或禁用整个插件或其中一个组件。
 - `/plugin-remove <plugin id>`——移除该关联。
 
-变更会在下一次会话组合时生效;`mountManagedPlugins` 从 `agent/created` 运行,因此已发布的 agent 会保留其既有组合。`PluginCompatService` 还直接暴露了 `list`/`importLocal`/`remove`/`setEnabled`/`resetOverride`,包括叠加在全局基线之上的工作区级选择,供未来的设置界面在不使用命令行的情况下直接驱动。
+更改在创建新智能体时生效。导入项仍可通过服务设置工作区覆盖值。插件页面管理全局设置。
+
+注册表只在需要检查本地插件时加载扫描器。**从磁盘更新**会核对原始路径、格式和标识。文件发生变更时，fi 保留插件 ID 和数据目录，关闭所有组件并清除各工作区的组件覆盖值。插件总开关和工作区的插件开关保持原值。文件未更改时，版本号和授权均不变。
 
 ### 可观察的成功与失败
 
@@ -73,14 +75,17 @@ kind: "package-reference"
 
 `PluginCompatService`(`src/index.ts`)在 `<dshHome>/plugin-compat.json` 处维护一份带版本号的 JSON 文档(全局插件,以及工作区级插件与覆盖项),通过 `dsh-atomic-write` 的文件锁与原子重命名写入。每次变更都通过一个内部队列序列化,并携带一个乐观并发修订号。`resolveForWorkspace()`(由 `agent/created` 调用)会重新扫描每个已启用的插件,并要求其指纹仍与导入时一致,才会把它返回用于挂载。
 
+Host 按需加载扫描器和注册表解析器。打包时会替换旧版产物，除了打包后的 JavaScript 外，只保留公开类型入口的实现。
+
 `src/runtime.ts` 把每个已解析、已启用、扫描器支持的贡献,作为子插件挂载到组合该会话的 agent 自身的 `agent.ctx` 上(因此会随该 agent 一起卸载):skill 贡献直接调用 `ctx.skills.register()`;MCP 服务器以转换后的 `StdioConfig`/`StreamableHttpConfig` 挂载 `dsh-mcp-client`;hook 贡献会生成一份私有的、权限为 `0o600` 的临时 `hooks.json`(随释放而清理),并挂载指向它的 `dsh-hooks-claude-code` 或 `dsh-hooks-codex`——与未经修改的部署已经使用的原生 bridge 相同。
 
-`src/command.ts` 是本次变更中唯一提供的同意界面:五个调用该服务(全局作用域)的 `dsh-commands` 注册。本次变更未随附设置界面(参见[已知限制](#known-limitations-and-deferred-work))。
+插件页面每次读取或更改都会发送一个 `IntegrationRequest`，写入时检查版本。返回的 `IntegrationSettings` 快照仅包含已保存的环境变量和请求头名称。值存储在权限为 `0600` 的主机注册表文件中。更改可执行文件、参数、工作目录或网址后必须替换已保存的值。每次保存都会禁用该服务器以供审核。
 
 ### 源码地图
 
 | 文件 | 职责 |
 |---|---|
+| [`src/document.ts`](src/document.ts) | 主机读取已有注册表时校验已保存的插件和服务器设置 |
 | [`src/manifest.ts`](src/manifest.ts) | 有边界的只读扫描器:发现、包含检查、校验、诊断、指纹 |
 | [`src/index.ts`](src/index.ts) | `PluginCompatService`:持久化文档、变更队列与 `agent/created` 激活 |
 | [`src/runtime.ts`](src/runtime.ts) | 把已解析的 skill、MCP 服务器与 hook 挂载到某个 agent 的作用域上下文 |
@@ -118,7 +123,7 @@ kind: "package-reference"
 
 以下限制说明本包不做什么。它们是当前包约束,不是任务积压。
 
-- **没有设置界面。**`/plugin-import`、`/plugin-list`、`/plugin-enable`、`/plugin-disable`、`/plugin-remove` 是本次变更中唯一提供的同意界面。`PluginCompatService` 的公共方法,包括工作区级选择,已经就位,供未来的浏览器设置卡片直接驱动。
+- **手动添加的 MCP 服务器为全局设置。** 每个新智能体都会启动已启用的服务器。部署相关的覆盖值请使用原生 MCP 客户端配置。
 - **仅支持本地根目录。** market 市场下载与安装留在本包之外;请导入已经存在于磁盘上的插件。
 - **指纹覆盖已发现的文件,而非其行为。** 它对扫描发现的每一份清单、skill、资源、MCP 与 hook 配置文件取哈希,但 hook 命令自身的脚本,以及它在运行时加载的任何依赖,都在指纹范围之外,也在本包的执行完整性保证之外。
 - **不受支持的组件保持可见,但永不激活。** 扫描器无法识别的 skill 字段、hook 事件、hook 类型或清单键会被记录为诊断信息且无法启用;没有覆盖开关。
@@ -130,6 +135,6 @@ kind: "package-reference"
 <details>
 <summary>维护者的工作上下文——点击展开</summary>
 
-本包负责兼容性扫描、持久化导入注册表以及按 agent 的激活。它不负责作用域持久化界面,也不负责 `agent/created` 挂载之外的 agent 组合——呈现最终快照的设置界面是未来的工作。
+[插件管理器](../../client/ui-plugin-manager/README.zh.md)负责浏览器控件，[MCP 客户端](../../mcp/mcp-client/README.zh.md)负责发现、工具加载和重连。
 
 </details>

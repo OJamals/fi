@@ -9,7 +9,6 @@ import { BlockAssembler, createToolResultMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { SubscriptionAdapter } from '../src/adapter.ts'
 import { catalog, catalogModels } from '../src/catalog.ts'
-import { discoverProject } from '../src/gemini-auth.ts'
 import { grantSchema } from '../src/protocol.ts'
 import type { SubscriptionId, SubscriptionOptions } from '../src/protocol.ts'
 
@@ -87,10 +86,6 @@ const config: SubscriptionOptions = {
   defaultContextWindow: 32768,
   defaultMaxTokens: 128,
   kiroRegion: 'us-east-1',
-  geminiProjectId: '',
-  geminiClientId: '',
-  geminiClientSecret: '',
-  geminiCallbackPort: 45289,
 }
 async function account(provider: SubscriptionId) {
   if (!directory) throw new Error('Explicit live account directory required')
@@ -155,17 +150,6 @@ it.skipIf(!directory).each(['copilot', 'cursor', 'kiro', 'cline'] as const)(
   90_000,
 )
 
-it.skipIf(!directory)(
-  'live Gemini Code Assist entitlement',
-  async () => {
-    const grant = await account('gemini-cli')
-    const project = await discoverProject(grant.accessToken, config, AbortSignal.timeout(60_000))
-    expect(project.length).toBeGreaterThan(0)
-    expect((await catalog({ ...grant, subscriptionAuth: { projectId: project } }, config)).length).toBeGreaterThan(0)
-  },
-  90_000,
-)
-
 /** Solid red 16x16 RGB PNG. */
 function redPng(): Buffer {
   const chunk = (type: string, data: Buffer) => {
@@ -188,12 +172,8 @@ function redPng(): Buffer {
   ])
 }
 
-it.skipIf(!directory).each(['copilot', 'cursor', 'kiro', 'gemini-cli'] as const)('live %s image round trip', async (provider) => {
-  const stored = await account(provider)
-  const project = provider === 'gemini-cli' && !stored.subscriptionAuth?.projectId
-    ? await discoverProject(stored.accessToken, config, AbortSignal.timeout(60_000))
-    : undefined
-  const grant = project === undefined ? stored : { ...stored, subscriptionAuth: { ...stored.subscriptionAuth, projectId: project } }
+it.skipIf(!directory).each(['copilot', 'cursor', 'kiro'] as const)('live %s image round trip', async (provider) => {
+  const grant = await account(provider)
   const vision = (await catalogModels(grant, config)).filter(model => model.vision).map(model => model.id)
   const model = vision.find(id => /gpt-4\.1|sonnet|composer|flash/.test(id)) ?? vision[0]
   if (!model) throw new Error(`${provider} advertises no image model`)

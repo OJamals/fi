@@ -20,6 +20,15 @@
     },
     {
       "path": "../../typert/protocol"
+    },
+    {
+      "path": "../../extensions/plugin-compat"
+    },
+    {
+      "path": "../../boot/config-editor"
+    },
+    {
+      "path": "../../computer-use/cua"
     }
   ]
 }

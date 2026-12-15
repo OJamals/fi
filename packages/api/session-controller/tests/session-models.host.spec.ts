@@ -488,6 +488,34 @@ describe('Web session model selection', () => {
     await ctx.fiber.dispose()
   })
 
+  it('keeps instructions and sampling on one assembly and resets inherited header values', async () => {
+    const { ctx, agent, sessionId } = await harness()
+    Object.assign(agent, { options: { maxTokens: 4096 } })
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    const remote = createSessionTestRemote(ctx, {
+      defaultModelSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-chat' }), cwd: '/tmp',
+    })
+    for (const options of [{ temperature: 2.1 }, { temperature: -1 }, { maxTokens: 0 }, { maxTokens: 1.5 }, { instructions: ' ' }]) {
+      expect(await remote.setChatOptions({ sessionId, options })).toMatchObject({ ok: false, error: { code: 'session/invalid-options' } })
+    }
+    const options = { temperature: 0, maxTokens: 2048, instructions: 'Keep {{literal}} unchanged.' }
+    expectValue(await remote.setChatOptions({ sessionId, options }))
+    const assembly = await ctx.systemPrompt.assemble()
+    expect(assembly.modelSelection?.requestOptions).toEqual({ maxTokens: 2048, temperature: 0 })
+    expect(assembly.sections).toContainEqual({ name: 'chat-instructions', text: options.instructions, interpolate: false })
+    expect(ctx.sessionProjections.snapshot(agent.session).values.modelSelection?.options).toEqual(options)
+    expectValue(await remote.setChatOptions({ sessionId, options: {} }))
+    const proposal = (modelSelection: typeof assembly.modelSelection) => agentEvents(ctx, agent).waterfall(
+      'agent/request', { turn: 1, step: 1, signal: new AbortController().signal, modelSelection },
+      () => Promise.resolve({ provider: 'seed', model: 'seed', temperature: 1, maxTokens: 512 }),
+    )
+    await expect(proposal(assembly.modelSelection)).resolves.toMatchObject({ temperature: 0, maxTokens: 2048 })
+    const reset = await ctx.systemPrompt.assemble()
+    expect(reset.modelSelection?.requestOptions).toEqual({ maxTokens: 4096 })
+    expect(reset.sections.some(section => section.name === 'chat-instructions')).toBe(false)
+    await expect(proposal(reset.modelSelection)).resolves.toEqual({ provider: 'deepseek-official', model: 'deepseek-chat', maxTokens: 4096 })
+  })
+
   it('rejects unlisted models and switches available models only after the next assembly', async () => {
     const { ctx, agent, sessionId } = await harness()
     const remote = createSessionTestRemote(ctx, { defaultModelSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-chat' }), cwd: '/tmp' })

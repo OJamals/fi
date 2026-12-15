@@ -45,6 +45,8 @@ Navigation returns `path:line:character` locations grouped by file (one-based); 
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-tool-lsp) is the exhaustive source for every accepted field.
 
+LSP queries may overlap other read-only tools. The stdio provider queues queries to the same server in the same workspace, and time spent in that queue counts toward `timeoutMs`.
+
 ### Failures and recovery
 
 The tool requires a session workspace root (`header.cwd`) with no fallback; absence fails with `LSP_WORKSPACE_REQUIRED` before any query. When no provider handles the file's extension, the query fails with `LSP_UNAVAILABLE`; malformed provider payloads remain structured `LSP_MALFORMED_RESPONSE` errors. These surface to the model as error tool results it can read and route on.

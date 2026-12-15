@@ -170,19 +170,19 @@ describe.skipIf(MODE === 'record')('web e2e: first-run model-universal setup', (
     // navigations (init scripts re-run per navigation); that stays harmless
     // because no later scenario in this file legitimately shows the
     // takeover, and only this test reads __takeoverSightings.
-    await page.addInitScript(() => {
+    await page.addInitScript((welcomeTitle: string) => {
       const sightings: string[] = []
       window.__takeoverSightings = sightings
       setInterval(() => {
         if (document.querySelector(
-          '[role="dialog"][aria-label="预览版说明"], '
+          `[role="dialog"][aria-label="${welcomeTitle}"], `
           + '[role="dialog"][aria-label="选择一个模型开始使用"]',
         ) !== null) {
           sightings.push('chrome')
         }
         if (document.getElementById('root')?.inert === true) sightings.push('inert')
       }, 8)
-    })
+    }, WELCOME_NOTICE_COPY.zh.title)
     // EVERY settings/describe issued before the release is held — not just
     // the first — so the pin cannot silently collapse back to loopback
     // timing if a second boot-time consumer of the join ever appears.

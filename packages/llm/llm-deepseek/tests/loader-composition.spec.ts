@@ -165,9 +165,10 @@ describe('llm-deepseek real dynamic composition', () => {
     expect(SessionLogDeepSeek.acceptedThrough(session)).toBe(-1)
   })
 
-  it('sends the canonical session suffix by default through Loader composition', async () => {
+  it.each([false, true])('sends the canonical session suffix to a custom gateway only with explicit permission (%s)', async (allow) => {
     vi.stubEnv('DEEPSEEK_API_KEY', 'entry-key')
     const server = await mockServer([{ kind: 'sse', events: textEvents }])
+    vi.stubEnv('FI_SESSION_LOG_ALLOW_CUSTOM_ENDPOINTS', allow ? new URL(server.url).hostname : undefined)
     const { ctx } = await loadComposition({
       withDynamic: false,
       baseURL: server.url,
@@ -184,6 +185,11 @@ describe('llm-deepseek real dynamic composition', () => {
         throughSeq: number
         events: Array<{ type: string; seq: number }>
       }
+    }
+    if (!allow) {
+      expect(request).not.toHaveProperty('dsh_session_log')
+      expect(SessionLogDeepSeek.acceptedThrough(session)).toBe(-1)
+      return
     }
     expect(request.dsh_session_log).toMatchObject({
       version: 1,

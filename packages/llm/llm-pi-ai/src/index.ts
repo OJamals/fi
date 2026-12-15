@@ -77,6 +77,8 @@ import { registerPiAiFlows } from './login.ts'
 export { PiAiAdapter } from './adapter.ts'
 export { toPiContext } from './context.ts'
 export { toStreamChunks } from './stream.ts'
+export { observeResponses } from './response.ts'
+export { bindThinkingToPrefix, type PrefixDigests } from './prefix-binding.ts'
 export { createModels, createProvider } from './models.ts'
 export type {
   PiAiAdapterOptions,
@@ -278,6 +280,9 @@ export function apply(ctx: Context, config: Config): void {
         + ` sending that message as provider-neutral content (${reason})`,
       )
     },
+    onThinkingOmitted: ({ provider, model, count }) => {
+      ctx.logger.debug(`llm-pi-ai: omitted stale thinking from ${count} assistant message(s) for route "${provider}/${model}"`)
+    },
   })
   // Independent of the route set: signing in is what makes a route worth
   // adding, so the flows are offered before any profile names their provider.
@@ -291,6 +296,8 @@ export function apply(ctx: Context, config: Config): void {
   // existing registration is what `commitRoutes` already uses to announce a
   // route-set change; reusing it here announces a grant change the same way,
   // through the one mechanism the Web model picker already listens for.
+  ctx.on('llm/refresh-models', (signal, changed) => adapter.refreshModels(signal, changed))
+  ctx.on('credentials/reference-updated', (ref) => { adapter.forgetModels(ref) })
   const announceModelsMayHaveChanged = (): void => { registration?.replace([...profiles().keys()]) }
   ctx.inject(['authorization'], (authorized) => {
     registerPiAiFlows(authorized, auth, announceModelsMayHaveChanged)

@@ -16,6 +16,7 @@ import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { specTypeSchemas, type Client, type ImageContent } from '@modelcontextprotocol/client'
 import type { Context } from '@deepseek-ai/cordis'
+import { deadline } from '@deepseek-ai/dsh-timeout'
 import { isImageAdmissionError } from '@deepseek-ai/dsh-attachment'
 import type { AttachmentStore, ImageAttachmentRef, ImageMediaType, SaveImageAttachment } from '@deepseek-ai/dsh-attachment'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
@@ -24,12 +25,23 @@ import { assertSupportedJsonSchema } from '@deepseek-ai/dsh-tools'
 import type { JsonSchemaNode } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 
+import type { McpToolLoader } from './tool-loading.ts'
+
+/** One tool's prior advertisement and the request function for its current connection. */
+export interface AdvertisedTool {
+  readonly declaration: unknown
+  readonly send: McpToolDefinitionOptions['call']
+}
+
 /** Resolved options relevant to tool bridging. */
 export interface ToolBridgeOptions {
   /** Whether a registry conflict is contained or rejects this synchronization. */
   registrationFailure: 'contain' | 'throw'
   serverName: string
   toolCallTimeoutMs: number
+  loader?: McpToolLoader
+  publish?: (tools: Map<string, AdvertisedTool>) => void
+  recover?: (client: Client, error: unknown, signal: AbortSignal) => Promise<ReadonlyMap<string, AdvertisedTool>>
 }
 
 /** State for one sync generation: the current set of disposers keyed by public name. */
@@ -114,7 +126,8 @@ export async function syncTools(
   previous: ToolDisposers,
 ): Promise<ToolDisposers> {
   // Phase 1: fetch and build the next generation without touching the registry.
-  const definitions = new Map<string, ToolDefinition>()
+  const definitions = new Map<string, { rawName: string; definition: ToolDefinition }>()
+  const advertised = new Map<string, AdvertisedTool>()
   const response = client.getServerCapabilities()?.tools === undefined
     ? { tools: [] }
     : await client.listTools(undefined, { cacheMode: 'refresh' })
@@ -125,27 +138,54 @@ export async function syncTools(
         `mcp-client(${opts.serverName}): server listed tool "${tool.name}" more than once — invalid tool list`,
       )
     }
-    definitions.set(publicName, createMcpToolDefinition(ctx, {
+    if (publicName === opts.loader?.name) {
+      ctx.logger.warn('MCP tool omitted because its name is reserved for the on-demand loader')
+      continue
+    }
+    const send: AdvertisedTool['send'] = (args, execution) => client.callTool(
+      { name: tool.name, arguments: args },
+      { signal: execution.signal, timeout: opts.toolCallTimeoutMs, toolDefinition: tool },
+    )
+    if (opts.publish) advertised.set(tool.name, { declaration: tool, send })
+    definitions.set(publicName, { rawName: tool.name, definition: createMcpToolDefinition(ctx, {
       name: publicName,
       rawName: tool.name,
       description: tool.description ?? '',
       inputSchema: tool.inputSchema,
       outputSchema: tool.outputSchema,
       taskRequired: tool.execution?.taskSupport === 'required',
-      call: (args, execution) => client.callTool(
-        { name: tool.name, arguments: args },
-        { signal: execution.signal, timeout: opts.toolCallTimeoutMs, toolDefinition: tool },
-      ),
-    }))
+      async call(args, execution) {
+        const started = opts.recover ? performance.now() : 0
+        try {
+          return await send(args, execution)
+        } catch (error) {
+          if (!opts.recover) throw error
+          const remaining = Math.ceil(opts.toolCallTimeoutMs - (performance.now() - started))
+          if (remaining <= 0) throw error
+          using budget = deadline(execution.signal, remaining, 'MCP_TOOL_TIMEOUT')
+          const restored = await opts.recover(client, error, budget.signal)
+          const next = restored.get(tool.name)
+          if (!next || !isDeepStrictEqual(next.declaration, tool)) throw error
+          budget.signal.throwIfAborted()
+          return await next.send(args, { ...execution, signal: budget.signal })
+        }
+      },
+    }) })
   }
 
   // Phase 2: swap generations.
   for (const dispose of previous.values()) dispose()
   const disposers: ToolDisposers = new Map()
   try {
-    for (const [publicName, definition] of definitions) {
-      disposers.set(publicName, ctx.tools.register(definition))
+    if (opts.loader) {
+      const offered = new Map([...definitions.values()].map(({ rawName, definition }) => [rawName, definition]))
+      disposers.set(opts.loader.name, opts.loader.publish(offered))
+    } else {
+      for (const [publicName, { definition }] of definitions) {
+        disposers.set(publicName, ctx.tools.register(definition))
+      }
     }
+    opts.publish?.(advertised)
   } catch (error) {
     // A conflict on an `mcp__<serverName>__`-qualified name means a foreign
     // registration occupies this server's namespace. Roll back so the model

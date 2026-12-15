@@ -15,6 +15,7 @@ export type SubagentSettingsLocaleKey =
   | 'subagentDepthInvalid'
   | 'subagentCapacityInvalid'
   | 'subagentModelSelectionTitle'
+  | 'subagentDefaultModel' | 'subagentDefaultModelInherit' | 'subagentDefaultModelHint'
   | 'subagentModelSelectionToggle' | 'subagentModelSelectionChoose' | 'subagentModelSelectionAllowed'
   | 'subagentModelSelectionLoading' | 'subagentModelSelectionLoadFailed' | 'subagentModelSelectionRetry'
   | 'subagentModelSelectionPartial' | 'subagentModelSelectionUnavailable'
@@ -45,6 +46,9 @@ export const en: Record<SubagentSettingsLocaleKey, string> = {
   subagentDepthInvalid: 'Enter a whole number of 0 or more.',
   subagentCapacityInvalid: 'Enter a whole number of 1 or more.',
   subagentModelSelectionTitle: 'Model selection',
+  subagentDefaultModel: 'Default subagent model',
+  subagentDefaultModelInherit: 'Same as parent agent',
+  subagentDefaultModelHint: 'Applies to the next delegation unless the agent or tool specifies a model.',
   subagentModelSelectionToggle: 'Allow agents to choose models for Subagents',
   subagentModelSelectionChoose: 'When enabled, agents can choose a provider, model, and reasoning effort for each Subagent from the authorized models below. Applies only to new sessions.',
   subagentModelSelectionAllowed: 'Models agents may choose',
@@ -84,6 +88,9 @@ export const zh: Record<SubagentSettingsLocaleKey, string> = {
   subagentDepthInvalid: '请输入不小于 0 的整数。',
   subagentCapacityInvalid: '请输入不小于 1 的整数。',
   subagentModelSelectionTitle: '模型选择',
+  subagentDefaultModel: '子智能体默认模型',
+  subagentDefaultModelInherit: '与父 Agent 相同',
+  subagentDefaultModelHint: '下次委派时生效，除非 Agent 或工具指定了模型。',
   subagentModelSelectionToggle: '允许 Agent 为子智能体选择模型',
   subagentModelSelectionChoose: '开启后，Agent 可以从下方授权模型中，为每个子智能体选择提供方、模型和推理强度。仅影响新会话。',
   subagentModelSelectionAllowed: 'Agent 可选择的模型',

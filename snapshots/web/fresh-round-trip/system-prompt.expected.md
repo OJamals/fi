@@ -12,6 +12,8 @@ Read an existing file before overwriting it with write (the default fs-observati
 
 Read a file before editing it (the default fs-observation-policy requires it), unless you just created or edited it in this session.
 
+Use apply_patch for multi-file or multi-hunk changes. Read existing targets first. Preflight failures change nothing. After a partial failure, re-read affected files before retrying.
+
 Use the glob tool — not shell find — to discover files by path pattern.
 
 Use the grep tool — not shell grep or rg — to search file contents. Use read on a matched file when you need surrounding context.

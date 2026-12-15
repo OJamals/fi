@@ -33,6 +33,8 @@ export function desktopRuntimeFileExclusion(
   // standard-schema-spec, types, and the browser field; the Host resolves JavaScript.
   if (thirdParty && /\.[cm]?ts$/u.test(file)) return 'third-party TypeScript source'
   if (name === '@mixmark-io/domino' && (entry === '.yarn' || entry.startsWith('.yarn/'))) return 'Domino build tooling'
+  // Node resolves the default build/src entry. The other trees target bundlers with custom conditions.
+  if (name.startsWith('@opentelemetry/') && /^build\/(?:esm|esnext)(?:\/|$)/u.test(entry)) return 'OpenTelemetry bundler outputs'
   if (name === 'zod' && /^src\/.*\/(?:tests|__tests__)(?:\/|$)/u.test(entry)) return 'Zod test sources'
   if (name === 'gaxios' && /^build\/(?:cjs|esm)\/test(?:\/|$)/u.test(entry)) return 'Gaxios test fixtures'
   if (name === 'fast-uri' && (entry === 'test' || entry.startsWith('test/'))) return 'fast-uri test fixtures'

@@ -27,7 +27,7 @@ The Web GUI lets users switch the model and reasoning effort for an existing ses
 <a id="use-this-package"></a>
 ## Use this package
 
-DeepSeek account and API-key routes appear as separate provider groups, each exposing the same configured model catalog.
+DeepSeek account and API-key routes appear as separate provider groups.
 
 When no model is selected or the saved selection is absent from the catalog, the composer shows “Select model” in regular weight and hides the reasoning effort caption. Clicking it opens the model list directly; Escape and Shift+Tab close it. An empty catalog displays “No models available.”
 
@@ -37,6 +37,8 @@ Mouse selection uses native browser clicks, including their cancellation behavio
 
 ### Model and effort
 
+Open the composer's model menu and choose **Chat settings**. Save literal model instructions, a temperature from 0 to 2 or a positive output-token limit. Empty fields use defaults. Changes apply to subsequent requests in this chat across model switches. Providers can reject or ignore unsupported values. **Reset to defaults** clears the draft and **Save** commits it.
+
 Models stay grouped by provider, with provider ids in stable neutral order. The composer Model pane opens every provider collapsed; each provider header reveals its models without changing the selection. Provider identities, model names, and routable model ids match without case or whitespace sensitivity. Exact model matches precede fuzzy display-name matches; fuzzy matching preserves internal word spacing and updates when that spacing changes. Matching a provider reveals its models in catalog order. Search reveals matching models without changing the saved provider expansion, so clearing it restores the browsing state. Navigation chevrons use `--dsw-alias-menu-icon`. The composer menu shows model and effort names only. The `/model` popup shows provider names and catalog descriptions; it localizes the two built-in DeepSeek descriptions and leaves external provider descriptions verbatim. The popup applies the selected model's default effort; the composer can then choose any advertised effort. An adapter without reasoning metadata leaves the Effort row absent; there is no arbitrary effort input.
 
 The composer replaces the model and effort text with the Models icon when the expanded controls cannot share one line, and restores the text when space permits. The full selection remains available in the trigger's accessible name, tooltip, and menu. The trigger retains its compact appearance with a 40px pointer target, or 44px for coarse pointers; menu rows use the same minimum heights.
@@ -45,9 +47,9 @@ Installed client plugins can register provider route ids through `ctx.modelSubsc
 
 ### Unroutable sessions
 
-Complete model catalogs are cached for the current Host generation. A catalog containing provider failures is reloaded on the next explicit read, including Retry; concurrent reads share one request and retain usable groups while loading.
+Active windows share one catalog per Host connection and refresh it every five minutes by default. Hidden or offline windows catch up on return, including after a failed initial load. Changes received in the same event turn share one refresh. A catalog containing provider failures is reloaded on the next explicit read, including Retry; concurrent reads share one request and retain usable groups while loading.
 
-A removed provider or model blocks prompt admission with `session/model-unavailable`; the user must choose an available model. Refreshes and refresh failures retain the last displayed selection and groups. A Host reset clears that display. Sign-out hides the account provider from the picker while preserving the saved provider/model ID and reasoning effort. Signing in restores the catalog name when that model is available again. Existing session logs remain unchanged.
+A removed provider or model blocks prompt admission with `session/model-unavailable`; the user must choose an available model. A transport error preserves the previous selection and groups. A successful reply replaces the groups with the currently available routes, even if one provider failed. A Host reset clears that display. Sign-out hides the account provider from the picker while preserving the saved provider/model ID and reasoning effort. Signing in restores the catalog name when that model is available again. Existing session logs remain unchanged.
 
 ### Selection failures
 

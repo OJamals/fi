@@ -3,7 +3,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { AuthResult } from '@earendil-works/pi-ai'
 import { codexClientSuffix } from './codex-client.ts'
-import { providerSettingsFor } from './settings.ts'
+import { PROVIDER_SETTINGS } from './settings.ts'
 
 /** pi-ai provider ids whose subscription transports have captured metadata. */
 export type SubscriptionProvider = 'anthropic' | 'openai-codex' | 'xai'
@@ -11,10 +11,11 @@ export type SubscriptionProvider = 'anthropic' | 'openai-codex' | 'xai'
 /** Header carrying Harness app identity when a subscription endpoint requires its own User-Agent. */
 export const HARNESS_ATTRIBUTION_HEADER = 'X-DeepSeek-Harness-User-Agent'
 
+const MESSAGE_BETAS = new Map(Object.entries(PROVIDER_SETTINGS.claudeCode.modelMessageBetas))
 const MAX_JWT_PAYLOAD_BYTES = 64 * 1024
 
 const CLAUDE_CODE_BETA_ALIASES: Readonly<Record<string, string>> = {
-  // Claude Code 2.1.270 sends this private wire name for Anthropic's public
+  // Claude Code sends this private wire name for Anthropic's public
   // `mid-conversation-output-config-2026-07-01` beta.
   'mid-conversation-output-config-2026-07-01': 'per-turn-control-2026-07-01',
 }
@@ -157,7 +158,7 @@ export function subscriptionHeaders(
   let headers = preserveHarnessAttribution(existingHeaders)
 
   if (provider === 'openai-codex') {
-    const settings = providerSettingsFor('codexCli')
+    const settings = PROVIDER_SETTINGS.codexCli
     const payload = jwtPayload(token)
     const account = payload['https://api.openai.com/auth']
     const accountId = account === null || typeof account !== 'object'
@@ -176,10 +177,11 @@ export function subscriptionHeaders(
 
   if (provider === 'anthropic') {
     if (!token.includes('sk-ant-oat')) throw new Error('Anthropic subscription request lacks a Claude OAuth token')
-    const settings = providerSettingsFor('claudeCode')
-    const capturedBetas = model.toLowerCase().includes('haiku')
+    const settings = PROVIDER_SETTINGS.claudeCode
+    const id = model.toLowerCase()
+    const capturedBetas = id.includes('haiku')
       ? settings.haikuMessageBetas
-      : settings.messageBetas
+      : MESSAGE_BETAS.get(id) ?? settings.messageBetas
     const betas = claudeCodeBetas(capturedBetas, existingHeaders)
     headers = replace(headers, 'User-Agent', `claude-cli/${settings.version} (external, ${settings.entrypoint})`)
     headers = replace(headers, 'X-Claude-Code-Session-Id', sessionId)
@@ -195,11 +197,10 @@ export function subscriptionHeaders(
     headers = replace(headers, 'anthropic-version', '2023-06-01')
     headers = replace(headers, 'anthropic-beta', betas.join(','))
     headers = replace(headers, 'x-app', 'cli')
-    // The 2.1.316 capture records no `x-client-request-id` on any Claude Code request.
     return omit(headers, 'x-client-request-id')
   }
 
-  const settings = providerSettingsFor('grokCode')
+  const settings = PROVIDER_SETTINGS.grokCode
   const subject = jwtPayload(token).sub
   if (typeof subject !== 'string' || subject.length === 0) {
     throw new Error('Grok subscription OAuth token lacks a subject')

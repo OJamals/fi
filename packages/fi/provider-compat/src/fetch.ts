@@ -9,7 +9,7 @@ import {
   subscriptionHeaders,
   type SubscriptionProvider,
 } from './headers.ts'
-import { providerSettingsFor } from './settings.ts'
+import { PROVIDER_SETTINGS } from './settings.ts'
 
 type FetchFunction = typeof globalThis.fetch
 
@@ -33,7 +33,7 @@ function replaceInput(input: Parameters<FetchFunction>[0], url: string): Paramet
 
 function endpoints(provider: SubscriptionProvider): { source: string; target: string } {
   if (provider === 'openai-codex') {
-    const settings = providerSettingsFor('codexCli')
+    const settings = PROVIDER_SETTINGS.codexCli
     const endpoint = `${settings.baseUrl.replace(/\/$/, '')}/${settings.responsesPath.replace(/^\//, '')}`
     return { source: endpoint, target: endpoint }
   }
@@ -41,7 +41,7 @@ function endpoints(provider: SubscriptionProvider): { source: string; target: st
     const endpoint = 'https://api.anthropic.com/v1/messages'
     return { source: endpoint, target: endpoint }
   }
-  const settings = providerSettingsFor('grokCode')
+  const settings = PROVIDER_SETTINGS.grokCode
   return {
     source: `${settings.apiBaseUrl.replace(/\/$/, '')}/responses`,
     target: `${settings.cliBaseUrl.replace(/\/$/, '')}/responses`,

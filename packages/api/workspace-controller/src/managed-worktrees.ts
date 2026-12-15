@@ -15,6 +15,22 @@ import type {} from '@deepseek-ai/dsh-subprocess'
 import z from '@deepseek-ai/schemastery'
 import { readManifestBytes } from './worktree-storage.ts'
 
+/** Keep each command on the selected checkout and its local objects. */
+const GIT_ENV: NodeJS.ProcessEnv = {
+  ...Object.fromEntries([
+    'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY',
+    'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_CONFIG', 'GIT_CONFIG_PARAMETERS', 'GIT_NAMESPACE',
+    'GIT_CEILING_DIRECTORIES', 'GIT_PREFIX', 'GIT_SHALLOW_FILE', 'GIT_GRAFT_FILE',
+    'GIT_REPLACE_REF_BASE', 'GIT_ATTR_SOURCE',
+  ].map(key => [key, undefined])),
+  GIT_CONFIG_COUNT: '0',
+  GIT_TERMINAL_PROMPT: '0',
+  GIT_OPTIONAL_LOCKS: '0',
+  GIT_NO_LAZY_FETCH: '1',
+  GIT_LFS_SKIP_SMUDGE: '1',
+  LC_ALL: 'C',
+}
+
 /** Deployment policy for locally managed worktrees. */
 export interface ManagedWorktreeConfig {
   /** Absolute directory outside every source repository that retains checkouts and their ownership records. */
@@ -194,12 +210,20 @@ export class ManagedWorktrees {
   async git(cwd: string, args: readonly string[]): Promise<string> {
     if (args[0] !== 'status' && args[0] !== 'worktree') return this.runGit(cwd, args)
     const keys = await this.runGit(cwd, ['config', '--null', '--name-only', '--list'])
-    const filters = keys.split('\0').filter(key => /^filter\..*\.(clean|smudge|process|required)$/i.test(key))
-      .flatMap(key => ['-c', `${key}=${/\.required$/i.test(key) ? 'false' : ''}`])
-    return this.runGit(cwd, [...filters, ...args])
+    // Driver names can contain '='. Pass keys separately from values to preserve them.
+    const env = { ...GIT_ENV }
+    let index = 0
+    for (const key of new Set(keys.split('\0'))) {
+      if (!/^filter\..*\.(clean|smudge|process|required)$/is.test(key)) continue
+      env[`GIT_CONFIG_KEY_${index}`] = key
+      env[`GIT_CONFIG_VALUE_${index}`] = /\.required$/i.test(key) ? 'false' : ''
+      index++
+    }
+    env.GIT_CONFIG_COUNT = String(index)
+    return this.runGit(cwd, args, env)
   }
 
-  private async runGit(cwd: string, args: readonly string[]): Promise<string> {
+  private async runGit(cwd: string, args: readonly string[], env = GIT_ENV): Promise<string> {
     const signal = AbortSignal.timeout(this.config.gitTimeoutMs)
     const executable = await this.ctx.subprocess.resolveExecutable('git', undefined, signal)
     const handle = this.ctx.subprocess.spawn({
@@ -212,7 +236,7 @@ export class ManagedWorktrees {
         stdout: { maxBytes: this.config.maxOutputBytes },
         stderr: { maxBytes: this.config.maxOutputBytes },
       },
-      env: { GIT_CONFIG_COUNT: '0', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' },
+      env,
     })
     const outcome = await handle.done
     if (signal.aborted) throw new Error(`git ${args.join(' ')} timed out or was aborted`)

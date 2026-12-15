@@ -67,6 +67,8 @@ Without `managedWorktrees`, `createIsolated`, `inspectManaged`, and `removeManag
 
 Application ownership of a checkout is resolved from the checkout's own path shape and a manifest colocated beside it (never inside it, so `git worktree remove` deleting the checkout can never delete the record), never from a caller-supplied identity: a client cannot claim a Workspace as managed, or forge its recorded source or branch, by constructing a request. [`ManagedWorktrees`](src/managed-worktrees.ts) owns this resolution and the bounded git execution — hooks, the filesystem watcher, and (for `status` and `worktree` commands) every content filter disabled — that creation and removal run through.
 
+Managed Git commands clear inherited repository, index and command-line configuration selectors. They suppress LFS downloads and request local objects only with `GIT_NO_LAZY_FETCH` (Git 2.45 or newer).
+
 -----
 
 <a id="model-experience"></a>

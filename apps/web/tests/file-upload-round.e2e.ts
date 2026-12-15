@@ -9,6 +9,7 @@
 // Record: DSH_SNAPSHOT=record rewrites session.v3.jsonl, then a keyless
 // DSH_SNAPSHOT=refresh regenerates ui.expected.md.
 import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Browser, Page } from 'playwright'
 import { chromium } from 'playwright'
@@ -235,6 +236,16 @@ describe('web e2e: generic file upload through the real assembly', () => {
     await page.getByRole('menuitemradio', { name: 'DeepSeek-V4-Flash-Vision-Exp' }).click()
     await expect.poll(() => modelTrigger.getAttribute('aria-label'), { timeout: 10_000 })
       .toContain('DeepSeek-V4-Flash-Vision-Exp')
+    if (MODE !== 'record') {
+      await modelTrigger.click()
+      await page.getByRole('menuitem', { name: /^Chat settings/ }).click()
+      const dialog = page.getByRole('dialog', { name: 'Chat settings' })
+      await dialog.waitFor()
+      await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'chat-settings.expected.md'),
+        await captureStableAria(page, '[role="dialog"][aria-label="Chat settings"]', scaffold.workspaceCwd), MODE)
+      await dialog.getByRole('button', { name: 'Cancel' }).click()
+      expect(sessionEvents.some(event => event.type === 'model/options')).toBe(false)
+    }
     const imageBytes = await readFile(IMAGE_FIXTURE)
     // Pick through the composer's hidden file input: the upload RPC runs
     // immediately and the pending card appears before any prompt is typed.
@@ -433,7 +444,7 @@ describe('web e2e: generic file upload through the real assembly', () => {
     expect(tripwire.pageErrors).toEqual([])
     expect(tripwire.warnings).toEqual([])
     await assertFixtureInventory(SNAPSHOT_DIR, [
-      'session.v3.jsonl', 'replay.override.json', 'ui.expected.md', 'trajectory.expected.md', 'trajectory-status.expected.md',
+      'session.v3.jsonl', 'replay.override.json', 'ui.expected.md', 'chat-settings.expected.md', 'trajectory.expected.md', 'trajectory-status.expected.md',
     ])
   })
 })

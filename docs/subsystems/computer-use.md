@@ -10,6 +10,7 @@ Mount [`dsh-computer-use`](../../packages/computer-use/computer-use/README.md) a
 
 | Provider | Runtime |
 |---|---|
+| [Native Computer Use](../../packages/computer-use/cua/README.md) | The Web and Desktop profiles prepare a macOS or Windows helper after you enable **Plugins → Connections → Computer Use** |
 | [Cua Driver MCP](../../packages/experimental/computer-use-cua-driver-mcp/README.md) | An already installed `cua-driver` executable connected through MCP |
 | [Cua Driver native](../../packages/experimental/computer-use-cua-driver-native/README.md) | The platform-native runtime installed with the npm dependency |
 
@@ -53,4 +54,47 @@ register(name: ComputerUseProviderName): () => Promise<void>
 ```
 
 Source: [`packages/computer-use/computer-use/src/index.ts`](../../packages/computer-use/computer-use/src/index.ts)
+
+<a id="ctxcuaaccess--cuaaccess"></a>
+
+### `ctx.cuaAccess` — `CuaAccess`
+
+Browser controls for provider-owned native permission and application decisions.
+
+```ts cordis-catalog
+/** List saved decisions independently of current OS permissions.
+ * @returns Current grants, refusals, and durable-storage availability.
+ */
+applications(): Promise<CuaApplicationState>
+
+/**
+ * Inspect system privileges independently of application decisions and icons.
+ * @returns Platform-tagged access observations and native process metadata.
+ */
+async systemStatus(): Promise<CuaSystemPermissionState>
+
+/**
+ * Request the selected system privilege through the native provider.
+ * @param permission macOS privilege to request.
+ * @param locale Current Client language for provider-owned permission UI.
+ * @returns Current permission observations; requesting does not establish consent.
+ */
+async requestPermission(permission: CuaSystemPermission, locale: string): Promise<CuaSystemPermissionState>
+
+/**
+ * Remove saved always-allow consent so future sessions ask again without interrupting active sessions.
+ * @param id Application identity displayed on the permission page.
+ * @returns Completion after the saved decision is removed.
+ */
+revoke(id: CuaApplicationId): Promise<void>
+
+/**
+ * Remove saved always-deny decisions and legacy session refusals so future selections ask again without interrupting active sessions.
+ * @param id Refused application displayed on the permission page.
+ * @returns Completion after clearing saved denials; no permission is granted and no action is replayed.
+ */
+async retryApproval(id: CuaApplicationId): Promise<void>
+```
+
+Source: [`packages/computer-use/cua/src/access.ts`](../../packages/computer-use/cua/src/access.ts)
 <!-- END GENERATED cordis-surface -->

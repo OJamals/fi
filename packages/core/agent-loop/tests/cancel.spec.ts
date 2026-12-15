@@ -8,7 +8,7 @@ import { ToolCallId, createUserMessage, expandAssistantStream } from '@deepseek-
  * @module dsh-agent-loop/tests/cancel
  */
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import LlmRuntime from '@deepseek-ai/dsh-llm'
 import SessionStore, { Session, SessionId, SessionLogOffset, TurnEndReason } from '@deepseek-ai/dsh-session'
@@ -58,6 +58,48 @@ function userTexts(agent: Agent): string[] {
 }
 
 describe('Agent.cancel()', () => {
+  it('aborts active maintenance and waits for it before cleanup when the queue cannot be cleared', async () => {
+    const ctx = await harness(new MockAdapter([]))
+    const handle = await ctx.agents.create({ sessionId: SessionId('clear-failure') })
+    const { agent } = handle
+    const release = Promise.withResolvers<undefined>()
+    const aborted = Promise.withResolvers<undefined>()
+    const work = agent.runMaintenance(async (signal) => {
+      signal.addEventListener('abort', () => { aborted.resolve(undefined) }, { once: true })
+      await release.promise
+      expect(ctx.sessions.get(agent.id)).toBe(agent.session)
+    })
+    const clear = vi.spyOn(agent.inbox, 'clear').mockImplementation(() => { throw new Error('clear failed') })
+    const closing = handle.dispose()
+    try {
+      await aborted.promise
+      expect(ctx.agents.get(agent.id)).toBe(agent)
+      release.resolve(undefined)
+      await work
+      await expect(closing).rejects.toThrow('clear failed')
+      expect(ctx.sessions.get(agent.id)).toBeUndefined()
+    } finally {
+      clear.mockRestore()
+      release.resolve(undefined)
+      await Promise.allSettled([closing, work])
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('does not start work from an idle notification during disposal', async () => {
+    const adapter = new MockAdapter(['hang'])
+    const ctx = await harness(adapter)
+    const handle = await ctx.agents.create({
+      sessionId: SessionId('dispose-wake'), agentOptions: { provider: 'mock', model: 'mock' },
+    })
+    const { agent } = handle
+    ctx.on('agent/status', ({ status }) => { if (status === 'idle') send(agent, 'late') })
+    send(agent, 'initial')
+    await handle.dispose()
+    expect(agent.session.snapshotEvents().filter(e => e.type === 'turn/start')).toHaveLength(1)
+    await ctx.fiber.dispose()
+  })
+
   /**
    * Cancel one turn, let `mutate` alter the caller's cause the way a transport
    * does once it observes the abort, then report every recorded turn ending.
@@ -161,8 +203,8 @@ describe('Agent.cancel()', () => {
     expect(agent.session.snapshotEvents().some(e => e.type === 'turn/end')).toBe(true)
   })
 
-  it('cancel({ keepInbox: true }) does not restore work already claimed by a waking send', async () => {
-    const adapter = new MockAdapter([textResponse('wake reply')])
+  it('cancel({ keepInbox: true }) returns work a waking send claimed to the head of next-turn, without waking', async () => {
+    const adapter = new MockAdapter([textResponse('preserved reply'), textResponse('wake reply')])
     const ctx = await harness(adapter)
     const agent = await ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })
 
@@ -170,23 +212,24 @@ describe('Agent.cancel()', () => {
       content: [{ type: 'text', text: 'preserved' }],
       source: { kind: 'user' },
     }))
-    // A waking send starts and claims synchronously, so keepInbox has no
-    // pending item to preserve by the time this cancellation runs.
+    // A waking send starts and claims synchronously; the cancellation ends
+    // the Turn before the step logs the claim, and the Turn returns it.
     agent.cancel({ kind: 'user' }, { keepInbox: true })
     expect(agent.session.snapshotEvents().some(event =>
       event.type === 'agent/inbox/spliced' && event.data.outcome === 'canceled')).toBe(false)
     await agent.whenIdle()
-    expect(agent.inbox.nextTurn).toHaveLength(0)
+    expect(agent.inbox.nextTurn.map(message => message.content)).toEqual([[{ type: 'text', text: 'preserved' }]])
     expect(userTexts(agent)).toEqual([])
     expect(adapter.requests).toHaveLength(0)
     expect(agent.session.snapshotEvents().findLast(event => event.type === 'turn/end')?.data.reason)
       .toEqual({ kind: 'aborted', reason: { kind: 'user' } })
 
+    // The next wake runs the returned prompt first, then the waking one.
     const idle = waitForIdle(ctx, agent)
     send(agent, 'wake it')
     await idle
-    expect(userTexts(agent)).toEqual(['wake it'])
-    expect(adapter.requests).toHaveLength(1)
+    expect(userTexts(agent)).toEqual(['preserved', 'wake it'])
+    expect(adapter.requests).toHaveLength(2)
   })
 
   it('cancel({ keepInbox: true }) parks queued work after an active turn aborts', async () => {

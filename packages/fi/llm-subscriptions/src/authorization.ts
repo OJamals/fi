@@ -10,7 +10,6 @@ import { z } from 'zod'
 import { clineHeaders, grantSchema, json, kiroRegion, providerIds, withTimeoutSignal } from './protocol.ts'
 import type { SubscriptionGrant, SubscriptionId, SubscriptionOptions } from './protocol.ts'
 import { CURSOR_REFRESH_LEAD_MS, refreshCursor } from './cursor-auth.ts'
-import { loginGemini, refreshGemini } from './gemini-auth.ts'
 
 /** Labels shared by provider discovery and sign-in. */
 export const labels = {
@@ -18,7 +17,6 @@ export const labels = {
   cursor: 'cursor',
   kiro: 'kiro',
   cline: 'cline free / pass',
-  'gemini-cli': 'gemini code assist',
 } as const
 const cursorSchema = z.object({ accessToken: z.string().min(1), refreshToken: z.string().optional() })
 const kiroToken = z.object({
@@ -185,8 +183,7 @@ export function registerFlows(ctx: Context, options: () => SubscriptionOptions):
           })
           grant = { provider: id, accessToken: key, refreshToken: '', expiresAt: '9999-01-01T00:00:00.000Z' }
         } else if (id === 'cursor') grant = await cursor(session, config, signal)
-        else if (id === 'kiro') grant = await kiro(session, config, signal)
-        else grant = await loginGemini(session, config, signal)
+        else grant = await kiro(session, config, signal)
         signal.throwIfAborted()
         await session.commit({ kind: 'grant', payload: grant })
       },
@@ -239,7 +236,6 @@ export async function resolveGrant(
     if (!grant || Date.parse(grant.expiresAt) > Date.now() + margin) return stored
     let next: SubscriptionGrant
     if (id === 'cursor') next = await refreshCursor(grant, config, signal)
-    else if (id === 'gemini-cli') next = await refreshGemini(grant, config, signal)
     else if (id === 'kiro') {
       const auth = grant.subscriptionAuth
       const token = kiroToken.extend({ refreshToken: z.string().min(1).optional() }).parse(

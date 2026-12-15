@@ -8,7 +8,7 @@ import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import SkillRegistry from '@deepseek-ai/dsh-skill'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { LocalBashExecutor } from '@deepseek-ai/dsh-bash-local'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import { describe, expect, it, vi } from 'vitest'
@@ -658,3 +658,44 @@ describe('managed compatibility runtime', () => {
     }
   }, 15_000)
 })
+
+it('keeps a manual server off until enabled and loads it only for newly composed agents', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'fi-manual-mcp-'))
+  const ctx = await harness()
+  try {
+    await ctx.plugin(PluginCompatService, { home })
+    const service = ctx.pluginCompat
+    const server = {
+      serverName: 'fixture', transport: 'stdio', command: process.execPath, cwd: '',
+      args: ['--import', import.meta.resolve('tsx/esm'), fileURLToPath(new URL('../../../mcp/mcp-client/tests/fixture-server.ts', import.meta.url))],
+      toolLoading: 'on-demand', toolCallTimeoutMs: 10_000,
+    } as const
+    await service.integrations({ action: 'server', revision: 0, change: { action: 'save', replace: false, server } })
+    const test = { action: 'test', serverName: 'fixture', revision: 1 } as const
+    const [one, two] = await Promise.all([service.integrations(test), service.integrations(test)])
+    expect(one).toBe(two)
+    expect(one.test).toEqual({ serverName: 'fixture', result: 6 })
+    expect(one.servers[0]?.enabled).toBe(false)
+    await expect(service.integrations({ ...test, revision: 0 })).rejects.toThrow('revision conflict')
+    await expect(service.integrations({ ...test, serverName: 'absent' })).rejects.toThrow('Unknown MCP server')
+    const before = await ctx.agents.create({ sessionId: SessionId('before') })
+    await service.integrations({ action: 'server', revision: 1, change: { action: 'toggle', serverName: 'fixture', enabled: true } })
+    const after = await ctx.agents.create({ sessionId: SessionId('after') })
+    expect(ctx.tools.get('mcp__fixture__load_tools', before.agent)).toBeUndefined()
+    expect(ctx.tools.get('mcp__fixture__load_tools', after.agent)).toBeDefined()
+    expect(ctx.tools.get('mcp__fixture__add', after.agent)).toBeUndefined()
+    const execution = { agent: after.agent, signal: new AbortController().signal }
+    expect(await ctx.tools.execute({
+      ...execution, callId: ToolCallId('load'), name: 'mcp__fixture__load_tools', arguments: { tools: ['add'] },
+    })).toMatchObject({ isError: false })
+    expect(ctx.tools.get('mcp__fixture__add', before.agent)).toBeUndefined()
+    expect(await ctx.tools.execute({
+      ...execution, callId: ToolCallId('add'), name: 'mcp__fixture__add', arguments: { a: 2, b: 3 },
+    })).toMatchObject({ isError: false, value: { content: [{ type: 'text', text: '5' }] } })
+    await after.dispose()
+    await before.dispose()
+  } finally {
+    await ctx.fiber.dispose()
+    await rm(home, { recursive: true, force: true })
+  }
+}, 15_000)

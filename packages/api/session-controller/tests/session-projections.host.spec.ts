@@ -423,7 +423,11 @@ describe('session.history projections block', () => {
       .toBe(false)
 
     seedMessages(session, 1)
-    const changed = await iterator.next()
+    let changed = await iterator.next()
+    if (!changed.done && changed.value.type === 'projection' && changed.value.key === 'conversationContinuation') {
+      expect(changed.value.value).toBeNull()
+      changed = await iterator.next()
+    }
     expect(changed).toMatchObject({
       done: false,
       value: { type: 'projection', key: 'sessionListMetadata' },
@@ -750,7 +754,7 @@ describe('Session control projection frames', () => {
     const frames: SessionControlFrame[] = []
     for await (const frame of iterable) {
       frames.push(frame)
-      if (frames.filter(candidate => candidate.type === 'projection').length >= count) abort.abort()
+      if (frames.filter(candidate => candidate.type === 'projection' && candidate.key !== 'conversationContinuation').length >= count) abort.abort()
     }
     return frames
   }

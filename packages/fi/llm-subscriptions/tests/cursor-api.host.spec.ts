@@ -29,8 +29,8 @@ const requested = (body: unknown) => nested(nested(decodeProto(cursorRequest(bod
 
 it('presents the current Cursor build with a stable account identity', () => {
   const headers = cursorHeaders(grant())
-  expect(CURSOR_CLIENT_VERSION).toBe('3.27.22')
-  expect(headers['x-cursor-client-version']).toBe('3.27.22')
+  expect(CURSOR_CLIENT_VERSION).toBe('3.34.23')
+  expect(headers['x-cursor-client-version']).toBe('3.34.23')
   expect(headers.authorization).toBe('Bearer access')
   expect(headers['x-cursor-checksum']).toMatch(/machine$/)
   expect(headers['x-session-id']).toMatch(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/)
@@ -117,10 +117,11 @@ class FakeSession extends EventEmitter {
 const coded = (code: string) => Object.assign(new Error(code), { code })
 function fakeSessions(...sessions: FakeSession[]) {
   const queue = [...sessions]
-  vi.spyOn(http2, 'connect').mockImplementation(() => {
+  const transport: { connect(authority: string): http2.ClientHttp2Session | FakeSession } = http2
+  vi.spyOn(transport, 'connect').mockImplementation(() => {
     const next = queue.shift()
     if (!next) throw new Error('unexpected connect')
-    return next as unknown as http2.ClientHttp2Session
+    return next
   })
 }
 

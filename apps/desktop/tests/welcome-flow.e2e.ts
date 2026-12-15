@@ -123,10 +123,10 @@ describe.skipIf(!existsSync(builtHost))('built Desktop welcome flow', () => {
       await manager.applyRelease()
       // fi's own bundle layer (packages/fi/authorization-bundle/cordis.patch.yml, applied by
       // DESKTOP_PROFILE_BUNDLES ahead of this profile's own patch) disables `deepseek-account`
-      // and `account-controller` by default; this acceptance test exercises that underlying
-      // infrastructure directly regardless of fi's product default, so it re-enables both rows
+      // and the API-key and account controllers by default; this acceptance test exercises that underlying
+      // infrastructure directly regardless of fi's product default, so it re-enables those rows
       // explicitly rather than relying on their prior `disabled` value.
-      writeFileSync(join(paths.profile, 'cordis.patch.yml'), `- id: webserver\n  config:\n    host: 127.0.0.1\n    port: 0\n- id: deepseek-account\n  disabled: false\n  config:\n${process.platform === 'linux' ? '    desktopPlatform: darwin\n' : ''}    platformOrigin: ${platform.origin}\n    allowLoopbackHttp: true\n    requestHeaders:\n      Cookie: test_gate=synthetic\n- id: account-controller\n  disabled: false\n`)
+      writeFileSync(join(paths.profile, 'cordis.patch.yml'), `- id: webserver\n  config:\n    host: 127.0.0.1\n    port: 0\n- id: deepseek-account\n  disabled: false\n  config:\n${process.platform === 'linux' ? '    desktopPlatform: darwin\n' : ''}    platformOrigin: ${platform.origin}\n    allowLoopbackHttp: true\n    requestHeaders:\n      Cookie: test_gate=synthetic\n- id: account-controller\n  disabled: false\n- id: llm-deepseek\n  disabled: false\n`)
       let backend: DesktopWelcomeBackend
       let hostOrigin = ''
       const restart = async (): Promise<void> => {
@@ -147,6 +147,10 @@ describe.skipIf(!existsSync(builtHost))('built Desktop welcome flow', () => {
         backend = await connectDesktopWelcome(url, send, () => Promise.resolve(cookie))
       }
       const status = async () => backend.read()
+      const expectSignedIn = async (): Promise<void> => {
+        expect(await backend.account.state()).toMatchObject({ status: 'credential-stored' })
+        expect(await status()).toMatchObject({ hasApiKey: true, loggedIn: false })
+      }
       const fingerprint = (): string => createHash('sha256')
         .update(readFileSync(join(home, '.credentials.yaml'))).digest('hex')
       await restart()
@@ -176,11 +180,12 @@ describe.skipIf(!existsSync(builtHost))('built Desktop welcome flow', () => {
       const response = await fetch(platform.callback(), { redirect: 'manual' })
       expect(response.status).toBe(302)
       expect(response.headers.get('location')).toBe(`${platform.origin}/dsh/authorized?result=test&locale=zh_CN&login_source=desktop`)
-      expect(await status()).toMatchObject({ hasApiKey: true, loggedIn: true })
+      await expectSignedIn()
       await restart()
-      expect(await status()).toMatchObject({ hasApiKey: true, loggedIn: true })
+      await expectSignedIn()
       // A failed remote logout must not block local sign-out through the real Host composition.
       await backend!.account.signOut(desktopClientMetadata('en'))
+      expect(await backend!.account.state()).toMatchObject({ status: 'signed-out' })
       expect(await status()).toMatchObject({ hasApiKey: true, loggedIn: false })
       await backend!.account.start(desktopClientMetadata('en'))
       await expect.poll(async () => (await backend!.account.state()).attempt?.phase).toBe('waiting-browser')

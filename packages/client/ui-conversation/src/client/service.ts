@@ -158,6 +158,7 @@ export class ConversationController extends Service implements IConversation {
   /** Live upload state per file-kind draft; images never appear here. */
   readonly fileUploads: SnapshotStore<Record<string, DraftFileUpload>> = createSnapshotStore<Record<string, DraftFileUpload>>({})
   private readonly draftAttachments = new Map<DraftAttachmentId, ComposerAttachment>()
+  private stopUnloadWarning: (() => void) | undefined
   private readonly fileUploadOperations = new Map<DraftAttachmentId, {
     readonly controller: AbortController
     readonly done: Promise<void>
@@ -307,6 +308,14 @@ export class ConversationController extends Service implements IConversation {
    * @returns ordered draft descriptors.
    */
   createDrafts(sessionId: SessionId, files: readonly File[]): readonly ComposerAttachment[] {
+    if (files.length > 0 && !this.stopUnloadWarning && typeof window !== 'undefined') {
+      const dispose = this.ctx.effect(() => {
+        const warn = (event: BeforeUnloadEvent): void => { event.preventDefault() }
+        window.addEventListener('beforeunload', warn)
+        return () => { window.removeEventListener('beforeunload', warn) }
+      }, 'conversation: unsent attachment warning')
+      this.stopUnloadWarning = () => { void dispose() }
+    }
     return files.map((file) => {
       if (isImageMediaType(file.type)) {
         const attachment = browserDraftAttachment(file)
@@ -323,6 +332,14 @@ export class ConversationController extends Service implements IConversation {
       this.beginFileUpload(sessionId, attachment)
       return attachment
     })
+  }
+
+  private forgetDraft(id: DraftAttachmentId): void {
+    this.draftAttachments.delete(id)
+    if (this.draftAttachments.size === 0) {
+      this.stopUnloadWarning?.()
+      this.stopUnloadWarning = undefined
+    }
   }
 
   /**
@@ -472,7 +489,7 @@ export class ConversationController extends Service implements IConversation {
     const operation = this.fileUploadOperations.get(id)
     this.fileUploadOperations.delete(id)
     operation?.controller.abort()
-    this.draftAttachments.delete(id)
+    this.forgetDraft(id)
     if (attachment.kind === 'image') {
       revokePreview(attachment.previewUrl)
       return
@@ -565,7 +582,7 @@ export class ConversationController extends Service implements IConversation {
         this.releaseDraftAttachment(attachment.id)
         continue
       }
-      this.draftAttachments.delete(attachment.id)
+      this.forgetDraft(attachment.id)
       if (ref !== undefined && 'mediaType' in ref
         && uiConversation?.seedImageUrl(sessionId, ref, attachment.previewUrl) === true) continue
       revokePreview(attachment.previewUrl)

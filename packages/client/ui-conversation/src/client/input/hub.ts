@@ -56,6 +56,8 @@ interface ConversationAttachmentFace {
 /** Session-addressed input facade registry (SessionInputResolver face + composer-layer extras). */
 export class InputHub implements SessionInputResolver {
   private readonly shells = new WeakMap<SessionBinding, SessionInputShell>()
+  private readonly retained = new Map<SessionId, readonly DraftAttachmentId[]>()
+  private cleanupInstalled = false
 
   /**
    * @param ctx - client root context (services resolved lazily per call — boot order stays free).
@@ -79,6 +81,11 @@ export class InputHub implements SessionInputResolver {
       throw new Error('conversation.input.for requires a retained Session scope')
     }
     return this.shellFor(binding)
+  }
+
+  appendToDraft(binding: SessionBinding, text: string): boolean {
+    if (this.sessions().binding(binding.sessionId) !== binding) return false
+    return this.shellFor(binding).appendToDraft(text)
   }
 
   /**
@@ -136,8 +143,11 @@ export class InputHub implements SessionInputResolver {
       },
     })
     this.shells.set(binding, shell)
-    // The one teardown axis: listeners, shell, and map entries all ride the
-    // scope fiber (nothing here outlives the scope).
+    const pending = this.retained.get(binding.sessionId)
+    if (pending) {
+      this.retained.delete(binding.sessionId)
+      shell.addAttachments(pending)
+    }
     actx.effect(() => {
       const offs = [
         actx.on('slash/input-begin-command', req =>
@@ -151,13 +161,46 @@ export class InputHub implements SessionInputResolver {
       ]
       return () => {
         for (const off of offs) off()
+        const { attachmentIds, phase } = shell.snapshot
         const drafts = shell.dispose()
         this.shells.delete(binding)
+        if (drafts.length === 0) return
+        // Detached sends and submitted commands may have reached the host.
+        // Only files still in the unsent editor can be adopted on return.
+        const keep = phase !== 'submitting' && !session.getSnapshot().removed ? attachmentIds : []
+        if (keep.length > 0) {
+          this.retained.set(binding.sessionId, keep)
+          this.watchRemovals()
+        }
         const conversation = this.rootCtx.get('conversation') as ConversationAttachmentFace | undefined
-        for (const attachmentId of drafts) conversation?.releaseDraftAttachment(attachmentId)
+        for (const id of drafts) if (!keep.includes(id)) conversation?.releaseDraftAttachment(id)
       }
     }, 'conversation.input: session shell')
     return shell
+  }
+
+  /** Forget only parked drafts absent from a complete session catalog. */
+  private watchRemovals(): void {
+    if (this.cleanupInstalled) return
+    this.cleanupInstalled = true
+    const { list } = this.sessions()
+    this.rootCtx.effect(() => {
+      const stop = list.subscribe(() => {
+        if (this.retained.size === 0) return
+        const { phase, byId } = list.getSnapshot()
+        if (phase !== 'ready') return
+        for (const [sessionId, ids] of this.retained) {
+          if (Object.hasOwn(byId, sessionId)) continue
+          this.retained.delete(sessionId)
+          const conversation = this.rootCtx.get('conversation') as ConversationAttachmentFace | undefined
+          for (const id of ids) conversation?.releaseDraftAttachment(id)
+        }
+      })
+      return () => {
+        stop()
+        this.retained.clear()
+      }
+    }, 'conversation.input: unsent attachments')
   }
 
   /**

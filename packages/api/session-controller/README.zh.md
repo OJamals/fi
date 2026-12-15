@@ -68,6 +68,10 @@ Client 的首次 `follow`、重连首屏与 `loadOlder()` 至少请求 50 条以
 
 本控制器通过 `ctx.plugin` 组合 `ArchivedSessionGate`：在 Agent 注册表、Session store 与 Workspace 注册表就绪后加载，随控制器一起释放。它的 `agent/pre-step` 监听器会拒绝为已归档会话或其子代理子孙——从 Session header 的血缘字段读出，从不包括 fork——提出的步骤，因此迟到的唤醒投递会让该回合以 `blocked` 收口而不发出模型请求；取消归档即为整条血缘解除门禁。已归档会话仍在跑的工作由各自的 owner 通过 Workspace 注册表的归档准入（[接缝](../../workspace/workspace/README.zh.md)）报告与停止：运行中的回合由 [Agent 注册表](../../core/agent/README.zh.md)负责，所属任务由[任务注册表接缝](../../jobs/jobs/README.zh.md)负责，子代理子孙由 [Subagent](../../subagent/subagent/README.zh.md) runtime 负责，提醒由 [Schedule](../../schedule/schedule/README.zh.md) 插件负责；本控制器自己不报告任何内容。
 
+在同一会话中，一个提示请求 ID 只代表一次已接收的提交，即使消息已经离开队列也是如此。传输重试时复用这个 ID。在模型暂时失败后继续生成时，提交空的排队提示，将 `continueFrom` 设为 `conversationContinuation` 提供的序号。Host 要求失败结尾仍然一致、智能体空闲且没有待处理消息。日志会记录一条带 RPC ID 的空用户消息，原始指令只在历史中保留一次。因工具参数无效而遭拒绝的响应也允许在重试结束后继续。
+
+临时帧会更新实时流，无需使持久投影失效。附件读取返回独占的 `Uint8Array<ArrayBuffer>` 字节，可直接构造 Blob。
+
 <a id="client-references"></a>
 ## Client 引用
 
@@ -91,8 +95,12 @@ GUI 模型选择与提示准入要求确切提供方／模型对出现在可用�
 <a id="configuration"></a>
 ## 配置
 
+`session/setChatOptions` 替换当前对话的指令、温度和输出上限。`model/options` 事件在恢复会话后仍生效，切换路由时模型选择投影保留这些设置。空对象重置三项设置。组装提示词时同时保存指令和采样设置。即使用户正在编辑，压缩和发送请求时使用的输出上限也保持一致。提示词和请求头记录实际发送的内容。
+
 | 字段 | 默认值 | 含义 |
 |---|---:|---|
+| `modelRefreshMs` | 300000 | 前台窗口后台检查模型目录的最短间隔，设为零可停用周期刷新。 |
+| `modelRefreshTimeoutMs` | 10000 | 单次后台发现的时限。 |
 | `nativeOpen` | 平台探测 | 是否能把 Session 工作区路径交给原生桌面打开器 |
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-api-session-controller)是所有受支持字段及其 JSDoc 的完整来源。

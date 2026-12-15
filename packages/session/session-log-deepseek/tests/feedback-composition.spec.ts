@@ -39,6 +39,7 @@ async function boot(
   vi.stubEnv('DSH_HOME', root)
   vi.stubEnv('DEEPSEEK_API_KEY', 'feedback-test-key')
   server = await startMockLlmServer(mock)
+  vi.stubEnv('FI_SESSION_LOG_ALLOW_CUSTOM_ENDPOINTS', new URL(server.baseURL).hostname)
   const modules = new Map<string, unknown>([
     ['@deepseek-ai/dsh-session', SessionStore],
     ['@deepseek-ai/dsh-session-persistence-jsonl', JsonlSessionPersistence],

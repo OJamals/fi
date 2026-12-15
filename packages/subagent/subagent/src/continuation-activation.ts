@@ -179,7 +179,7 @@ export class ContinuableActivationRegistry {
   /** Root identities retain their pool across child settlement without retaining dead roots. */
   private readonly rootPools = new WeakMap<Agent, ActivationPool>()
   /** Materializations admitted before drain, tracked through publication or rollback. */
-  private readonly materializations = new Set<Materialization>()
+  private readonly materializations = new Map<SessionId, Materialization>()
   /** Per-child serializer shared by delivery, release, and disposal. */
   readonly locks = new ChildLock()
   /** Structural Cordis owner of every Activation handle. */
@@ -352,7 +352,7 @@ export class ContinuableActivationRegistry {
    */
   async drain(): Promise<void> {
     this.draining = true
-    await Promise.all([...this.materializations].map(materialization => materialization.settled))
+    await Promise.all([...this.materializations.values()].map(materialization => materialization.settled))
     const owned = new Set<SessionId>()
     for (const activation of this.resident.values()) {
       for (const child of activation.ownedChildren) owned.add(child)
@@ -386,7 +386,7 @@ export class ContinuableActivationRegistry {
         for (const agent of lineage) members.add(agent)
       }
     }
-    const materializations = [...this.materializations].filter((materialization) => {
+    const materializations = [...this.materializations.values()].filter((materialization) => {
       const owners = [...roots].filter(root => materialization.lineage.includes(root))
       for (const owner of owners) {
         const members = this.closingMembers(owner)
@@ -437,6 +437,19 @@ export class ContinuableActivationRegistry {
       void disposal.catch(() => undefined)
     }
     await this.disposeRoots(targets, 'selected activation(s)')
+  }
+
+  /**
+   * Test admission without waking or materializing a peer.
+   * @param agent - live peer to inspect.
+   * @returns whether its tree and any resident Activation still accept work.
+   */
+  admitsPeer(agent: Agent): boolean {
+    if (this.closingTeardownFor(agent) !== undefined) return false
+    // The Agent registry publishes before the child accepts its opening prompt.
+    const activation = this.resident.get(agent.id)
+    if (activation === undefined) return !this.materializations.has(agent.id)
+    return activation.handle.agent === agent && activation.announced && activation.inbox.closing === undefined
   }
 
   /**
@@ -492,12 +505,12 @@ export class ContinuableActivationRegistry {
       lineage,
       settled: settled.promise,
     }
-    this.materializations.add(materialization)
+    this.materializations.set(inputs.childId, materialization)
     return this.materializeTracked(inputs, lineage, pool, releaseSlot).catch((error: unknown) => {
       releaseSlot()
       throw error
     }).finally(() => {
-      this.materializations.delete(materialization)
+      this.materializations.delete(inputs.childId)
       settled.resolve()
     })
   }
@@ -594,6 +607,7 @@ export class ContinuableActivationRegistry {
   /** Return the teardown that closed continuable admission for this agent's lineage. */
   private closingTeardownFor(agent: Agent): Agent | 'manager' | undefined {
     if (this.draining) return 'manager'
+    if (this.closingScopes.size === 0) return undefined
     const lineage = this.liveLineage(agent)
     for (const [root, members] of this.closingScopes) {
       if (members.has(agent) || lineage.includes(root)) return root

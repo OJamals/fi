@@ -8,6 +8,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, stat } from 'node:fs/promises'
 import { Context, Service } from '@deepseek-ai/cordis'
+import z from '@deepseek-ai/schemastery'
 import type { SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import type { DomainGlobal, KvTable } from '@deepseek-ai/dsh-storage-domain'
@@ -148,10 +149,45 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
+/** Workspace registry settings. */
+export interface Config {
+  /** Maximum concurrent directory resolutions per header index pass. Defaults to 4. */
+  readonly indexConcurrency?: number
+}
+
 interface BootstrapGroup {
   readonly path: string
   readonly headers: SessionHeader[]
   readonly newestAt: number
+}
+
+/** How a header's cwd enters the header index. */
+type SessionCwd =
+  | { readonly status: 'directory'; readonly path: string }
+  | { readonly status: 'invalid'; readonly reason: string; readonly missing: boolean }
+
+/** The index entry of a header without a cwd. */
+const NO_CWD: SessionCwd = { status: 'invalid', reason: 'header has no cwd', missing: false }
+
+/**
+ * Canonicalize one Session cwd. A missing absolute path preserves
+ * existing membership. All other failures remove that candidate.
+ */
+async function resolveSessionCwd(cwd: string): Promise<SessionCwd> {
+  try {
+    const path = await realpathNormalize(cwd)
+    if (!(await stat(path)).isDirectory()) {
+      return { status: 'invalid', reason: `cwd '${cwd}' is not a directory`, missing: false }
+    }
+    return { status: 'directory', path }
+  } catch (error) {
+    return {
+      status: 'invalid',
+      reason: `cwd '${cwd}' does not resolve`,
+      missing: fullyQualifiedWorkspacePath(cwd)
+        && error instanceof Error && 'code' in error && error.code === 'ENOENT',
+    }
+  }
 }
 
 const sameIds = (left: readonly WorkspaceId[], right: readonly WorkspaceId[]): boolean =>
@@ -170,6 +206,11 @@ const compareHeaders = (left: SessionHeader, right: SessionHeader): number =>
 export class WorkspaceRegistry extends Service {
   static inject = ['storageDomain', 'sessionPersistence']
 
+  static Config: z<Config, Required<Config>> = z.object({
+    indexConcurrency: z.natural().min(1).default(4),
+  })
+
+  private readonly indexConcurrency: number
   private table?: KvTable<WorkspaceId, WorkspaceRecord>
   private global?: DomainGlobal<WorkspaceDomainState>
   private state?: WorkspaceDomainState
@@ -191,8 +232,9 @@ export class WorkspaceRegistry extends Service {
     },
   }
 
-  constructor(ctx: Context) {
+  constructor(ctx: Context, config: Config = {}) {
     super(ctx, 'workspaceRegistry')
+    this.indexConcurrency = WorkspaceRegistry.Config(config).indexConcurrency
   }
 
   /** Open the domain, finish bootstrap when required, and rebuild the ordered cache. */
@@ -800,33 +842,33 @@ export class WorkspaceRegistry extends Service {
     await this.indexHeaders(headers)
   }
 
+  /** Resolve each distinct cwd once per pass, then apply headers in order. */
   private async indexHeaders(headers: readonly SessionHeader[]): Promise<void> {
-    for (const header of headers) await this.indexHeader(header)
+    const paths = new Map<string, SessionCwd>()
+    for (const { cwd } of headers) {
+      if (cwd !== undefined) paths.set(cwd, NO_CWD)
+    }
+    const pending = paths.keys()
+    const resolveNext = async () => {
+      for (const cwd of pending) paths.set(cwd, await resolveSessionCwd(cwd))
+    }
+    await Promise.all(Array.from({ length: Math.min(paths.size, this.indexConcurrency) }, resolveNext))
+    for (const header of headers) {
+      this.indexHeader(header, header.cwd === undefined ? NO_CWD : paths.get(header.cwd) as SessionCwd)
+    }
   }
 
-  private async indexHeader(header: SessionHeader): Promise<void> {
+  private indexHeader(header: SessionHeader, cwd: SessionCwd): void {
     this.headers.set(header.id, header)
     this.sessionPaths.delete(header.id)
     this.missingSessionPaths.delete(header.id)
-    if (header.cwd === undefined) {
-      this.invalidSessionPaths.set(header.id, 'header has no cwd')
+    if (cwd.status === 'directory') {
+      this.sessionPaths.set(header.id, cwd.path)
+      this.invalidSessionPaths.delete(header.id)
       return
     }
-    try {
-      const path = await realpathNormalize(header.cwd)
-      if (!(await stat(path)).isDirectory()) {
-        this.invalidSessionPaths.set(header.id, `cwd '${header.cwd}' is not a directory`)
-        return
-      }
-      this.sessionPaths.set(header.id, path)
-      this.invalidSessionPaths.delete(header.id)
-    } catch (error) {
-      if (fullyQualifiedWorkspacePath(header.cwd)
-        && error instanceof Error && 'code' in error && error.code === 'ENOENT') {
-        this.missingSessionPaths.add(header.id)
-      }
-      this.invalidSessionPaths.set(header.id, `cwd '${header.cwd}' does not resolve`)
-    }
+    if (cwd.missing) this.missingSessionPaths.add(header.id)
+    this.invalidSessionPaths.set(header.id, cwd.reason)
   }
 
   /** Every stored session's header, projected from the persistence snapshot listing. */

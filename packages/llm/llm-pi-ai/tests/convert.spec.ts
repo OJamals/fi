@@ -711,6 +711,7 @@ describe('toPiContext', () => {
     ['non-string response id', { ...validReplay, response: { ...validResponse, responseId: 1 } }, 'responseId must be a string'],
     ['non-string provider thinking level', { ...validReplay, response: { ...validResponse, providerThinkingLevel: 1 } }, 'providerThinkingLevel must be a string'],
     ['null provider thinking level', { ...validReplay, response: { ...validResponse, providerThinkingLevel: null } }, 'providerThinkingLevel must be a string'],
+    ['non-string prefix digest', { ...validReplay, response: { ...validResponse, prefixDigest: 1 } }, 'prefixDigest must be a string'],
     ['missing blocks', { response: validResponse }, 'blocks must be an array'],
     ['non-array blocks', { ...validReplay, blocks: 'text' }, 'blocks must be an array'],
     ['number block', { ...validReplay, blocks: [1] }, 'block 0 must be an object'],
@@ -853,6 +854,30 @@ describe('toStreamChunks', () => {
     ])
   })
 
+  it('uses each call’s current identity when a provider reports ids after the first delta', async () => {
+    const initial = assistant({ content: [
+      { type: 'toolCall', id: '', name: '', arguments: {} },
+      { type: 'toolCall', id: 'second', name: 'read', arguments: {} },
+    ] })
+    const identified = assistant({ content: [
+      { type: 'toolCall', id: 'first', name: 'search', arguments: {} },
+      ...initial.content.slice(1),
+    ] })
+    const chunks = await collect(toStreamChunks(feed(
+      { type: 'toolcall_start', contentIndex: 0, partial: initial },
+      { type: 'toolcall_delta', contentIndex: 0, delta: '{', partial: initial },
+      { type: 'toolcall_start', contentIndex: 1, partial: initial },
+      { type: 'toolcall_delta', contentIndex: 1, delta: '{}', partial: initial },
+      { type: 'toolcall_delta', contentIndex: 0, delta: '}', partial: identified },
+      { type: 'done', reason: 'toolUse', message: identified },
+    )))
+    expect(chunks.filter(chunk => chunk.type === 'tool-call-delta')).toEqual([
+      { type: 'tool-call-delta', index: 0, id: '', argumentsDelta: '{' },
+      { type: 'tool-call-delta', index: 1, id: 'second', name: 'read', argumentsDelta: '{}' },
+      { type: 'tool-call-delta', index: 0, id: 'first', name: 'search', argumentsDelta: '}' },
+    ])
+  })
+
   it('tolerates toolcall_start with a missing partial entry', async () => {
     const chunks = await collect(toStreamChunks(feed(
       { type: 'toolcall_start', contentIndex: 0, partial: assistant() },
@@ -974,6 +999,147 @@ describe('mapStopReason / mapUsage', () => {
       stopReason: 'error',
       errorMessage: 'vector length limit exceeded',
     }))).toMatchObject({ kind: 'error', failure: { code: 'PI_AI_ERROR' } })
+  })
+
+  it.each([
+    // The gateway body as the Anthropic SDK renders it: the gateway's own 500 leads.
+    ['a gateway 500 relaying an upstream 401', '500 {"error":{"origin":"upstream","message":"upstream returned an error response: User not found.","type":"upstream_error","code":"upstream_response_error","upstream":{"provider":"custom","status":401,"body":{"error":{"type":"<nil>","message":"User not found."},"type":"error"}}}}', 'SERVER'],
+    ['a gateway error wrapping a 401', 'gateway API error (500): upstream status 401', 'SERVER'],
+    ['an HTTP error wrapping a rate limit', 'HTTP 400: upstream status 429 rate limit', 'INVALID_REQUEST'],
+    ['a 502 quoting a non-retryable 400', '502 {"error":{"message":"upstream status 400"}}', 'SERVER'],
+    ['a 400 quoting a retryable 429', '400 {"error":{"message":"upstream returned 429 Too Many Requests"}}', 'INVALID_REQUEST'],
+    ['a 404 quoting a 403', '404 {"error":{"message":"upstream status 403"}}', 'PI_AI_ERROR'],
+    ['a leading 401', '401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}', 'AUTH'],
+    ['a leading 429', '429 Too Many Requests: slow down', 'RATE_LIMIT'],
+  ] as const)('classifies %s by its leading response status', (_label, errorMessage, code) => {
+    expect(mapStopReason(assistant({ stopReason: 'error', errorMessage })))
+      .toEqual({ kind: 'error', failure: { message: errorMessage, code } })
+  })
+
+  it.each([
+    ['upstream status 400', 'INVALID_REQUEST'],
+    ['upstream status 502', 'SERVER'],
+  ])('falls back to embedded status text without a reported response: %s', (errorMessage, code) => {
+    expect(mapStopReason(assistant({ stopReason: 'error', errorMessage })))
+      .toMatchObject({ kind: 'error', failure: { code } })
+  })
+
+  describe('with the last HTTP response pi-ai reported', () => {
+    const failure = (errorMessage: string, response: { status: number; headers?: Record<string, string> }) =>
+      mapStopReason(assistant({ stopReason: 'error', errorMessage }), undefined, { headers: {}, ...response })
+
+    it.each([
+      // `openai-responses` puts the status in the middle of the text, so the text alone reads the quoted 401.
+      ['an openai-responses 500 relaying an upstream 401', 'gateway API error (500): {"message":"upstream returned an error response: status 401"}', 500, 'SERVER'],
+      // Gemini renders the JSON body alone.
+      ['a Gemini 500 relaying an upstream 401', '{"error":{"message":"upstream status 401","code":500}}', 500, 'SERVER'],
+      ['a 429 the body does not name', '{"error":{"message":"slow down"}}', 429, 'RATE_LIMIT'],
+      ['a 403 quoting a 500', 'gateway API error (403): {"message":"upstream status 500"}', 403, 'AUTH'],
+      ['a 400 quoting a 429', '{"error":{"message":"upstream returned 429 Too Many Requests"}}', 400, 'INVALID_REQUEST'],
+      // pi-ai reads a text that names 413 as a context overflow; this body does not name it.
+      ['a 413 the body does not name', '{"error":{"message":"body rejected"}}', 413, 'INVALID_REQUEST'],
+      ['a 404 quoting a 403', 'gateway API error (404): {"message":"upstream status 403"}', 404, 'PI_AI_ERROR'],
+      ['a 429 whose body reports an exhausted quota', 'gateway API error (429): insufficient_quota', 429, 'QUOTA'],
+    ] as const)('classifies %s by the reported status', (_label, errorMessage, status, code) => {
+      expect(failure(errorMessage, { status })).toEqual({ kind: 'error', failure: { message: errorMessage, code, status } })
+    })
+
+    it.each([
+      ['retry-after-ms in milliseconds', { 'retry-after-ms': '1500', 'retry-after': '9' }, 1500],
+      ['retry-after in seconds', { 'retry-after': '7' }, 7000],
+      ['retry-after as an HTTP date', { 'retry-after': 'Thu, 01 Jan 2099 00:00:10 GMT' }, 10_000],
+      ['a non-positive retry-after-ms', { 'retry-after-ms': '0', 'retry-after': '7' }, undefined],
+      ['a retry-after in the past', { 'retry-after': 'Thu, 01 Jan 1970 00:00:00 GMT' }, undefined],
+      ['an unreadable retry-after', { 'retry-after': 'soon' }, undefined],
+      ['no retry header', {}, undefined],
+    ] as const)('reads %s as the provider retry delay', (_label, headers, providerRetryAfterMs) => {
+      vi.useFakeTimers({ now: Date.parse('Thu, 01 Jan 2099 00:00:00 GMT') })
+      try {
+        expect(failure('429 slow down', { status: 429, headers })).toEqual({
+          kind: 'error',
+          failure: {
+            message: '429 slow down',
+            code: 'RATE_LIMIT',
+            status: 429,
+            ...providerRetryAfterMs === undefined ? {} : { providerRetryAfterMs },
+          },
+        })
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it.each([
+      ['request-id', { 'request-id': 'req_anthropic', 'x-request-id': 'req_other' }, 'req_anthropic'],
+      ['x-request-id', { 'x-request-id': 'req_openai' }, 'req_openai'],
+      ['x-amzn-requestid under its documented capitalization', { 'x-amzn-RequestId': 'req_bedrock' }, 'req_bedrock'],
+      ['an empty request-id', { 'request-id': '' }, undefined],
+    ] as const)('reads %s as the request identifier', (_label, headers, requestId) => {
+      expect(failure('500 down', { status: 500, headers })).toEqual({
+        kind: 'error',
+        failure: { message: '500 down', code: 'SERVER', status: 500, ...requestId === undefined ? {} : { requestId } },
+      })
+    })
+
+    it('keeps only the request identifier of a successful response whose stream then failed', () => {
+      expect(failure('terminated: other side closed (UND_ERR_SOCKET)', {
+        status: 200,
+        headers: { 'x-request-id': 'req_ok', 'retry-after': '7' },
+      })).toEqual({
+        kind: 'error',
+        failure: { message: 'terminated: other side closed (UND_ERR_SOCKET)', code: 'TRANSPORT', requestId: 'req_ok' },
+      })
+    })
+
+    it.each([
+      ['a refused connection', 'Connection error.: connect ECONNREFUSED 127.0.0.1:9', 'TRANSPORT'],
+      ['an expired deadline', 'Request timed out.', 'TIMEOUT'],
+    ] as const)('reads %s after an earlier error response as the later failure', (_label, errorMessage, code) => {
+      // The Anthropic thread fallback resends after a 400; the resend then fails without a response.
+      expect(failure(errorMessage, { status: 400, headers: { 'request-id': 'req_first', 'retry-after': '7' } }))
+        .toEqual({ kind: 'error', failure: { message: errorMessage, code } })
+    })
+
+    it('classifies transport wording that names the reported status by that status', () => {
+      const errorMessage = '503 upstream connect error or disconnect/reset before headers. reset reason: connection termination'
+      expect(failure(errorMessage, { status: 503 }))
+        .toEqual({ kind: 'error', failure: { message: errorMessage, code: 'SERVER', status: 503 } })
+    })
+
+    it('adds the response facts to an overflow the provider rejected', () => {
+      const errorMessage = '413 {"error":{"message":"Request Entity Too Large"}}'
+      expect(failure(errorMessage, { status: 413, headers: { 'request-id': 'req_big' } })).toEqual({
+        kind: 'error',
+        failure: { message: errorMessage, code: CONTEXT_WINDOW_EXCEEDED_CODE, status: 413, requestId: 'req_big' },
+      })
+    })
+
+    it('adds nothing to an overflow detected from usage', () => {
+      const silent = assistant({ stopReason: 'stop', usage: usage(101, 0), content: [{ type: 'text', text: 'x' }] })
+      expect(mapStopReason(silent, 100, { status: 200, headers: { 'request-id': 'req_ok' } })).toEqual({
+        kind: 'error',
+        failure: {
+          message: 'pi-ai detected context overflow for model "deepseek-v4-flash"',
+          code: CONTEXT_WINDOW_EXCEEDED_CODE,
+        },
+      })
+    })
+
+    it('reads the response when the stream ends in an error event', async () => {
+      const error = assistant({ stopReason: 'error', errorMessage: 'gateway API error (500): quoted 401', usage: usage(1, 0) })
+      const chunks = await collect(toStreamChunks(
+        feed({ type: 'error', reason: 'error', error }),
+        undefined, undefined, undefined, undefined,
+        () => ({ status: 500, headers: { 'x-request-id': 'req_stream' } }),
+      ))
+      expect(chunks.at(-1)).toEqual({
+        type: 'finish',
+        reason: {
+          kind: 'error',
+          failure: { message: 'gateway API error (500): quoted 401', code: 'SERVER', status: 500, requestId: 'req_stream' },
+        },
+      })
+    })
   })
 
   it.each([

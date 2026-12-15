@@ -15,14 +15,15 @@
  * @module
  */
 
-import { Client, type Transport } from '@modelcontextprotocol/client'
+import { Client, SdkErrorCode, SdkHttpError, StreamableHTTPClientTransport, type Transport } from '@modelcontextprotocol/client'
 import type { Context } from '@deepseek-ai/cordis'
 import { assertNever, type JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { ServerContext } from './server-context.ts'
-import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
+import { deadline, MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { createTransport } from './transport.ts'
 import { syncTools } from './tools.ts'
-import type { ToolBridgeOptions, ToolDisposers } from './tools.ts'
+import { McpToolLoader } from './tool-loading.ts'
+import type { AdvertisedTool, ToolBridgeOptions, ToolDisposers } from './tools.ts'
 import type { Config } from './index.ts'
 
 /** Automatic reconnect policy for one MCP server connection. */
@@ -52,6 +53,8 @@ export const DEFAULT_MAX_INSTRUCTION_BYTES = 32_768
 // Keep one additional second for the process-close event that proves the old
 // generation is gone; timing out fails closed instead of overlapping children.
 const GENERATION_CLOSE_TIMEOUT_MS = 5_000
+const clientInfo = { name: 'dsh-mcp-client', version: '0.0.1' }
+const SESSION_REJECTION = /\b(?:(?:invalid|expired|unknown|missing) (?:mcp[- ])?session|session (?:expired|not found|not initialized))\b/i
 
 /** Fully resolved reconnect policy captured at plugin load. */
 export type ResolvedReconnectPolicy = Readonly<Required<ReconnectConfig>>
@@ -127,7 +130,14 @@ export interface ConnectionHandle extends ServerContext {
 export function startConnection(ctx: Context, config: Config, policy: ResolvedReconnectPolicy): ConnectionHandle {
   const label = `mcp-client(${config.serverName})`
   const incompleteDisposalMessage = `${label}: transport closure could not be confirmed during disposal — server shutdown may be incomplete`
+  const loader = config.toolLoading === 'on-demand'
+    ? new McpToolLoader(ctx, config.serverName, config.catalogDescriptionMaxLength ?? 160)
+    : undefined
+  let advertised = new Map<string, AdvertisedTool>()
+  const canRecover = config.transport === 'streamable-http' && policy.enabled
   const opts: ToolBridgeOptions = {
+    ...loader === undefined ? {} : { loader },
+    ...canRecover ? { recover, publish: (next: Map<string, AdvertisedTool>) => { advertised = next } } : {},
     registrationFailure: 'contain',
     serverName: config.serverName,
     toolCallTimeoutMs: config.toolCallTimeoutMs,
@@ -174,6 +184,39 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
     // The chain tail must survive a failed sync; the enqueuing caller owns reporting.
     syncChain = run.catch(() => {})
     return run
+  }
+
+  // Only a session-bound POST rejection permits one resend. Other in-flight
+  // requests can have side effects, so a transport error never qualifies.
+  let expired: WeakRef<Client> | undefined
+  async function recover(generation: Client, error: unknown, signal: AbortSignal): Promise<ReadonlyMap<string, AdvertisedTool>> {
+    if (!(error instanceof SdkHttpError) || error.code !== SdkErrorCode.ClientHttpNotImplemented
+      || !(error.status === 404 || (error.status === 400 && typeof error.data.text === 'string'
+        && SESSION_REJECTION.test(error.data.text)))) throw error
+    signal.throwIfAborted()
+    if (isCurrent(generation) && connectedAt !== undefined && generation.transport?.sessionId) {
+      expired = new WeakRef(generation)
+      const close = closeClient
+      client = undefined
+      closeClient = undefined
+      connectedAt = undefined
+      advertised.clear()
+      settling = (async () => {
+        if (await close?.() && !disposed) await connectGeneration(false)
+      })()
+    }
+    if (expired?.deref() !== generation) throw error
+    // Cancelling one caller must leave the shared reconnect available to the others.
+    const cancelled = Promise.withResolvers<never>()
+    const onAbort = (): void => { cancelled.reject(signal.reason) }
+    signal.addEventListener('abort', onAbort, { once: true })
+    try {
+      await Promise.race([settling, cancelled.promise])
+    } finally {
+      signal.removeEventListener('abort', onAbort)
+    }
+    if (disposed || connectedAt === undefined || expired.deref() !== generation) throw error
+    return advertised
   }
 
   /** One disconnect decision per generation: the isCurrent guard makes racing close/error signals idempotent. */
@@ -256,7 +299,7 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
    */
   async function connectGeneration(startup: boolean): Promise<void> {
     const generation = new Client(
-      { name: 'dsh-mcp-client', version: '0.0.1' },
+      clientInfo,
       {
         capabilities: {},
         versionNegotiation: { mode: 'auto' },
@@ -363,6 +406,7 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
   return {
     ready,
     instructions: () => serverInstructions,
+    ...loader === undefined ? {} : { catalog: loader.catalog.bind(loader) },
     resources: {
       async request(request, exec): Promise<JsonValue> {
         const generation = client
@@ -405,5 +449,49 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
       for (const dispose of disposers.values()) dispose()
       disposers = new Map()
     },
+  }
+}
+
+/**
+ * Check one explicitly selected server without registering tools, running them or retrying.
+ * Only a count or a fixed failure category may leave the Host.
+ * @param config - the same resolved settings used at agent creation.
+ * @param signal - cancellation of the owning Host registry.
+ * @returns the discovery result after closing the temporary client.
+ */
+export async function checkMcpServer(config: Config, signal: AbortSignal): Promise<number | 'access' | 'timeout' | 'failed'> {
+  signal.throwIfAborted()
+  using budget = deadline(signal, config.toolCallTimeoutMs, 'MCP_CHECK_TIMEOUT')
+  const client = new Client(clientInfo, { capabilities: {}, versionNegotiation: { mode: 'auto' } })
+  const options = { signal: budget.signal, timeout: config.toolCallTimeoutMs }
+  try {
+    const transport = createTransport(config, true)
+    try {
+      await client.connect(transport, options)
+      if (!client.getServerCapabilities()?.tools) return 0
+      const { tools } = await client.listTools(undefined, options)
+      return tools.length
+    } finally {
+      try {
+        if (transport instanceof StreamableHTTPClientTransport && transport.sessionId && !budget.signal.aborted) {
+          // The SDK's DELETE uses only the transport's own abort controller.
+          const stop = (): void => { void transport.close() }
+          budget.signal.addEventListener('abort', stop, { once: true })
+          try {
+            await transport.terminateSession()
+          } finally {
+            budget.signal.removeEventListener('abort', stop)
+          }
+        }
+      } finally {
+        if (client.transport) await client.close()
+        else await transport.close()
+      }
+    }
+  } catch (error) {
+    signal.throwIfAborted()
+    if (budget.signal.aborted) return 'timeout'
+    if (error instanceof SdkHttpError && (error.status === 401 || error.status === 403)) return 'access'
+    return 'failed'
   }
 }

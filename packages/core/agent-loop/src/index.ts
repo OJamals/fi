@@ -499,11 +499,7 @@ export class AgentLoop extends Service implements AgentFactory {
     }
     const loopCtx = this.runtime.ctx
 
-    // Deactivation fuses three owners, each with its own reason: the caller's
-    // cancellation signal, the owner fiber's unload, and factory teardown.
-    // It is registered BEFORE any resource exists, over mutable slots, so an
-    // unload arriving while the scope is still minting finds a working
-    // disposer instead of a leak.
+    // The caller can abort creation. After publication only teardown ends the lifetime.
     const abort = new AbortController()
     const onCallerAbort = (): void => {
       abort.abort(callerSignal?.reason instanceof Error
@@ -514,6 +510,7 @@ export class AgentLoop extends Service implements AgentFactory {
     callerSignal?.addEventListener('abort', onCallerAbort, { once: true })
     this.ownership.signal.addEventListener('abort', onFactoryTeardown, { once: true })
 
+    let ready = false
     let machine: ReactLoopAgent | undefined
     let detachSession: (() => void) | undefined
     let detachAgent: (() => void) | undefined
@@ -541,9 +538,16 @@ export class AgentLoop extends Service implements AgentFactory {
         if (machine === undefined) await machineReady.promise
         /* v8 ignore next -- setup failure untracks this disposer before resolving without a machine. */
         if (machine !== undefined) {
-          machine.cancel({ kind: 'disposed' })
-          await machine.whenIdle()
-          await machine.scope.dispose()
+          try {
+            machine.cancel({ kind: 'disposed' }, { keepInbox: !ready })
+          } catch (error: unknown) {
+            failures.push(error)
+          }
+          try {
+            await machine.whenIdle()
+          } finally {
+            await machine.scope.dispose()
+          }
         }
       } catch (error: unknown) {
         failures.push(error)
@@ -573,7 +577,7 @@ export class AgentLoop extends Service implements AgentFactory {
     let unfollowOwner: () => Promise<void> | void
     try {
       unfollowOwner = ownerCtx.effect(function* () {
-        machine = new ReactLoopAgent(loopCtx, id, options, session)
+        machine = new ReactLoopAgent(loopCtx, id, options, session, abort.signal)
         machineReady.resolve()
         yield machine.scope.rawDispose
         yield () => {
@@ -621,8 +625,12 @@ export class AgentLoop extends Service implements AgentFactory {
             detachAgent = loopCtx.agents.enter(agent, parentAgent)
             agent.ctx.sessions.announce(session)
             assertLive()
+            if (source === 'resume') agent.inbox.restoreInterrupted()
+            assertLive()
             await loopCtx.agents.announce(agent, source, abort.signal)
             assertLive()
+            ready = true
+            callerSignal?.removeEventListener('abort', onCallerAbort)
             return { agent, dispose }
           } finally {
             publication.resolve()

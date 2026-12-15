@@ -296,6 +296,13 @@ async list(scope: ManagedPluginScope, resolver: WorkspacePathResolver): Promise<
  */
 async resolveForWorkspace(cwd: string | undefined): Promise<readonly ResolvedManagedPlugin[]>
 
+/**
+ * Read or change the global integrations selected in Plugins.
+ * @param request - user action with the last observed revision on every write.
+ * @returns the committed global settings without environment or header values.
+ */
+async integrations(request: IntegrationRequest): Promise<IntegrationSettings>
+
 /** Import one existing local plugin root after a bounded compatibility scan.
  * @param scope - global or workspace document plane.
  * @param path - existing local plugin directory.

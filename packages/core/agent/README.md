@@ -88,6 +88,10 @@ The package is built on one separation: the public `Agent` surface and registry 
 
 `Agent.inbox` exposes only the structural `Inbox` interface and the projection vocabulary stays in this package. dsh-agent-loop owns the package-internal `ReactLoopInbox` and the standard `inbox` projection; constructing its concrete inbox ensures that the projection registry owns one registration for the durable `agent/inbox/spliced` fold. The registry remains the sole owner of the live `{ 'next-turn', 'next-step' }` state. Reconstruction rejects unsafe or out-of-range splice coordinates and duplicate `MessageId` values across both pending lists and reports the offending event seq.
 
+Before delivering work across chats, call `ctx.agents.isReady(agent)`. It accepts the exact registered instance after creation listeners succeed and before factory teardown starts.
+
+`installModelSelection` captures the selection on each prompt assembly. The `agent/pre-step` and `agent/request` listeners share the captured route and optional `requestOptions` across retries. An empty options object clears previous temperature and output limits. Concurrent previews use their own selection. Calling `cancel` still aborts active work if clearing the inbox throws.
+
 `Inbox` exposes pending `nextTurn` and `nextStep` messages and mutates them through `append`, `prepend`, `replace`, `remove`, `clear`, and `splice`. Ordinary removals and `clear()` are durable cancellations. At a step boundary, the loop's internal implementation claims pending input through pure deletion splices. Live notifications are deliberately per-message and minimal: `agent/inbox/inserted { message }`, `agent/inbox/claimed { message, turn }`, and `agent/inbox/discarded { message }`.
 
 ### Source map

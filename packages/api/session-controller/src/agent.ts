@@ -328,8 +328,29 @@ export class ApiSessionAgentController {
       assembled: undefined,
     }
     installModelSelection(agent.ctx, selection)
+    this.installChatOptions(agent)
     this.selections.set(agent, selection)
     return selection
+  }
+
+  private installChatOptions(agent: Agent): void {
+    agent.ctx.on('system-prompt/assemble', async (_assembly, _context, next) => {
+      const options = this.ctx.sessionProjections.stateOf(agent.session, 'modelSelection')?.options
+      const assembled = await next()
+      if (options === undefined || assembled.modelSelection === undefined) return assembled
+      const maxTokens = options.maxTokens ?? agent.options.maxTokens
+      const requestOptions = Object.freeze({
+        ...options.temperature === undefined ? {} : { temperature: options.temperature },
+        ...maxTokens === undefined ? {} : { maxTokens },
+      })
+      return {
+        ...assembled,
+        modelSelection: Object.freeze({ ...assembled.modelSelection, requestOptions }),
+        sections: options.instructions === undefined ? assembled.sections : [...assembled.sections, {
+          name: 'chat-instructions', interpolate: false, text: options.instructions,
+        }],
+      }
+    }, { prepend: true })
   }
 
   /**

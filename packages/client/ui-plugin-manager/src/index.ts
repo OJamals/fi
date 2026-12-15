@@ -1,5 +1,11 @@
 /** Host registry-response probing for the plugin installation dialog. */
 
+import { release } from 'node:os'
+import type {} from '@deepseek-ai/dsh-config-editor'
+import type {} from '@deepseek-ai/dsh-cua'
+import type { ComputerUseRequest, ComputerUseSettings } from '@deepseek-ai/dsh-cua/access-types'
+import type {} from '@deepseek-ai/dsh-plugin-compat'
+import type { IntegrationRequest, IntegrationSettings } from '@deepseek-ai/dsh-plugin-compat/types'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
@@ -54,6 +60,58 @@ export default class PluginRegistryProbe extends TypertRemoteService {
     if (this.cached !== undefined && this.cached.expiresAt > Date.now()) return this.cached.registry
     this.pending ??= this.probe().finally(() => { this.pending = undefined })
     return this.pending
+  }
+
+  /**
+   * Read or change the user's MCP and local plugin choices on hosts with the registry enabled.
+   * @param request - one explicitly submitted management action.
+   * @returns a redacted snapshot, or null when this profile disables the registry.
+   */
+  @Remote
+  async integrations(request: IntegrationRequest): Promise<IntegrationSettings | null> {
+    const registry = this.ctx.get('pluginCompat')
+    return registry ? registry.integrations(request) : null
+  }
+
+  /**
+   * Manage the active profile's native provider and its saved application decisions.
+   * @param request Explicit settings action. Only a permission request can prompt the operating system.
+   * @returns Current controls, or null for an unsupported host or a profile without an editable provider.
+   */
+  @Remote
+  async computerUse(request: ComputerUseRequest): Promise<ComputerUseSettings | null> {
+    if (process.platform !== 'darwin' && process.platform !== 'win32'
+      && !(process.platform === 'linux' && /microsoft/i.test(release()))) return null
+    const editor = this.ctx.get('configEditor')
+    const entry = editor?.entries().find(item => item.options.id === 'cua' && item.options.name === '@deepseek-ai/dsh-cua')
+    if (!editor || !entry) return null
+    if (request.action === 'enable' || request.action === 'systemInput') {
+      if (typeof request.enabled !== 'boolean') throw new Error('Invalid Computer Use setting')
+      await editor.edit(entry, config => request.action === 'enable'
+        ? { ...config, enabled: request.enabled }
+        : { ...config, blockSystemInput: !request.enabled })
+    }
+    const current = editor.entries().find(item => item.options.id === 'cua')
+    const config = current?.options.config as Record<string, unknown> | undefined
+    const state: ComputerUseSettings = { enabled: config?.enabled === true, systemInput: config?.blockSystemInput === false }
+    if (!state.enabled) return state
+    const access = this.ctx.get('cuaAccess')
+    if (!access) return state
+    if (request.action === 'revoke') await access.revoke(request.id)
+    if (request.action === 'askAgain') await access.retryApproval(request.id)
+    const status = request.action === 'request'
+      ? access.requestPermission(request.permission, request.locale)
+      : access.systemStatus()
+    const [system, apps] = await Promise.allSettled([status, access.applications()])
+    if (apps.status === 'fulfilled') state.applications = apps.value
+    else state.failure = String(apps.reason)
+    if (system.status === 'fulfilled') {
+      const value = system.value
+      state.permissions = value.platform === 'darwin'
+        ? { accessibility: value.accessibility, screenRecording: value.screenRecording }
+        : { captureAvailable: value.captureAvailable }
+    } else state.failure = String(system.reason)
+    return state
   }
 
   private async probe(): Promise<string | null> {

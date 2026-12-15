@@ -8,7 +8,8 @@ type DeepReadonly<T> = T extends readonly unknown[]
     ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
     : T
 
-const PROVIDER_SETTINGS: DeepReadonly<typeof PROVIDER_SETTINGS_JSON> = PROVIDER_SETTINGS_JSON
+/** Shared read-only snapshot for the package's request transports. */
+export const PROVIDER_SETTINGS: DeepReadonly<typeof PROVIDER_SETTINGS_JSON> = PROVIDER_SETTINGS_JSON
 
 /** Canonical metadata record names shared with auth2api. */
 export type ProviderSettingsId = keyof typeof PROVIDER_SETTINGS

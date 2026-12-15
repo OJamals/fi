@@ -3,6 +3,8 @@ import type { AssistantMessageEvent, Model } from '@earendil-works/pi-ai'
 import { stream as streamCompletions } from '@earendil-works/pi-ai/api/openai-completions'
 import { stream as streamResponses } from '@earendil-works/pi-ai/api/openai-responses'
 import { normalizeContext } from '@earendil-works/pi-ai/utils/transcript'
+import type { StreamChunk } from '@deepseek-ai/dsh-llm'
+import { toStreamChunks } from '../src/stream.ts'
 import { closeMockServers, mockServer } from './mock-server.ts'
 
 afterEach(closeMockServers)
@@ -19,27 +21,26 @@ function model<A extends 'openai-completions' | 'openai-responses'>(api: A, base
   }
 }
 
-/** The arguments each `toolcall_delta` partial carries, and the finalized arguments. */
-async function collect(events: AsyncIterable<AssistantMessageEvent>): Promise<{ partials: unknown[]; final: unknown }> {
-  const partials: unknown[] = []
+/** Collect the delta strings consumed by fi and the finalized SDK arguments. */
+async function collect(events: AsyncIterable<AssistantMessageEvent>): Promise<{ deltas: string[]; final: unknown }> {
+  const deltas: string[] = []
   let final: unknown
   for await (const event of events) {
     if (event.type === 'toolcall_delta' && event.delta.length > 0) {
-      const block = event.partial.content[event.contentIndex]
-      partials.push(block?.type === 'toolCall' ? block.arguments : undefined)
+      deltas.push(event.delta)
     } else if (event.type === 'toolcall_end') {
       final = event.toolCall.arguments
     } else if (event.type === 'error') {
       throw new Error(event.error.errorMessage)
     }
   }
-  return { partials, final }
+  return { deltas, final }
 }
 
 const context = normalizeContext({ messages: [{ role: 'user' as const, content: 'hi', timestamp: 0 }] })
 
-describe('streamed tool-call arguments (patched pi-ai)', () => {
-  it('openai-completions parses arguments once, at the end of the call', async () => {
+describe('incremental tool-call arguments', () => {
+  it('openai-completions delivers each fragment and the complete call', async () => {
     const server = await mockServer([{ events: [
       JSON.stringify({ choices: [{
         delta: {
@@ -55,13 +56,12 @@ describe('streamed tool-call arguments (patched pi-ai)', () => {
       '[DONE]',
     ] }])
     const events = streamCompletions(model('openai-completions', server.url), context, { apiKey: 'test-key' })
-    const { partials, final } = await collect(events)
-    expect(partials).toHaveLength(fragments.length)
-    expect(partials.every(partial => JSON.stringify(partial) === '{}')).toBe(true)
+    const { deltas, final } = await collect(events)
+    expect(deltas).toEqual(fragments)
     expect(final).toEqual(args)
   })
 
-  it('openai-responses parses arguments once, at the end of the call', async () => {
+  it('openai-responses delivers each fragment and the complete call', async () => {
     const item = { type: 'function_call', call_id: 'call_1', id: 'fc_1', name: 'write' }
     const server = await mockServer([{ events: [
       '{"type":"response.created","response":{"id":"resp_1"}}',
@@ -74,9 +74,34 @@ describe('streamed tool-call arguments (patched pi-ai)', () => {
       } }),
     ] }])
     const events = streamResponses(model('openai-responses', server.url), context, { apiKey: 'test-key' })
-    const { partials, final } = await collect(events)
-    expect(partials).toHaveLength(fragments.length)
-    expect(partials.every(partial => JSON.stringify(partial) === '{}')).toBe(true)
+    const { deltas, final } = await collect(events)
+    expect(deltas).toEqual(fragments)
     expect(final).toEqual(args)
   })
+})
+
+it.each(['tool_calls', 'length'])('discards a malformed tool call ending with %s', async (finish) => {
+  const server = await mockServer([{ events: [
+    JSON.stringify({ choices: [{ index: 0, delta: {
+      role: 'assistant',
+      tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: 'write', arguments: '["private"]' } }],
+    }, finish_reason: null }] }),
+    JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: finish }], usage: { prompt_tokens: 3, completion_tokens: 2 } }),
+    '[DONE]',
+  ] }])
+  const events = streamCompletions(model('openai-completions', server.url), context, { apiKey: 'test-key' })
+  const received: StreamChunk[] = []
+  const consume = async () => {
+    for await (const chunk of toStreamChunks(events)) received.push(chunk)
+  }
+  if (finish === 'length') {
+    await consume()
+    expect(received.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'max-tokens' } })
+  } else {
+    await expect(consume()).rejects.toMatchObject({
+      code: 'INVALID_TOOL_ARGUMENTS', message: 'Tool call "write" returned invalid JSON arguments.',
+    })
+    expect(received.at(-1)).toMatchObject({ type: 'usage', usage: { totalTokens: 5 } })
+  }
+  expect(received.some(chunk => chunk.type === 'block-end')).toBe(false)
 })

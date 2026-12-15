@@ -390,6 +390,30 @@ describe('pi-ai request context conversion', () => {
     expect(readImageRequest).toHaveBeenCalledTimes(1)
   })
 
+  it('fails with the count to offload when retained occurrences exceed the image-count bound', async () => {
+    const sized: ImageAttachmentRef = { ...ref, bytes: 3 }
+    const images = (count: number, offloaded = 0): Message[] => Array.from({ length: count }, (_, index) => (
+      user([{ type: 'image', attachment: sized, ...index < offloaded ? { offloaded: true } : {} }])
+    ))
+
+    const read = vi.fn()
+    await expect(toPiContext(request(images(5)), imageContext(projectionStore(read), { maxRequestImages: 3 })))
+      .rejects.toMatchObject({ code: 'IMAGE_OFFLOAD_REQUIRED', failure: { offloadImages: 2 } })
+    expect(read).not.toHaveBeenCalled()
+    await expect(toPiContext(request(images(5)), imageContext(attachments, { maxRequestImages: 4, imageOffloadCountQuantum: 3 })))
+      .rejects.toMatchObject({ code: 'IMAGE_OFFLOAD_REQUIRED', failure: { offloadImages: 3 } })
+    const fitted = await toPiContext(request(images(5, 2)), imageContext(attachments, { maxRequestImages: 3 }))
+    expect(JSON.stringify(fitted.messages).match(/"type":"image"/g)).toHaveLength(3)
+  })
+
+  it('limits each edge before requesting image bytes and encodes only the returned view', async () => {
+    const sized = { ...ref, width: 4000, height: 800 }
+    const read = vi.fn((value: ImageAttachmentRef) => Promise.resolve(requestImage(value, Uint8Array.of(2, 1, 3).subarray(1, 2))))
+    const context = await toPiContext(request([user([{ type: 'image', attachment: sized }])]), imageContext(projectionStore(read)))
+    expect(read).toHaveBeenCalledWith(sized, { width: 2000, height: 400, maxBytes: 1024 * 1024 }, undefined)
+    expect(JSON.stringify(context.messages)).toContain('AQ==')
+  })
+
   it('renders an offloaded occurrence with independently resolved access', async () => {
     const sized: ImageAttachmentRef = { ...ref, bytes: 3 }
     const access = { readonlyPath: '/tmp/dsh-normalized-image' }

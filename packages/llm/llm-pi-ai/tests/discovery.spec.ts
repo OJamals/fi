@@ -3,19 +3,21 @@ import { createServer } from 'node:http'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import LlmRuntime, { userAgent } from '@deepseek-ai/dsh-llm'
 import * as LlmPiAi from '@deepseek-ai/dsh-llm-pi-ai'
 import { getBuiltinModels } from '@earendil-works/pi-ai/providers/all'
 import { discoverModels } from '../src/discovery.ts'
+import { resolveProfiles } from '../src/config.ts'
+import { memoryAuth } from './auth-double.ts'
 
 const servers: Server[] = []
 /** Credential variables a test set, cleared so the next one starts unset. */
 const touchedEnv: string[] = []
 
 afterEach(async () => {
-  // A no-op when the test never stubbed `fetch`; only 'probe key format'
-  // below installs one.
   vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
   for (const name of touchedEnv.splice(0)) Reflect.deleteProperty(process.env, name)
   await Promise.all(servers.splice(0).map(server => new Promise(resolve => server.close(resolve))))
 })
@@ -548,10 +550,10 @@ const RECORDED_LISTINGS = [
     file: 'openrouter-2026-09-02.json',
     api: 'openai-completions',
     models: [
-      { id: 'anthropic/claude-fable-5.1', name: 'Anthropic: Claude Fable 5.1', contextWindow: 1_000_000, maxTokens: 128_000 },
+      { id: 'anthropic/claude-fable-5.1', name: 'Anthropic: Claude Fable 5.1', contextWindow: 1_000_000, maxTokens: 128_000, inputModalities: ['text', 'image'] },
       // The router's own aggregate route reports no completion cap.
-      { id: 'openrouter/auto-beta', name: 'Auto Router (Beta)', contextWindow: 2_000_000 },
-      { id: 'deepseek/deepseek-v4-flash', name: 'DeepSeek: DeepSeek V4 Flash 0423', contextWindow: 1_048_576, maxTokens: 384_000 },
+      { id: 'openrouter/auto-beta', name: 'Auto Router (Beta)', contextWindow: 2_000_000, inputModalities: ['text', 'image'] },
+      { id: 'deepseek/deepseek-v4-flash', name: 'DeepSeek: DeepSeek V4 Flash 0423', contextWindow: 1_048_576, maxTokens: 384_000, inputModalities: ['text'] },
     ],
   },
   {
@@ -559,9 +561,9 @@ const RECORDED_LISTINGS = [
     file: 'models-dev-anthropic-2026-09-02.json',
     api: 'openai-completions',
     models: [
-      { id: 'claude-opus-4-7', name: 'Claude Opus 4.7', contextWindow: 1_000_000, maxTokens: 128_000 },
-      { id: 'claude-fable-5-1', name: 'Claude Fable 5.1', contextWindow: 1_000_000, maxTokens: 128_000 },
-      { id: 'claude-haiku-4-5', name: 'Claude Haiku 4.5 (latest)', contextWindow: 200_000, maxTokens: 64_000 },
+      { id: 'claude-opus-4-7', name: 'Claude Opus 4.7', contextWindow: 1_000_000, maxTokens: 128_000, inputModalities: ['text', 'image'] },
+      { id: 'claude-fable-5-1', name: 'Claude Fable 5.1', contextWindow: 1_000_000, maxTokens: 128_000, inputModalities: ['text', 'image'] },
+      { id: 'claude-haiku-4-5', name: 'Claude Haiku 4.5 (latest)', contextWindow: 200_000, maxTokens: 64_000, inputModalities: ['text', 'image'] },
     ],
   },
   {
@@ -592,4 +594,102 @@ describe('recorded provider listings', () => {
 
     await expect(ctx.llm.discoverModels('llm-pi-ai', { baseURL: server.url, api })).resolves.toEqual(models)
   })
+})
+
+it('refreshes eligible gateways, preserves pins and retains the last successful catalog on failure', async () => {
+  const ctx = new Context()
+  const changed = vi.fn()
+  const fetcher = vi.fn<typeof fetch>().mockImplementation(() => Promise.resolve(Response.json({ data: [
+    { id: 'configured', name: 'Overwritten' }, { id: 'added', context_length: 65536, input_modalities: ['text', 'image'] },
+    { id: 'added', name: 'Duplicate' }, { id: 'text-embedding-3' },
+  ] })))
+  vi.stubGlobal('fetch', fetcher)
+  try {
+    await ctx.plugin(LlmRuntime)
+    const route = { api: 'openai-completions', baseURL: 'https://example.test/v1', models: [{ id: 'configured', name: 'Saved' }] }
+    await ctx.plugin(LlmPiAi, { providers: { saved: { ...route, autoDiscover: true }, pinned: route } })
+    const refresh = () => ctx.parallel('llm/refresh-models', new AbortController().signal, changed)
+    await refresh()
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    expect(fetcher).toHaveBeenCalledWith('https://example.test/v1/models', expect.objectContaining({ redirect: 'error' }))
+    expect((await ctx.llm.listModels('saved')).map(m => m.name)).toEqual(['Saved', 'added'])
+    expect(await ctx.llm.resolveModelInfo('saved', 'added')).toMatchObject({
+      context: { contextWindow: 65536 }, inputModalities: ['text', 'image'],
+    })
+    await refresh()
+    fetcher.mockRejectedValueOnce(new Error('offline'))
+    await refresh()
+    expect(changed).toHaveBeenCalledTimes(1)
+    expect((await ctx.llm.listModels('saved')).map(m => m.id)).toEqual(['configured', 'added'])
+    fetcher.mockResolvedValueOnce(Response.json({ data: [] }))
+    await refresh()
+    expect((await ctx.llm.listModels('saved')).map(m => m.id)).toEqual(['configured'])
+  } finally { await ctx.fiber.dispose() }
+})
+
+it('discards staged listings when the host cancels a multi-route refresh', async () => {
+  const ctx = new Context()
+  const changed = vi.fn()
+  const abort = new AbortController()
+  const delayed = Promise.withResolvers<Response>()
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ data: [{ id: 'stale' }] }))
+    .mockReturnValueOnce(delayed.promise))
+  try {
+    await ctx.plugin(LlmRuntime)
+    const route = { api: 'openai-responses', autoDiscover: true, baseURL: 'https://gateway.test/v1', models: [{ id: 'saved' }] }
+    await ctx.plugin(LlmPiAi, { providers: { quick: route, pending: route } })
+    const refreshing = ctx.parallel('llm/refresh-models', abort.signal, changed)
+    // Drain the immediately resolved route's fetch and in-memory body reads before cancelling the pending one.
+    await new Promise<void>(resolve => setImmediate(resolve))
+    abort.abort()
+    delayed.resolve(Response.json({ data: [] }))
+    await refreshing
+    expect(changed).not.toHaveBeenCalled()
+    expect((await ctx.llm.listModels('quick')).map(model => model.id)).toEqual(['saved'])
+  } finally { await ctx.fiber.dispose() }
+})
+
+it('releases a rejected listing response without reading its error body', async () => {
+  const cancel = vi.fn()
+  vi.stubGlobal('fetch', () => Promise.resolve(new Response(new ReadableStream({ cancel }), { status: 503 })))
+  await expect(discoverModels({ baseURL: 'https://gateway.test' })).rejects.toMatchObject({ code: 'DISCOVERY_FAILED' })
+  expect(cancel).toHaveBeenCalledOnce()
+})
+
+it('refreshes unrestricted API routes by default and forgets only a changed key’s models', async () => {
+  vi.stubEnv('FIXTURE_MODEL_KEY', 'fixture')
+  const fetcher = vi.fn<typeof fetch>(() => Promise.resolve(Response.json({ data: [{ id: 'new-release' }] })))
+  vi.stubGlobal('fetch', fetcher)
+  const ctx = new Context()
+  try {
+    await ctx.plugin(LlmRuntime)
+    const route = { apiKeyEnv: 'FIXTURE_MODEL_KEY', baseURL: 'https://gateway.test/v1', defaultInput: ['text', 'image'] } satisfies LlmPiAi.PiAiProviderProfile
+    await ctx.plugin(LlmPiAi, { providers: { deepseek: route, openai: { ...route, autoDiscover: false } } })
+    ctx.emit('credentials/reference-updated', credentialRef('FIXTURE_MODEL_KEY'))
+    await ctx.parallel('llm/refresh-models', new AbortController().signal, vi.fn())
+    expect(fetcher).toHaveBeenCalledOnce()
+    expect(await ctx.llm.resolveModelInfo('deepseek', 'new-release')).toMatchObject({ inputModalities: ['text', 'image'] })
+    ctx.emit('credentials/reference-updated', credentialRef('OTHER_MODEL_KEY'))
+    expect((await ctx.llm.listModels('deepseek')).map(m => m.id)).toContain('new-release')
+    ctx.emit('credentials/reference-updated', credentialRef('FIXTURE_MODEL_KEY'))
+    expect((await ctx.llm.listModels('deepseek')).map(m => m.id)).not.toContain('new-release')
+  } finally { await ctx.fiber.dispose() }
+})
+
+it('probes only listable routes with serviceable templates and uses text for unknown inputs', async () => {
+  const profiles = resolveProfiles({
+    deepseek: { apiKeyEnv: 'FIXTURE_MODEL_KEY' },
+    invalid: { autoDiscover: true, models: [{ id: 'missing-protocol' }] },
+    'openai-codex': { autoDiscover: true },
+  }, 'deferred')
+  const adapter = new LlmPiAi.PiAiAdapter({
+    profiles: () => profiles, resolveApiKey: () => Promise.resolve('fixture'), auth: memoryAuth(),
+  })
+  const fetcher = vi.fn<typeof fetch>(() => Promise.resolve(Response.json({ data: [{ id: 'unknown-input' }] })))
+  vi.stubGlobal('fetch', fetcher)
+  adapter.forgetModels('FIXTURE_MODEL_KEY')
+  await adapter.refreshModels(new AbortController().signal, vi.fn())
+  expect(fetcher).toHaveBeenCalledOnce()
+  expect(await adapter.resolveModel('deepseek', 'unknown-input')).toMatchObject({ inputModalities: ['text'] })
 })

@@ -6,13 +6,6 @@ import type { SubscriptionId } from './protocol.ts'
 const MEBIBYTE = 1024 * 1024
 /** Kiro ImageBlock formats; VS Code sends the same set to Copilot, and Cursor's selected_images carries it. */
 const EDITOR_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
-/** Inline image types Code Assist takes, as the Gemini CLI sends them. */
-const GEMINI_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/heic', 'image/heif']
-/** JSON bytes Code Assist adds around the translated contents. */
-const GEMINI_ENVELOPE_BYTES = 4 * 1024
-/** Bytes the OpenAI request and its native translation may add beyond the pi-ai context JSON. */
-const REQUEST_ENCODING_MARGIN_BYTES = 64 * 1024
-
 /** Providers whose transports forward inline images. */
 export type ImageProvider = Exclude<SubscriptionId, 'cline'>
 
@@ -28,8 +21,6 @@ interface ImageRules {
   maxImages?: number
   /** Largest decoded size of all images in one request, when bounded. */
   maxTotalImageBytes?: number
-  /** Largest serialized OpenAI request, when bounded. */
-  maxRequestBytes?: number
 }
 
 const RULES: Record<ImageProvider, ImageRules> = {
@@ -38,8 +29,6 @@ const RULES: Record<ImageProvider, ImageRules> = {
   // Kiro's ImageBlock also names jpeg as image/jpg.
   kiro: { label: 'Kiro', mediaTypes: [...EDITOR_IMAGE_TYPES, 'image/jpg'], maxImageBytes: 20 * MEBIBYTE },
   copilot: { label: 'Copilot', mediaTypes: EDITOR_IMAGE_TYPES, maxImageBytes: 20 * MEBIBYTE },
-  // Gemini bounds the inline-data request, envelope included, to 20 MiB.
-  'gemini-cli': { label: 'Gemini CLI', mediaTypes: GEMINI_IMAGE_TYPES, maxImageBytes: 20 * MEBIBYTE, maxRequestBytes: 20 * MEBIBYTE },
 }
 
 /** One validated inline image. */
@@ -120,9 +109,6 @@ export function checkRequestImages(provider: ImageProvider, body: unknown): bool
       : []
   })
   checkImageSet(provider, images)
-  if (images.length && rules.maxRequestBytes !== undefined &&
-    Buffer.byteLength(JSON.stringify(body)) + GEMINI_ENVELOPE_BYTES >= rules.maxRequestBytes)
-    throw new Error(`${rules.label} inline images exceed the ${rules.maxRequestBytes}-byte request limit`)
   return images.length > 0
 }
 
@@ -142,9 +128,8 @@ export function requestImageCount(provider: SubscriptionId): number | undefined 
  */
 export function requestImageBudget(provider: SubscriptionId): number | undefined {
   if (provider === 'cline') return undefined
-  const rules = RULES[provider]
-  if (rules.maxTotalImageBytes !== undefined) return Math.floor(rules.maxTotalImageBytes / 3) * 4
-  return rules.maxRequestBytes === undefined ? undefined : rules.maxRequestBytes - GEMINI_ENVELOPE_BYTES
+  const limit = RULES[provider].maxTotalImageBytes
+  return limit === undefined ? undefined : Math.floor(limit / 3) * 4
 }
 
 /**
@@ -181,25 +166,4 @@ export function omitUnsupportedImages(provider: SubscriptionId, context: PiConte
       return message
     }),
   }
-}
-
-/**
- * Base64 image budget left beside the rest of a request that exceeds the provider's request-size bound.
- * The size counts the pi-ai context JSON, text included, plus the transport envelope and an encoding margin.
- * @param provider - native subscription route.
- * @param context - pi-ai context after unsupported images are omitted.
- * @returns the reduced budget for repeating the conversion,
- *   or undefined when the provider bounds no request size, the request fits, or it carries no image.
- */
-export function requestImageRebudget(provider: SubscriptionId, context: PiContext): number | undefined {
-  const limit = provider === 'cline' ? undefined : RULES[provider].maxRequestBytes
-  if (limit === undefined) return undefined
-  const imageBytes = context.messages.reduce((size, message) => size + (typeof message.content === 'string'
-    ? 0
-    : message.content.reduce((sum, block) => sum + (block.type === 'image' ? block.data.length : 0), 0)), 0)
-  if (imageBytes === 0) return undefined
-  const allowed = limit - GEMINI_ENVELOPE_BYTES - REQUEST_ENCODING_MARGIN_BYTES
-  const total = Buffer.byteLength(JSON.stringify(context))
-  if (total <= allowed) return undefined
-  return Math.max(0, allowed - (total - imageBytes))
 }

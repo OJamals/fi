@@ -51,6 +51,7 @@ export interface ManagedPlugin {
 
 /** Scope snapshot used for a management mutation's optimistic-concurrency fence. */
 export interface ManagedPluginSnapshot {
+  readonly servers?: IntegrationSettings['servers']
   readonly scope: ManagedPluginScope
   readonly revision: number
   readonly activation: 'new-session-required'
@@ -64,3 +65,45 @@ export interface ManagedPluginMutation { readonly snapshot: ManagedPluginSnapsho
 export type ManagedPluginOverrideTarget =
   | { readonly kind: 'plugin'; readonly pluginId: ManagedPluginId }
   | { readonly kind: ManagedPluginItemKind; readonly pluginId: ManagedPluginId; readonly itemId: ManagedPluginItemId }
+
+/** Shared controls for an explicitly configured server. Only names of saved secrets reach the browser. */
+interface ServerSettings {
+  readonly serverName: string
+  readonly toolLoading: 'eager' | 'on-demand'
+  readonly toolCallTimeoutMs: number
+}
+
+/** Editable fields. Arguments and the endpoint are visible in the settings page. */
+export type ManualServer = ServerSettings & (
+  | { readonly transport: 'stdio'; readonly command: string; readonly args: readonly string[]; readonly cwd: string }
+  | { readonly transport: 'streamable-http'; readonly url: string }
+)
+
+/** Secret values are write-only. Omitting values retains them for an unchanged launch target. */
+export type ServerChange =
+  | { readonly action: 'save'; readonly server: ManualServer; readonly replace: boolean; readonly values?: Readonly<Record<string, string>> }
+  | { readonly action: 'toggle'; readonly serverName: string; readonly enabled: boolean }
+  | { readonly action: 'delete'; readonly serverName: string }
+
+/** Browser requests operate only on the global registry. Writes require the revision the user reviewed. */
+export type IntegrationRequest =
+  | { readonly action: 'list' }
+  | { readonly action: 'test'; readonly revision: number; readonly serverName: string }
+  | { readonly action: 'rescan'; readonly revision: number; readonly id: ManagedPluginId }
+  | { readonly action: 'import'; readonly revision: number; readonly path: string }
+  | { readonly action: 'remove'; readonly revision: number; readonly id: ManagedPluginId }
+  | { readonly action: 'enable'; readonly revision: number; readonly target: ManagedPluginOverrideTarget; readonly enabled: boolean }
+  | { readonly action: 'server'; readonly revision: number; readonly change: ServerChange }
+
+/** Editable global settings, without server environment values or request headers. */
+export interface IntegrationSettings {
+  /** Only present in a test response. A numeric result counts advertised tools. */
+  readonly test?: { readonly serverName: string; readonly result: number | 'access' | 'timeout' | 'failed' }
+  readonly revision: number
+  readonly plugins: readonly ManagedPlugin[]
+  readonly servers: readonly {
+    readonly server: ManualServer
+    readonly keys: readonly string[]
+    readonly enabled: boolean
+  }[]
+}

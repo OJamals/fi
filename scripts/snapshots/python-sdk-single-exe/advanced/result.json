@@ -98,7 +98,7 @@
         "content": [
           {
             "type": "text",
-            "text": "Serial agent creation completed."
+            "text": "Serial agent creation completed and the loop claimed its input."
           }
         ],
         "source": {
@@ -1779,7 +1779,7 @@
             "content": [
               {
                 "type": "text",
-                "text": "Serial agent creation completed."
+                "text": "Serial agent creation completed and the loop claimed its input."
               }
             ],
             "source": {
@@ -3215,7 +3215,7 @@
             "content": [
               {
                 "type": "text",
-                "text": "Serial agent creation completed."
+                "text": "Serial agent creation completed and the loop claimed its input."
               }
             ],
             "source": {
@@ -4024,7 +4024,7 @@
             "content": [
               {
                 "type": "text",
-                "text": "Serial agent creation completed."
+                "text": "Serial agent creation completed and the loop claimed its input."
               }
             ],
             "source": {

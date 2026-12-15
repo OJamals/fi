@@ -103,7 +103,7 @@ function appBoot(): AppBoot {
 
 // Host-side web e2e cannot import a browser package: doing so would pull that
 // package's complete TS project into this graph. Mirrored from
-// packages/client/ui-settings-models/src/onboarding-copy.ts; drift makes the
+// ui-settings-models/src/{onboarding-copy,client/locales}.ts; drift makes the
 // default pre-acknowledgement stop suppressing the notice and fails loudly.
 // import {
 //   WELCOME_NOTICE_ACK_FIELD, WELCOME_NOTICE_SETTINGS_NAMESPACE,
@@ -116,8 +116,8 @@ export const WELCOME_NOTICE_ACK_FIELD = 'welcomeNoticeVersion'
 export const WELCOME_NOTICE_VERSION = '2026-09-28.1'
 export const WELCOME_NOTICE_COPY = {
   zh: {
-    title: '预览版说明',
-    body: 'fi 目前的 0.2 版本仍处于预览阶段。产品功能和插件 API 会继续演进，我们欢迎用户和开发者提供反馈。\n\n我们期待与全球用户和开发者一起，在开放、可复用、可组合的基础设施之上探索智能上限。用 fi 将想法变成现实，并一起丰富插件生态。',
+    title: '欢迎使用 fi',
+    body: '连接订阅或 API 密钥，选择模型，然后开始编码任务。',
     continueLabel: '继续',
   },
 } as const

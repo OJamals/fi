@@ -15,6 +15,8 @@ Read an existing file before overwriting it with write (the default fs-observati
 
 Read a file before editing it (the default fs-observation-policy requires it), unless you just created or edited it in this session.
 
+Use apply_patch for multi-file or multi-hunk changes. Read existing targets first. Preflight failures change nothing. After a partial failure, re-read affected files before retrying.
+
 Use the glob tool — not shell find — to discover files by path pattern.
 
 Use the grep tool — not shell grep or rg — to search file contents. Use read on a matched file when you need surrounding context.
@@ -50,6 +52,15 @@ Program-only SDK bindings:
 type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue }
 
 interface ToolArgsMap {
+  /** Add, update, move or delete UTF-8 files in one patch. */
+  apply_patch: {
+    /** Start with *** Begin Patch and end with *** End Patch. Use *** Add File: path (+ lines), *** Delete File: path, or *** Update File: path with optional *** Move to: path. Use @@ hunks with space for context, - for removal and + for addition. *** End of File anchors the last hunk. Paths are session-relative. */
+    input: string;
+    /** The narrowest wider sandbox mode for a one-shot retry of the exact operation the sandbox just denied; the retry asks the user for approval. */
+    sandbox_permissions?: "workspace-write" | "danger-full-access";
+    /** Required with sandbox_permissions: one sentence for the user explaining why this exact file operation needs the wider access. Use the language of the user’s current request. */
+    justification?: string;
+  } & Record<string, JsonValue>;
   /** Execute a bash command (`bash -c`) and return its stdout/stderr. Each call runs in a fresh shell; pass `workdir` instead of using `cd`. Managed `$DSH_*` variables expose current harness environment facts. Long output is truncated to its tail; the full output is saved to a file whose path is reported when available. Before any delete or move, verify that the resolved absolute target path is the intended one; never run it against a computed path you have not checked. An unset variable expands to an empty string, so guard variables in such paths with `${VAR:?}`. Commands may run under a file sandbox; a blocked file operation is reported as `[sandbox: file access denied under <mode> mode]`, a policy denial: do not retry another way. */
   bash: {
     /** The bash command to execute. */
@@ -135,10 +146,10 @@ interface ToolArgsMap {
     /** Max wait in milliseconds with wait: true. Defaults to and is capped by configuration. */
     timeout_ms?: number;
   } & Record<string, JsonValue>;
-  /** List subagents you started, with their ids, labels, and status. running means it is working; inactive means it is not currently working. You will be notified when a subagent finishes; there is no need to keep checking its status. Use send_message to continue the conversation. */
+  /** Discover agents. Use scope="host" for yourself and live agents across chats. Child completion is announced automatically. */
   list_agents: {
-    /** children (default) lists direct children, which accept send_message in any status. descendants lists the whole tree below you with each entry's parent session id and depth; entries deeper than 1 accept only interrupt_agent. */
-    scope?: "children" | "descendants";
+    /** children (default) lists direct continuable children. descendants includes their tree. host lists live IDs, roles, status and availability for send_message(scope="host"). */
+    scope?: "children" | "descendants" | "host";
   } & Record<string, JsonValue>;
   /** Read a UTF-8 text file and return line-numbered content. */
   read: {
@@ -154,10 +165,12 @@ interface ToolArgsMap {
     /** Path to the image file, resolved by the filesystem backend. */
     file_path: string;
   } & Record<string, JsonValue>;
-  /** Send a message to an agent. A working agent receives it at its next step; an idle agent starts a new turn with it. Returns delivery confirmation, not the agent's answer. */
+  /** Send text to one agent. A working agent receives it at its next step. An idle agent wakes. Returns delivery confirmation. Never forward secrets or private chat history. */
   send_message: {
-    /** The agent id of your direct continuable child, or your direct parent when you are a resident continuable child. */
+    /** Target ID from list_agents or the sender of a received message. */
     agent_id: string;
+    /** adjacent (default) reaches a direct continuable child or its parent. host reaches a live peer across chats. */
+    scope?: "adjacent" | "host";
     /** The message to deliver to the agent. */
     message: string;
   } & Record<string, JsonValue>;
@@ -260,6 +273,27 @@ interface ToolArgsMap {
 }
 
 interface ToolOutputMap {
+  apply_patch: {
+    phase: "commit";
+    cancelled: boolean;
+    operations: ({
+      index: number;
+      kind: "add" | "update" | "delete" | "move";
+      path: string;
+      destination?: string;
+      patchLine: number;
+      status: "completed" | "failed" | "unknown" | "skipped";
+      code?: string;
+      message?: string;
+      hunkLine?: number;
+      changes?: ({
+        path: string;
+        before: string | null;
+        after: string | null;
+      })[];
+    })[];
+    affectedPaths: string[];
+  };
   bash: {
     kind: "background";
     jobId: string;
@@ -338,6 +372,8 @@ interface ToolOutputMap {
   glob: {
     root: string;
     paths: string[];
+    /** Ripgrep's diagnostics for what it could not search, present only when part of the search failed; the paths are everything ripgrep found in the paths it could search. Empty when ripgrep printed no diagnostics. */
+    incomplete?: string;
   };
   grep: {
     matches: {
@@ -345,6 +381,8 @@ interface ToolOutputMap {
       lineNumber: number;
       line: string;
     }[];
+    /** Ripgrep's diagnostics for what it could not search, present only when part of the search failed; the matches are everything ripgrep found in the paths it could search. Empty when ripgrep printed no diagnostics. */
+    incomplete?: string;
   };
   interrupt_agent: {
     accepted: boolean;
@@ -383,6 +421,14 @@ interface ToolOutputMap {
     };
   };
   list_agents: ({
+    kind: "agent";
+    id: string;
+    self: boolean;
+    role: "root" | "subagent";
+    status: "running" | "idle";
+    canMessage: boolean;
+    parent?: string;
+  } | {
     kind: "child";
     id: string;
     label: string;

@@ -3,6 +3,7 @@
 # stdout remains reserved for ACP JSON-RPC.
 
 - id: llm-deepseek
+  disabled: false
   name: '@deepseek-ai/dsh-llm-deepseek-api-key'
   config:
     thinking: enabled

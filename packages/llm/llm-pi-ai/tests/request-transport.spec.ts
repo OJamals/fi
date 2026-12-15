@@ -36,12 +36,12 @@ describe('pi-ai authenticated request transport', () => {
     vi.stubGlobal('fetch', fallback)
     const fetch = vi.fn(() => Promise.resolve(new Response('unexpected', { status: 500 })))
     const adapter = new PiAiAdapter({
-      profiles: () => resolveProfiles({ openai: {} }),
+      profiles: () => resolveProfiles({ deepseek: {} }),
       resolveApiKey: () => Promise.resolve(undefined),
-      auth: memoryAuth({ openai: { type: 'api_key', key: 'fixture-key' } }),
+      auth: memoryAuth({ deepseek: { type: 'api_key', key: 'fixture-key' } }),
       resolveRequestTransport: () => Promise.resolve({ fetch }),
     })
-    await drainRequest(adapter, 'openai', 'gpt-4.1')
+    await drainRequest(adapter, 'deepseek', 'deepseek-flash')
     expect(fetch).not.toHaveBeenCalled()
     expect(fallback).toHaveBeenCalledOnce()
   })

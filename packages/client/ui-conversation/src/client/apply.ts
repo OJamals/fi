@@ -517,6 +517,17 @@ export function apply(ctx: Context, config: Config = Config({})): void {
             })
           },
         stop: () => { stop(sessionId) },
+        retry: async (failureSeq) => {
+          const session = sessions.binding(sessionId)?.session
+          if (session === undefined || session.projections.faceOf('conversationContinuation').getSnapshot() !== failureSeq) return
+          const current = session.getSnapshot()
+          const input = shell.snapshot
+          if (current.running || current.removed || current.openState !== 'open' || current.subagent !== null
+            || current.pendingSubmissions.length > 0 || input.phase !== 'plain' || input.queue.length > 0
+            || input.draft.trim() !== '' || input.attachmentIds.length > 0
+            || composerBlocks.storeFor(sessionId).getSnapshot() !== undefined) return
+          await session.prompt([], 'queue')
+        },
         hooks: {
           stopShortcut,
           busyEnter: submissionPolicy.busyEnter,

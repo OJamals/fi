@@ -3,7 +3,7 @@ import type { Model } from '@earendil-works/pi-ai'
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy'
 import { LlmAdapter, LlmError } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, LlmModelInfo, LlmResolvedModelInfo, PreparedAdapterCall, StreamChunk } from '@deepseek-ai/dsh-llm'
-import { createModels, createProvider, toPiContext, toStreamChunks } from '@deepseek-ai/dsh-llm-pi-ai'
+import { createModels, createProvider, observeResponses, toPiContext, toStreamChunks } from '@deepseek-ai/dsh-llm-pi-ai'
 import { idleWatchdog, timeoutOf } from '@deepseek-ai/dsh-timeout'
 import { z } from 'zod'
 import { cloudFetch, cloudJson } from './protocol.ts'
@@ -113,24 +113,21 @@ export class OllamaAdapter extends LlmAdapter {
       models.setProvider(createProvider({ id: model.provider, name: 'Ollama Cloud', models: [model], api: openAICompletionsApi(),
         auth: { apiKey: { name: 'Ollama device', resolve: () => Promise.resolve({ auth: { apiKey: 'device' }, source: 'Ollama device' }) } },
       }))
-      const responseState = { revoked: false }
+      const { transport, lastResponse } = observeResponses(model.api, (input, init) =>
+        cloudFetch(grant.privateKey, new Request(input, init)))
       const events = models.streamSimple(model, toPiContext(options), {
         apiKey: 'device', signal: watchdog.signal, maxRetries: 0, timeoutMs: config.requestTimeoutMs,
         ...options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens },
         ...options.temperature === undefined ? {} : { temperature: options.temperature },
-        fetch: async (input, init) => {
-          const response = await cloudFetch(grant.privateKey, new Request(input, init))
-          responseState.revoked = response.status === 401
-          return response
-        },
+        ...transport,
       })
-      const iterator = toStreamChunks(events, model.contextWindow, options.signal, model.id)[Symbol.asyncIterator]()
+      const iterator = toStreamChunks(events, model.contextWindow, options.signal, model.id, undefined, lastResponse)
       try {
         while (true) {
           const next = await watchdog.next(iterator)
           if (timeoutOf(watchdog.signal, 'LLM_STREAM_IDLE_TIMEOUT') !== undefined) throw new LlmError('Ollama stream idle deadline exceeded', 'TIMEOUT')
           if (next.done) return
-          yield responseState.revoked && next.value.type === 'finish' && next.value.reason.kind === 'error'
+          yield next.value.type === 'finish' && next.value.reason.kind === 'error' && next.value.reason.failure.status === 401
             ? { ...next.value, reason: { kind: 'error', failure: { code: 'CREDENTIAL_REVOKED', status: 401,
               message: 'Ollama Cloud authorization expired or was revoked; sign in again' } } } : next.value
         }

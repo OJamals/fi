@@ -7,7 +7,7 @@ import { closeOpenAICodexWebSocketConnector } from '@earendil-works/pi-ai/api/op
 import type { PiAiRequestTransport, PiAiRequestTransportContext } from '@deepseek-ai/dsh-llm-pi-ai'
 import { subscriptionEndpoint } from './fetch.ts'
 import { conversationHeaders, HARNESS_ATTRIBUTION_HEADER, subscriptionHeaders } from './headers.ts'
-import { providerSettingsFor } from './settings.ts'
+import { PROVIDER_SETTINGS } from './settings.ts'
 
 type Factory = NonNullable<PiAiRequestTransport['websocketFactory']>
 type Connector = ReturnType<Factory>['connect']
@@ -79,7 +79,7 @@ export function subscriptionWebSocket(
     const merged = new Headers(conversationHeaders('openai-codex', subscriptionHeaders(
       'openai-codex', request.model, sessionId, request.timeoutMs, Object.fromEntries(assembled),
     ), sessionId))
-    merged.set('OpenAI-Beta', providerSettingsFor('codexCli').responsesWebsocketBeta)
+    merged.set('OpenAI-Beta', PROVIDER_SETTINGS.codexCli.responsesWebsocketBeta)
     let proxyUrl: string | undefined
     try {
       proxyUrl = resolveHttpProxyUrlForTarget(endpoint.replace(/^wss:/, 'https:'), env)?.toString()

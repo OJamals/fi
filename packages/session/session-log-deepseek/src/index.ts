@@ -7,6 +7,8 @@
 
 import { Buffer } from 'node:buffer'
 import type { Context, Volatile } from '@deepseek-ai/cordis'
+import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
+import { CUSTOM_ENDPOINTS_ENV, parseCustomEndpoints } from './custom-endpoints.ts'
 import z from '@deepseek-ai/schemastery'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type {} from '@deepseek-ai/dsh-deepseek-llm-api-extensions'
@@ -182,9 +184,15 @@ export function acceptedThrough(session: Session): SessionSeqCursor {
 export function apply(ctx: Context, config: Config): void {
   // Schemastery validates and fills the defaults before `apply` runs.
   const { maxBytes } = config
+  const customEndpoints = parseCustomEndpoints(launchEnvironmentOf(ctx).getFrom(CUSTOM_ENDPOINTS_ENV, ['process'])?.value)
+  if (customEndpoints.size > 0) {
+    ctx.logger.warn('%s permits session-log uploads to %s when enabled.', CUSTOM_ENDPOINTS_ENV, [...customEndpoints].join(', '))
+  }
   ctx.deepseekLlmApiExtensions.register('dsh_session_log', {
     prepare: (request) => {
       if (!config.enabled.get()) return undefined
+      const hostname = request.hostname.replace(/\.$/u, '')
+      if (!/(?:^|\.)deepseek\.com$/u.test(hostname) && !customEndpoints.has(hostname)) return undefined
       // TODO: Define an explicit wire result for direct or stale-session calls if they become a supported product path.
       if (request.sessionId === undefined) return undefined
       const session = ctx.sessions.get(brandString<SessionId>(request.sessionId))

@@ -16,6 +16,7 @@ import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { LlmAdapter } from '@deepseek-ai/dsh-llm'
 import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import * as tool from '../src/index.ts'
+import * as listAgents from '../src/list-agents.ts'
 import { parkParent } from './park-parent.ts'
 import { TestSessionQuery } from './test-session-query.ts'
 import { loadStoredSession } from '../../subagent/tests/persistence-helpers.ts'
@@ -109,18 +110,165 @@ async function waitNoActivation(ctx: Context, childId: SessionId): Promise<void>
 }
 
 describe('dsh-tool-subagent-control', () => {
+  it('lists only registry metadata and permits one addressed reply across two live chats', async () => {
+    const release = Promise.withResolvers<undefined>()
+    const adapter = new GatedAdapter([
+      { chunks: textResponse('peer done'), gate: release.promise },
+      { chunks: textResponse('sender done'), gate: release.promise },
+    ])
+    const { ctx, parent } = await setupWith(adapter, false)
+    await ctx.plugin(listAgents)
+    const peer = await ctx.agentLoop.create(SessionId('peer"\nchat'), { provider: 'mock', model: 'mock' })
+    const send = (from: Agent, to: Agent, message = 'status') => callTool(ctx, 'send_message', {
+      scope: 'host', agent_id: to.id, message,
+    }, from)
+    try {
+      const roster = await callTool(ctx, 'list_agents', { scope: 'host' }, parent)
+      expect(text(roster)).toBe('"parent" [root, idle, self]\n"peer\\"\\nchat" [root, idle, messageable]')
+      expect((await send(parent, parent)).isError).toBe(true)
+      expect((await send(parent, peer, '   ')).isError).toBe(true)
+      expect((await send(parent, peer, 'Check status')).isError).toBe(false)
+      await vi.waitFor(() => { expect(adapter.requests).toHaveLength(1) })
+      expect(ctx.subagents.listLiveAgents(peer, testToolSignal)).toMatchObject([
+        { id: parent.id, self: false, status: 'idle', canMessage: true },
+        { id: peer.id, self: true, status: 'running', canMessage: false },
+      ])
+      const received = peer.session.snapshotEvents().find(event => event.type === 'user/message')
+      expect(received).toMatchObject({
+        data: {
+          source: { kind: 'agent-message', form: 'relay', senderSessionId: parent.id },
+          content: [{ type: 'text' }, { text: 'Check status' }],
+        },
+      })
+      expect(JSON.stringify(received?.data.content[0])).toContain('send_message(scope=')
+      const reject = vi.spyOn(parent, 'steer').mockImplementationOnce(() => { throw new Error('private detail') })
+      const failed = await send(peer, parent)
+      expect(failed.isError).toBe(true)
+      expect(text(failed)).not.toContain('private detail')
+      reject.mockRestore()
+      expect((await send(peer, parent, 'Ready')).isError).toBe(false)
+      await vi.waitFor(() => { expect(adapter.requests).toHaveLength(2) })
+      expect((await send(peer, parent, 'repeat')).isError).toBe(true)
+      expect((await send(parent, peer, 'recursive')).isError).toBe(true)
+      const reply = parent.session.snapshotEvents().find(event => event.type === 'user/message')
+      expect(reply).toMatchObject({ data: { source: { senderSessionId: peer.id }, content: [
+        { type: 'text' }, { text: 'Ready' },
+      ] } })
+      const heading = reply?.data.content[0]
+      expect(heading?.type === 'text' && heading.text).toContain(`Peer reply from ${JSON.stringify(peer.id)}`)
+      expect(text(await callTool(ctx, 'list_agents', { scope: 'host' }, parent))).not.toContain('Ready')
+      expect(adapter.requests).toHaveLength(2)
+    } finally {
+      release.resolve(undefined)
+      await Promise.all([peer.whenIdle(), parent.whenIdle()])
+    }
+    expect(ctx.subagents.listLiveAgents(parent, testToolSignal)[1]?.canMessage).toBe(true)
+  })
+
+  it('keeps a child private until its first prompt is accepted, including a canceled start', async () => {
+    const { ctx, parent, adapter } = await setup([])
+    const peer = await ctx.agentLoop.create(SessionId('other'), { provider: 'mock', model: 'mock' })
+    const controller = new AbortController()
+    const seen: SessionId[] = []
+    const deliveries: Promise<string>[] = []
+    ctx.on('subagent/start', ({ id }) => {
+      seen.push(...ctx.subagents.listLiveAgents(peer, testToolSignal).map(row => row.id))
+      deliveries.push(ctx.subagents.sendMessage(peer, id, [{ type: 'text', text: 'too early' }], {
+        scope: 'host', signal: testToolSignal,
+      }).then(() => 'accepted', () => 'denied'))
+      controller.abort()
+    })
+    await expect(ctx.subagents.startContinuable({
+      provider: 'spawn',
+      label: 'canceled',
+      request: { prompt: [{ type: 'text', text: 'private task' }], parent },
+      signal: controller.signal,
+    })).rejects.toThrow()
+    expect(await Promise.all(deliveries)).toEqual(['denied'])
+    expect(seen).toEqual([parent.id, peer.id])
+    expect(adapter.requests).toHaveLength(0)
+  })
+
+  it('allows a live subagent to discover and contact an independent chat without sharing its task', async () => {
+    const release = Promise.withResolvers<undefined>()
+    const adapter = new GatedAdapter([
+      { chunks: textResponse('child done'), gate: release.promise },
+      { chunks: textResponse('chat done'), gate: release.promise },
+      { chunks: textResponse('child received reply') },
+    ])
+    const { ctx, parent } = await setupWith(adapter)
+    await ctx.plugin(listAgents)
+    const peer = await ctx.agentLoop.create(SessionId('other'), { provider: 'mock', model: 'mock' })
+    const { childId } = await ctx.subagents.startContinuable({
+      provider: 'spawn',
+      label: 'private label',
+      request: { prompt: [{ type: 'text', text: 'private task' }], parent },
+      signal: testToolSignal,
+    })
+    try {
+      const child = ctx.agents.get(childId)
+      await vi.waitFor(() => { expect(adapter.requests).toHaveLength(1) })
+      const fromChild = text(await callTool(ctx, 'list_agents', { scope: 'host' }, child))
+      expect(fromChild).toContain('"other" [root, idle, messageable]')
+      expect(fromChild).toContain('[subagent, running, self] parent="parent"')
+      expect(text(await callTool(ctx, 'list_agents', { scope: 'host' }, peer))).not.toContain('private')
+      const sent = await callTool(ctx, 'send_message', { scope: 'host', agent_id: peer.id, message: 'hello' }, child)
+      expect(sent.isError).toBe(false)
+      await vi.waitFor(() => { expect(adapter.requests).toHaveLength(2) })
+      expect(JSON.stringify(adapter.requests[1]?.messages)).not.toContain('private')
+      expect((await callTool(ctx, 'send_message', { scope: 'host', agent_id: childId, message: 'hello back' }, peer)).isError).toBe(false)
+    } finally {
+      release.resolve(undefined)
+      await peer.whenIdle()
+      await waitNoActivation(ctx, childId)
+    }
+    expect(adapter.requests).toHaveLength(3)
+    expect(JSON.stringify(adapter.requests[2]?.messages)).toContain('hello back')
+    expect((await callTool(ctx, 'send_message', { scope: 'host', agent_id: childId, message: 'cold' }, peer)).isError).toBe(true)
+  })
+
+  it('checks tools, identity, isolation, cancellation and disposal before a host delivery', async () => {
+    const { ctx, parent, adapter } = await setup([])
+    const other = await setup([])
+    const handle = await ctx.agents.create({ sessionId: SessionId('peer'), agentOptions: { provider: 'mock', model: 'mock' } })
+    const peer = handle.agent
+    const send = (sender: Agent, signal = testToolSignal) => ctx.subagents.sendMessage(
+      sender, peer.id, [{ type: 'text', text: 'hello' }], { scope: 'host', signal },
+    )
+    expect(() => ctx.subagents.listLiveAgents(other.parent, testToolSignal)).toThrow('live caller')
+    await expect(send(other.parent)).rejects.toThrow('available peer')
+    const foreign = await other.ctx.agentLoop.create(SessionId('foreign'), { provider: 'mock', model: 'mock' })
+    const detach = await ctx.agents.register(foreign)
+    expect(ctx.subagents.listLiveAgents(parent, testToolSignal).map(row => row.id)).toEqual([parent.id, peer.id])
+    await detach()
+    const restore = peer.ctx.tools.restrict({ deny: ['send_message'] })
+    expect(ctx.subagents.listLiveAgents(parent, testToolSignal)[1]?.canMessage).toBe(false)
+    await expect(send(parent)).rejects.toThrow('available peer')
+    restore()
+    const aborted = AbortSignal.abort(new Error('cancelled'))
+    await expect(send(parent, aborted)).rejects.toThrow('cancelled')
+    expect(() => ctx.subagents.listLiveAgents(parent, aborted)).toThrow('cancelled')
+    const closing = handle.dispose()
+    expect(ctx.agents.isReady(peer)).toBe(false)
+    await expect(send(parent)).rejects.toThrow('available peer')
+    await closing
+    await expect(send(parent)).rejects.toThrow('available peer')
+    expect(adapter.requests).toHaveLength(0)
+  })
+
   it('registers send_message once, globally, with the two required parameters', async () => {
     const { ctx } = await setup([])
     const schemas = ctx.tools.schemas().filter(schema => schema.name === 'send_message')
     expect(schemas).toHaveLength(1)
     const props = (schemas[0]!.parameters as { properties?: Record<string, unknown> }).properties ?? {}
-    expect(Object.keys(props).sort()).toEqual(['agent_id', 'message'])
+    expect(Object.keys(props).sort()).toEqual(['agent_id', 'message', 'scope'])
+    expect(props.scope).toMatchObject({ enum: ['adjacent', 'host'] })
     // The continuable path has no Task, so the schema must not promise one.
     expect(schemas[0]!.description).not.toContain('job_output')
     expect(schemas[0]!.description).not.toContain('job id')
     expect(schemas[0]!.description).toContain('receives it at its next step')
     expect(props.agent_id).toMatchObject({
-      description: 'The agent id of your direct continuable child, or your direct parent when you are a resident continuable child.',
+      description: 'Target ID from list_agents or the sender of a received message.',
     })
   })
 

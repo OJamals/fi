@@ -180,6 +180,7 @@ export function apply(ctx: Context, config: Config): void {
       },
     },
     timeoutMs: resolved.timeoutMs,
+    isConcurrencySafe: () => true,
     async execute(args, exec) {
       const input = parseLspArgs(args)
       const workspaceRoot = sessionCwd(exec)

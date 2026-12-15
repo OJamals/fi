@@ -7,13 +7,15 @@ import type {
 import type { Branded } from '@deepseek-ai/dsh-brand'
 import type { LlmAttemptId, MessageId } from '@deepseek-ai/dsh-llm/brand'
 import type { TextBlock } from '@deepseek-ai/dsh-llm'
-import type { SessionId, SessionSeqCursor } from '@deepseek-ai/dsh-session/types'
+import type { SessionId, SessionSeq, SessionSeqCursor } from '@deepseek-ai/dsh-session/types'
 import type { SessionProjectionMap } from '@deepseek-ai/dsh-session-projection/types'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 
 declare module '@deepseek-ai/dsh-session-projection/types' {
   interface SessionProjectionStateMap {
+    /** Complete-history manual generation eligibility. */
+    conversationContinuation: { admitted: boolean; failedAttempt: boolean; ending: SessionSeq | null }
     /** Host state persisted for cold Session list summaries. */
     sessionListMetadata: SessionListMetadata
     /** Host state for the boot-constant image-limit view. */
@@ -22,6 +24,8 @@ declare module '@deepseek-ai/dsh-session-projection/types' {
     modelSelection: ModelSelectionProjectionState
   }
   interface SessionProjectionMap {
+    /** Latest eligible failed turn, cleared as soon as another turn opens. */
+    conversationContinuation: SessionSeq | null
     /** Persisted facts used to summarize a Session without activating it. */
     sessionListMetadata: SessionListMetadata
     /** Image-intake limits enforced by the Session prompt endpoint. */
@@ -38,6 +42,8 @@ declare module '@deepseek-ai/dsh-session/types' {
      * assembly. Log-only: it never enters derived model history.
      */
     'model/selection': ModelSelection
+    /** Complete chat overrides. An empty object restores the deployment defaults. */
+    'model/options': ChatOptions
   }
 }
 
@@ -96,6 +102,22 @@ export type PromptContentPart =
   }
   | { readonly type: 'file'; readonly receiptId: Branded<'file-upload-receipt-id'> }
 
+/** User-authored overrides for this chat across model switches. */
+export interface ChatOptions {
+  /** Literal instructions appended to the assembled prompt. */
+  readonly instructions?: string
+  /** Sampling temperature for providers that support it. */
+  readonly temperature?: number
+  /** Upper bound on generated tokens per request. */
+  readonly maxTokens?: number
+}
+
+/** Replace the overrides for a single chat. */
+export interface SessionChatOptionsRequest {
+  readonly sessionId: SessionId
+  readonly options: ChatOptions
+}
+
 /** Complete model selection for one Session. */
 export interface ModelSelection {
   readonly provider: string
@@ -105,6 +127,8 @@ export interface ModelSelection {
 
 /** Host fold state for durable model selection. */
 export interface ModelSelectionProjectionState {
+  /** Last explicit overrides, including a reset. */
+  readonly options?: ChatOptions
   /** Selection consumed by the latest recorded model request. */
   readonly lastUsed: ModelSelection | null
   /** Later user selection not yet consumed by a matching model request. */
@@ -113,6 +137,8 @@ export interface ModelSelectionProjectionState {
 
 /** Client view of the durable model-selection fold. */
 export interface ModelSelectionProjection {
+  /** Last explicit overrides, including a reset. */
+  readonly options?: ChatOptions
   /** Selection consumed by the latest recorded model request. */
   readonly lastUsed: ModelSelection | null
   /** Selection the next request should use, falling back to {@link lastUsed}. */
@@ -156,6 +182,8 @@ export interface ModelCatalogFailure {
 
 /** Host-generation model catalog and the default used by unconfigured Sessions. */
 export interface ModelCatalog {
+  /** Foreground refresh interval supplied by the Host. Zero disables the timer. */
+  readonly refreshAfterMs?: number
   /** Resolved new-chat selection; null when no configured provider has models. */
   readonly default: ModelSelection | null
   /** Provider routes with at least one currently available catalog model. */
@@ -205,6 +233,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'session/provider-credentials-unavailable': Record<string, never>
     'session/provider-models-unavailable': { readonly provider: string }
     'session/model-unavailable': { readonly provider: string; readonly model: string }
+    'session/invalid-options': Record<string, never>
     'session/model-unconfigured': Record<string, never>
     'session/conflict': {
       readonly sessionId: SessionId
@@ -337,7 +366,9 @@ export interface SessionPromptRequest {
   readonly requestId: SessionRequestId
   readonly sessionId: SessionId
   readonly mode: 'queue' | 'steer'
-  /** At least one non-whitespace text part or attachment. */
+  /** Exact failed turn/end when manually continuing an empty prompt. */
+  readonly continueFrom?: SessionSeq
+  /** Non-whitespace text or attachments, empty only for explicit continuation. */
   readonly content: readonly PromptContentPart[]
   readonly clientTimeZone?: string
 }

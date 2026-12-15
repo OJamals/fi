@@ -3,6 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { assertUsableApiKey, LlmError } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
+import type { DeepSeekCatalogModel } from '@deepseek-ai/dsh-llm-deepseek'
 import { registerDeepSeekProvider, catalogModelInfo } from '@deepseek-ai/dsh-llm-deepseek'
 import { Config, plainOptions, resolveAdapterOptions } from './config.ts'
 import type { ResolvedDeepSeekOptions } from './config.ts'
@@ -16,7 +17,12 @@ export const inject = ['llm']
 const PROVIDER = 'deepseek-official'
 
 export function apply(ctx: Context, config: Config): void {
-  const options = () => resolveAdapterOptions(plainOptions(config), launchEnvironmentOf(ctx))
+  const configured = () => resolveAdapterOptions(plainOptions(config), launchEnvironmentOf(ctx))
+  let extra: DeepSeekCatalogModel[] = []
+  const options = (): ResolvedDeepSeekOptions => {
+    const connection = configured()
+    return extra.length === 0 ? connection : { ...connection, models: [...connection.models, ...extra] }
+  }
   options()
   const resolveApiKey = async (connection: ResolvedDeepSeekOptions): Promise<string> => {
     const ref = connection.apiKeyEnv
@@ -34,6 +40,31 @@ export function apply(ctx: Context, config: Config): void {
       'MISSING_CREDENTIAL',
     )
   }
+  ctx.on('credentials/reference-updated', (ref) => {
+    if (ref === config.apiKeyEnv.get()) extra = []
+  })
+  ctx.on('loader/volatile-update', () => { extra = [] })
+  ctx.on('llm/refresh-models', async (signal, changed) => {
+    if (!config.enabled.get() || !config.autoDiscover.get()) return
+    const connection = configured()
+    const apiKey = await resolveApiKey(connection).catch(() => undefined)
+    if (apiKey === undefined) return
+    const models = await discoverDeepSeekModels(connection.baseURL, apiKey, {
+      timeoutMs: config.modelDiscoveryTimeoutMs.get(), maxBytes: config.modelDiscoveryMaxBytes.get(),
+    }, signal).catch(() => undefined)
+    if (models === undefined || signal.aborted || connection.baseURL !== configured().baseURL) return
+    const known = new Set(connection.models.map(model => model.id))
+    const next = models.filter((model) => {
+      if (known.has(model.id)) return false
+      known.add(model.id)
+      return true
+    })
+    if (JSON.stringify(next) === JSON.stringify(extra)) return
+    extra = next.map(({ inputModalities, ...model }) => ({
+      ...model, ...inputModalities === undefined ? {} : { inputModalities: [...inputModalities] },
+    }))
+    changed()
+  })
   ctx.llm.registerConfigurableProviders([
     { provider: PROVIDER, displayName: 'DeepSeek', settingsNs: ctx.fiber.entry?.options.id ?? name, settingsPath: [] },
   ])

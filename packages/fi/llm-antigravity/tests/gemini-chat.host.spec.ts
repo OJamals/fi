@@ -4,7 +4,7 @@ import { callGeminiChat } from '../src/transport.ts'
 import type { GeminiChatTarget } from '../src/transport.ts'
 
 const target: GeminiChatTarget = {
-  baseUrl: 'https://opencode.ai/zen/v1', model: 'gemini-3-pro', apiKey: 'key', headers: { 'x-client': 'cli', 'user-agent': 'native/2.2.5' },
+  baseUrl: 'https://opencode.ai/zen/v1', model: 'gemini-3-pro', apiKey: 'key', headers: { 'x-client': 'cli', 'user-agent': 'native/2.5.1' },
 }
 const messages = [{ role: 'system', content: 'Be brief' }, { role: 'user', content: 'ping' }]
 const events = (...values: unknown[]) => values.map(value => `data: ${JSON.stringify(value)}\n\n`).join('')
@@ -36,7 +36,7 @@ it('sends the bare Gemini request with the key and the caller identity', async (
   expect(url).toBe('https://opencode.ai/zen/v1/models/gemini-3-pro:streamGenerateContent?alt=sse')
   expect(init).toMatchObject({ method: 'POST', redirect: 'error', signal })
   expect(init?.headers).toEqual({
-    'x-client': 'cli', 'user-agent': 'native/2.2.5', accept: 'text/event-stream', 'x-goog-api-key': 'key', 'content-type': 'application/json',
+    'x-client': 'cli', 'user-agent': 'native/2.5.1', accept: 'text/event-stream', 'x-goog-api-key': 'key', 'content-type': 'application/json',
   })
   const wire = JSON.parse(init?.body as string) as Record<string, unknown>
   expect(wire).toEqual({

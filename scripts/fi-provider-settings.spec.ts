@@ -21,6 +21,7 @@ afterEach(async () => {
 
 function completeSettings(): Record<string, unknown> {
   return {
+    opencodeConsole: { version: '2.0.0' },
     grokCode: { version: '1.0.0', oauthScopes: ['openid'] },
     antigravityCli: { version: '1.0.0', fingerprintCapturedVersion: '1.0.0' },
     claudeCode: { version: '1.0.0', fingerprintCapturedVersion: '1.0.0' },
@@ -76,8 +77,11 @@ describe('FI provider-settings synchronization', () => {
 
   it('rejects missing provider records and credential material', () => {
     const incomplete = completeSettings()
-    delete incomplete.grokCode
-    expect(() => validateProviderSettings(incomplete)).toThrow('lacks grokCode')
+    delete incomplete.opencodeConsole
+    expect(() => validateProviderSettings(incomplete)).toThrow('lacks opencodeConsole')
+    const missingGrok = completeSettings()
+    delete missingGrok.grokCode
+    expect(() => validateProviderSettings(missingGrok)).toThrow('lacks grokCode')
     expect(() => validateProviderSettings({
       ...completeSettings(),
       codexCli: { clientSecret: 'must-not-copy' },

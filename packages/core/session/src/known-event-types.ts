@@ -44,6 +44,7 @@ export const KNOWN_SESSION_EVENT_TYPES: ReadonlySet<string> = new Set([
   'image/offload',
   'llm/retry',
   'llm/retry-started',
+  'model/options',
   'model/selection',
   'permission/preset',
   'plan/mode',

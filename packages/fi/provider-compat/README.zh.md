@@ -31,7 +31,7 @@ kind: "package-reference"
 - - '@fi/provider-compat'
 ```
 
-直接订阅 HTTP 客户端先调用 pi-ai 的 `Models.getAuth(provider)`，要求 `source === 'OAuth'`，并为本次请求冻结结果。`authorizationHeaders(auth)` 保留字符串值请求头，仅在授权头缺失时添加 `Authorization: Bearer <auth.apiKey>`。客户端随后调用 `subscriptionEndpoint(provider)` 和 `subscriptionHeaders(provider, model, sessionId, timeoutMs, existingHeaders)`；调用者绝不能记录该授权对象。对于 Anthropic，兼容请求头会在已捕获的 Claude Code beta 集合之外保留 pi-ai 按请求启用的 beta 功能，并把 `mid-conversation-output-config-2026-07-01` 映射为 Claude Code 的线上名称 `per-turn-control-2026-07-01`。
+直接订阅 HTTP 客户端先调用 pi-ai 的 `Models.getAuth(provider)`，要求 `source === 'OAuth'`，并为本次请求冻结结果。`authorizationHeaders(auth)` 保留字符串值请求头，仅在授权头缺失时添加 `Authorization: Bearer <auth.apiKey>`。客户端随后调用 `subscriptionEndpoint(provider)` 和 `subscriptionHeaders(provider, model, sessionId, timeoutMs, existingHeaders)`；调用者绝不能记录该授权对象。对于 Anthropic，fi 根据模型名称选择已捕获的 beta 集合，Haiku 变体使用 Haiku 专用集合，未知模型使用通用集合。fi 保留 pi-ai 按请求启用的 beta 功能，并把 `mid-conversation-output-config-2026-07-01` 映射为 Claude Code 的线上名称 `per-turn-control-2026-07-01`。
 
 `subscriptionHeaders` 以原生 CLI 的方式描述 Codex 主机，形如 `(Mac OS 26.6.2; arm64) iTerm.app/3.5.0`：操作系统及版本、架构，然后是 `$TERM_PROGRAM` 或 `$TERM`。它会从 Claude 请求中移除 `x-client-request-id`，因为 Claude Code 从不发送该请求头。推理请求随后经过 `conversationHeaders(provider, headers, sessionId)`：Codex 在 pi-ai 已发送的 `session-id` 旁增加 `thread-id`；Grok 增加 `x-grok-conv-id` 与 `x-grok-session-id`（由会话和账户 OAuth subject 派生的 UUID），并为每个请求附带新的 `x-grok-req-id`。模型列表和图像请求不携带这些请求头。`subscriptionFetch` 还会把 xAI 的 `{"code", "error": "<message>"}` 失败改写为 `{"error": {"message", "type", "code"}}`，否则 OpenAI 客户端会把它报告为带引号且没有类型和代码的字符串；形似 API key 的文本会被脱敏，消息长度限制为 1000 个字符。
 
@@ -83,7 +83,7 @@ node scripts/fi-provider-settings-update.mjs --check
 
 受维护的 `ws` connector 使用 pi-ai 现有的 HTTP/HTTPS/ALL_PROXY 与 NO_PROXY 解析，包括提供方环境覆盖，并使用受维护的 HTTPS 代理 agent。它禁用重定向与压缩，执行配置的消息大小限制，并保留 SDK 连接超时和请求取消。socket 关闭时同步移除其所有权注册。插件 dispose（资源释放）只清理其 connector 的缓存与回退记录，终止待连接和已打开的 socket，并等待关闭。已发送的 HTTP 请求仍由调用者的请求 signal 管理。
 
-[固定补丁记录](pi-ai-patch.pin.json) 记录 npm 版本、完整性值、原始 dist 文件哈希、补丁哈希与移除条件。补丁不向 pi-ai 添加 Node 导入，并保持未提供 factory 时的构造路径不变。生成的元数据与 vendored updater 仍是 auth2api 的字节稳定投影；发布更新绝不意味着新的指纹捕获。
+[固定补丁记录](pi-ai-patch.pin.json) 记录 npm 版本、完整性值、原始 dist 文件哈希、补丁哈希与移除条件。补丁不向 pi-ai 添加 Node 导入，并保持未提供 factory 时的构造路径不变。生成的元数据与 vendored updater 仍是 auth2api 的字节稳定投影；发布更新绝不意味着新的指纹捕获。pi-ai 1.10.0 补丁还在 OpenAI 兼容的 Completions 重放中保留 Gemini 工具签名。SDK 增量解析流式工具参数。
 
 </details>
 

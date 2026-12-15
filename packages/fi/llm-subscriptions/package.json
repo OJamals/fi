@@ -2,7 +2,7 @@
   "name": "@fi/llm-subscriptions",
   "version": "1.0.2",
   "private": true,
-  "description": "Native subscription authorization and inference for Cursor, Kiro, Cline, and Google Code Assist",
+  "description": "Native subscription authorization and inference for Cursor, Kiro, and Cline",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",
@@ -43,9 +43,8 @@
     "@deepseek-ai/dsh-llm-pi-ai": "workspace:*",
     "@deepseek-ai/dsh-timeout": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~",
-    "@earendil-works/pi-ai": "1.4.0",
-    "zod": "^4.4.3",
-    "@fi/llm-antigravity": "workspace:*"
+    "@earendil-works/pi-ai": "1.10.0",
+    "zod": "^4.4.3"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",

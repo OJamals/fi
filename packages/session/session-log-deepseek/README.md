@@ -30,7 +30,7 @@ Incremental canonical session-log upload for official DeepSeek LLM API requests.
 | `enabled` | `true` | Send the `dsh_session_log` contribution. Changes apply to the next request; `false` stops Session-log upload. |
 | `maxBytes` | 8 MiB | Largest serialized `dsh_session_log` field, in UTF-8 bytes, that one request carries. |
 
-Shipped profiles mount the plugin, so the default configuration registers the request field and appends the acceptance watermark; `enabled: false` stops the contribution. The Web switch can override bundle defaults through the active profile; home patches and command-line overlays retain precedence and reject conflicting form writes.
+The [legacy DeepSeek route](../../../docs/upgrade-guide/v1.0.0/deepseek-provider-opt-in/guide.md) is opt-in. When enabled, this extension sends session events only to `deepseek.com` or a subdomain by default. Other hosts still receive the model request without `dsh_session_log`. To trust a custom gateway with session history, set `FI_SESSION_LOG_ALLOW_CUSTOM_ENDPOINTS` in the inherited process environment before starting fi. Use semicolon-separated exact hostnames or IP addresses. The plugin ignores values from `.env` files and rejects schemes, paths, ports and wildcards. The startup warning lists the approved hosts.
 
 The Web **Settings → General → Upload Session Log when using the official model API** switch persists `enabled` through the Host configuration. In-flight requests keep their prepared payload. Re-enabling resumes the unaccepted suffix, including events recorded while disabled. OpenTelemetry feedback uploads have a separate setting.
 

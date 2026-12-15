@@ -469,6 +469,7 @@ function registerStrReplaceEditor(ctx: Context, config: ResolvedConfig): void {
       schema: { type: 'string' },
       render: (_args, value) => [{ type: 'text', text: value }],
     },
+    isConcurrencySafe: args => args.command === 'view',
     async execute(args, exec) {
       switch (args.command) {
         case 'view':

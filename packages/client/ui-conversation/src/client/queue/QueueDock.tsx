@@ -37,6 +37,7 @@ export interface QueueDockInjected {
   notify: (level: 'info' | 'error', text: string) => void
   /** Resolve one durable queued image into a session-scoped browser URL. */
   loadImage: (attachment: ImageAttachmentRef) => Promise<string>
+  appendToDraft: (text: string) => boolean
 }
 
 /**
@@ -153,7 +154,7 @@ export type QueueDockProps = PropsRuntime<'conversation.input.dock'> & QueueDock
  * collapsible count header; an empty queue renders nothing. Local queued submissions
  * show sending status and disabled actions until their Host queue rows arrive.
  */
-export function QueueDock({ useSession, useProjection, updateQueue, notify, loadImage, t }: QueueDockProps) {
+export function QueueDock({ useSession, useProjection, updateQueue, notify, loadImage, appendToDraft, t }: QueueDockProps) {
   const inbox = useProjection('inbox') as unknown as InboxState | undefined
   const pendingSubmissions = useSession(s => s.pendingSubmissions)
   const queue = useMemo(() => {
@@ -174,15 +175,19 @@ export function QueueDock({ useSession, useProjection, updateQueue, notify, load
   const rowCount = queue.length + pendingQueue.length
   const running = useSession(s => s.running)
   const queueMutable = useSession(s => s.subagent === null || s.subagent.address.mode === 'continuable')
-  const [editing, setEditing] = useState<{ id: MessageId; text: string } | null>(null)
+  const [editing, setEditing] = useState<{ id: MessageId; text: string; original: string } | null>(null)
   const [busy, setBusy] = useState<MessageId | null>(null)
   const [collapsed, setCollapsed] = useState(true)
   const listId = useId()
 
   useEffect(() => {
     if (rowCount === 0 && !collapsed) setCollapsed(true)
-    if (editing !== null && (!queueMutable || !queue.some(row => row.id === editing.id))) setEditing(null)
-  }, [collapsed, editing, queue, queueMutable, rowCount])
+    if (!editing || busy === editing.id || (queueMutable && queue.some(row => row.id === editing.id))) return
+    if (queueMutable && editing.text.trim() && editing.text !== editing.original && !appendToDraft(editing.text)) {
+      notify('error', t('queue.editFailed'))
+    }
+    setEditing(null)
+  }, [appendToDraft, busy, collapsed, editing, notify, queue, queueMutable, rowCount, t])
 
   if (rowCount === 0) return null
 
@@ -198,6 +203,7 @@ export function QueueDock({ useSession, useProjection, updateQueue, notify, load
     setBusy(itemId)
     try {
       await updateQueue(itemId, action)
+      if (action.kind === 'edit') setEditing(null)
       return true
     } catch {
       notify('error', failure)
@@ -209,11 +215,11 @@ export function QueueDock({ useSession, useProjection, updateQueue, notify, load
 
   const saveEdit = async (): Promise<void> => {
     if (editing === null || editing.text.trim() === '') return
-    if (await applyAction(
+    await applyAction(
       editing.id,
       { kind: 'edit', content: [{ type: 'text', text: editing.text }] },
       t('queue.editFailed'),
-    )) setEditing(null)
+    )
   }
 
   return (
@@ -251,7 +257,7 @@ export function QueueDock({ useSession, useProjection, updateQueue, notify, load
                     <QueueEditor
                       text={editing.text}
                       label={t('queue.edit')}
-                      onChange={(text) => { setEditing({ id: row.id, text }) }}
+                      onChange={(text) => { setEditing(previous => previous && { ...previous, text }) }}
                       onSave={() => { void saveEdit() }}
                       onCancel={() => { setEditing(null) }}
                     />
@@ -321,7 +327,7 @@ export function QueueDock({ useSession, useProjection, updateQueue, notify, load
                             title={text === null ? t('queue.edit.unsupported') : undefined}
                             disabled={busy !== null || text === null}
                             onClick={() => {
-                              if (text !== null) setEditing({ id: row.id, text: text })
+                              if (text !== null) setEditing({ id: row.id, text, original: text })
                             }}
                           >
                             <IconEditOutlineRegular size={14} />
@@ -450,6 +456,10 @@ export const queueDockEntry = {
         return {
           updateQueue: (itemId, action) => conversation.updateQueue(itemId, action),
           notify: (level, text) => { conversation.input.for(actx).notify(level, text) },
+          appendToDraft: (text) => {
+            const binding = ctx.sessions.binding(sessionId)
+            return binding !== undefined && conversation.input.appendToDraft(binding, text)
+          },
           loadImage: attachment => ctx.uiConversation.imageUrl(sessionId, attachment),
         }
       },

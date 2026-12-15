@@ -27,6 +27,9 @@ export function turnTriggerDetails(node: ContextMessageNode): {
   let title: ChatKey = 'message.trigger.request'
   let icon: TurnTriggerIcon = 'request'
   switch (kind) {
+    case 'user':
+      if (node.content.length === 0 && 'rpcId' in source) title = 'message.continuation.requested'
+      break
     case 'goal': {
       title = 'message.trigger.goal'
       icon = 'goal'

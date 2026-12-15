@@ -303,6 +303,12 @@
     # Plugin management: the sidebar Plugins page installs, enables, disables,
     # and removes the profile's bundles through the `pluginManager` Remote.
     # Without a profile-backed Host it reports itself unavailable.
+    - id: computer-use
+      name: '@deepseek-ai/dsh-computer-use'
+
+    - id: cua
+      name: '@deepseek-ai/dsh-cua'
+
     - id: ui-plugin-manager
       name: '@deepseek-ai/dsh-client-ui-plugin-manager'
 
@@ -449,6 +455,9 @@
 # the criterion for host-plane ownership — injection resolves before any session
 # exists, so there is no agent to key by. Behind a preset realm those variables
 # would never reach the model's shell at all.
+
+- id: plugin-compat
+  disabled: false
 
 - id: tool-plugin-manager
   disabled: true

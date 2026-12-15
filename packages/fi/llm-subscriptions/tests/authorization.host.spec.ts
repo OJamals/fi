@@ -32,10 +32,6 @@ const options: SubscriptionOptions = {
   defaultContextWindow: 32768,
   defaultMaxTokens: 1024,
   kiroRegion: 'us-east-1',
-  geminiProjectId: '',
-  geminiClientId: 'client',
-  geminiClientSecret: 'secret',
-  geminiCallbackPort: 45289,
 }
 async function harness() {
   const dir = await mkdtemp(join(tmpdir(), 'fi-subscriptions-auth-'))
@@ -176,17 +172,6 @@ it('reports expired Cursor and Cline grants and malformed stored credentials', a
   aborted.abort()
   await write(ctx, 'cline', stored('cline', { expiresAt: '2099-01-01T00:00:00.000Z' }))
   await expect(resolveGrant(ctx, 'cline', options, aborted.signal)).rejects.toThrow()
-})
-
-it('refreshes a Google grant through the configured client and keeps its refresh token', async () => {
-  const ctx = await harness()
-  await write(ctx, 'gemini-cli', stored('gemini-cli', { subscriptionAuth: { projectId: 'project' } }))
-  const seen = script([() => Response.json({ access_token: 'renewed', expires_in: 3600 })])
-  expect(await resolveGrant(ctx, 'gemini-cli', options)).toMatchObject({
-    accessToken: 'renewed', refreshToken: 'refresh', subscriptionAuth: { projectId: 'project' },
-  })
-  expect(seen[0]?.url).toBe('https://oauth2.googleapis.com/token')
-  expect(new URLSearchParams(await seen[0]?.text()).get('grant_type')).toBe('refresh_token')
 })
 
 it('refreshes a Kiro grant under cancellation and honors a rotated refresh token', async () => {

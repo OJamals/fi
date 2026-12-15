@@ -10,7 +10,8 @@ import { subscriptionWebSocket, subscriptionWebSocketConnector } from './websock
 export * from './fetch.ts'
 export * from './headers.ts'
 export * from './live-models.ts'
-export * from './settings.ts'
+export { allProviderSettings, providerSettingsFor } from './settings.ts'
+export type { ProviderSettings, ProviderSettingsId, ProviderSettingsRecord } from './settings.ts'
 export * from './websocket.ts'
 
 export const name = 'fi-provider-compat'

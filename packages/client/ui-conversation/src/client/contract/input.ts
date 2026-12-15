@@ -6,6 +6,7 @@
  * and its reference chips live in the shell's Lexical editor; the machine
  * here is the submit plane (phase, claim, attempt) alone.
  */
+import type { SessionBinding } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { Context } from '@deepseek-ai/cordis'
 import type { InboxState } from '@deepseek-ai/dsh-agent/types'
 import type { ObservableSnapshot, SnapshotStore } from '@deepseek-ai/dsh-client-store'
@@ -211,6 +212,13 @@ export interface SessionInput extends InputTarget {
 export interface SessionInputResolver {
   /** Resolve the facade for one session-scope ctx. */
   for(actx: Context): SessionInput
+  /**
+   * Recover an unsent edit without replacing the current draft or its reference chips.
+   * @param binding - retained Session owning the draft.
+   * @param text - unsent paragraphs.
+   * @returns whether the Session accepted the edit.
+   */
+  appendToDraft(binding: SessionBinding, text: string): boolean
 }
 
 /**

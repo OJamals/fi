@@ -8,7 +8,7 @@
 
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import ts from 'typescript'
+import { lowerDecorators } from './decorators.ts'
 import { WorkspaceTypertGenerator } from './workspace.ts'
 import type { WorkspaceEmitResult } from './workspace.ts'
 import type { TypertFace } from './model.ts'
@@ -19,8 +19,6 @@ interface TypertPlugin {
   transform: (code: string, id: string) => { code: string; map: string | undefined } | undefined
   writeBundle: (options: { dir?: string }) => void
 }
-
-const DECORATOR_SYNTAX = /^\s*@[A-Za-z_$][\w$]*/m
 
 // This plugin consumes tsc-emitted `lib/types` output, so every project it
 // would re-diagnose has already passed the workspace tsc build in the same
@@ -45,23 +43,7 @@ export function typertPlugin(pluginOptions: TypertPluginOptions = {}): TypertPlu
   const emittedWorkspaces = new Set<string>()
   return {
     name: 'dsh-typert-generator',
-    transform(code, id) {
-      const file = id.split('?', 1)[0] ?? id
-      if (!/\.[cm]?tsx?$/.test(file) || !DECORATOR_SYNTAX.test(code)) return
-      const result = ts.transpileModule(code, {
-        fileName: file,
-        compilerOptions: {
-          target: ts.ScriptTarget.ES2024,
-          module: ts.ModuleKind.ESNext,
-          ...(file.endsWith('x') ? { jsx: ts.JsxEmit.ReactJSX } : {}),
-          sourceMap: true,
-        },
-      })
-      return {
-        code: result.outputText.replace(/\n?\/\/# sourceMappingURL=.*$/u, '\n'),
-        map: result.sourceMapText,
-      }
-    },
+    transform: lowerDecorators,
     writeBundle(bundleOptions) {
       // options.dir is the package's absolute outDir (<package>/lib); its
       // nearest package.json owns the bundle even when a custom config writes

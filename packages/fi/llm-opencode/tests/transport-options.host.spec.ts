@@ -25,7 +25,7 @@ const config: ConsoleOptions = { server: 'https://opencode.ai/console', clientId
 
 /** Capture the SDK options of one dispatch against a catalog routed through the given Console package. */
 async function dispatch(packageName: string) {
-  const fetch = vi.fn(async () => Response.json({ providers: { opencode: {
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ providers: { opencode: {
     package: packageName, settings: { baseURL: 'https://opencode.ai/zen/v1' }, models: { fixture: {} },
   } } }))
   vi.stubGlobal('fetch', fetch)
@@ -56,8 +56,8 @@ it('sends a Google route only to the Gemini path of its advertised endpoint, rej
   })
   expect(response.ok).toBe(true)
   expect(fetch).toHaveBeenCalledTimes(1)
-  const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit]
+  const [url, init] = fetch.mock.calls[0]!
   // The path comes from the catalog entry, not from the SDK body.
   expect(url).toBe('https://opencode.ai/zen/v1/models/fixture:streamGenerateContent?alt=sse')
-  expect(init.redirect).toBe('error')
+  expect(init?.redirect).toBe('error')
 })

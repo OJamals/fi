@@ -122,6 +122,8 @@ const handle = await ctx.agents.create({
 
 ### 失败与取消
 
+在 `step/start` 之前，准备出错或以 `keepInbox: true` 取消会按原顺序将已领取消息放回 `next-turn` 队首。恢复会跳过已在队列中的 ID，也不会唤醒驱动器。拒绝、准入结果为空、显式清空和普通取消都会丢弃已领取消息。恢复会话时，循环仅恢复一次因中断而未处理的本地消息，并忽略继承的领取记录。Host 从 `inbox` 投影读取 `queues` 和 `claim`。即使清空队列失败，取消仍会中止当前操作，销毁时也会等到空闲后再释放作用域。
+
 `turn/end` 声明的类型是 `TurnEndCancelCause`；取消时，循环在其中记录一份新的 `AgentCancelCause`，保留调用方的 `kind` 和 hook 的 `reason` 文本。实时 `AbortSignal.reason` 仍是调用方的那个对象，传输层可能向其添加属性——Node 的 fetch 会给它赋一个 `stack`——因此这份拷贝既让该调用栈不进入日志，也让结束事件保持可追加。
 
 最终适配器选择、分发与迭代失败以终止结束的形式到达并进入 `agent/request-error`；处理该失败的监听器返回 `{ kind: 'retry' }` 且不调用 `next()`，未被处理的失败则是终态。Middleware、结果处理、工具及其他扩展失败仍会抛出并直接关闭轮次——插件失败结束的是轮次，不是循环。取消后未分发的模型工具调用会收到合成的 `tool/call` 加 `ABORTED_BEFORE_DISPATCH` 结果对。[显式取消决策](../../../.agents/notes/implemented/architecture/2026-07-16-explicit-turn-cancellation.zh.md)拥有信号生命周期。

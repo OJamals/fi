@@ -264,6 +264,8 @@ export interface ToolDefinition extends ToolSchema {
    * cooperative implementation that can reach quiescence when the signal aborts.
    */
   timeoutMs?: number
+  /** Other tool names whose explicit denial also hides this inherited tool. Allow lists still name this tool directly. */
+  readonly deniedWith?: readonly string[]
   /**
    * Pure synchronous classifier for overlap with sibling tool calls. Only
    * `true` opts in; omission, exceptions, non-`true` returns, and invalid
@@ -755,10 +757,13 @@ class ToolLayer implements ScopeLayer {
   }
 
   /** Whether every compiled restriction in this layer admits a global tool name. */
-  admits(name: string): boolean {
+  admits(name: string, deniedWith?: readonly string[]): boolean {
     for (const filter of this.restrictions.values()) {
       if ((filter.allow !== undefined && !filter.allow.has(name))
-        || (filter.deny !== undefined && filter.deny.has(name))) return false
+        || filter.deny?.has(name)) return false
+      if (filter.deny !== undefined && deniedWith !== undefined) {
+        for (const other of deniedWith) if (filter.deny.has(other)) return false
+      }
     }
     return true
   }
@@ -1197,7 +1202,7 @@ export class ToolRuntime extends Service {
       restrictableNames.add(name)
       // Restrictions intersect across the whole chain: any scope on it may
       // mask an inherited name for everything nested inside it.
-      if (layers.every(layer => layer.admits(name))) visible.set(name, definition)
+      if (layers.every(layer => layer.admits(name, definition.deniedWith))) visible.set(name, definition)
     }
     // The scope's own registrations last, shadowing an inherited name and
     // outside the filter above.

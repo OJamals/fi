@@ -1,0 +1,15 @@
+- dialog "Chat settings":
+  - heading "Chat settings" [level=2]
+  - button "Close"
+  - paragraph: Applies to future requests in this chat, even when you switch models.
+  - text: Model instructions
+  - textbox "Model instructions":
+    - /placeholder: For example, lead with the answer and list your assumptions.
+  - text: Temperature
+  - spinbutton "Temperature"
+  - text: Max output tokens
+  - spinbutton "Max output tokens"
+  - paragraph: Leave fields blank for defaults. Temperature ranges from 0 to 2. Some models limit or ignore it.
+  - button "Reset to defaults"
+  - button "Cancel"
+  - button "Save"

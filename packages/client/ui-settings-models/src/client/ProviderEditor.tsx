@@ -507,6 +507,16 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
                 </div>
               )
               : null}
+            {!subscription && <label className={styles['fieldLabel']}>
+              <input type="checkbox" disabled={disabled}
+                checked={Boolean(schema.getPath(draft, ['autoDiscover'])
+                  ?? schema.getPath(fallback, ['autoDiscover']) ?? (family === 'deepseek' || !modelsOverridden))}
+                onChange={(event) => {
+                  const enabled = event.target.checked
+                  setDraft(current => schema.setPath(current, ['autoDiscover'], enabled))
+                }} />
+              {' '}{t('autoDiscover')}
+            </label>}
             {subscription ? null : modelList}
           </div>
         </details>}

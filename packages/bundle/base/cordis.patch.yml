@@ -280,6 +280,8 @@
 
     - id: tool-fs
       name: '@deepseek-ai/dsh-tool-fs'
+      config:
+        applyPatch: true
 
     - id: tool-fs-search
       name: '@deepseek-ai/dsh-tool-fs-search'
@@ -492,12 +494,8 @@
     - id: mcp-resources
       name: '@deepseek-ai/dsh-mcp-resources'
 
-    # Off by default: importing a local Claude Code or Codex plugin is a
-    # deliberate, per-plugin, per-component consent decision (see
-    # packages/extensions/plugin-compat/README.md), not something every
-    # deployment should carry. A patch flips this row on; the /plugin-import,
-    # /plugin-list, /plugin-enable, /plugin-disable, and /plugin-remove
-    # commands remain the only mutation surface.
+    # The Web profile enables the registry for the Plugins page. Other
+    # profiles can opt into the registry and management commands together.
     - id: plugin-compat
       name: '@deepseek-ai/dsh-plugin-compat'
       disabled: true

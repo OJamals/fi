@@ -547,3 +547,81 @@ describe('PluginCompatService persistence', () => {
     }
   })
 })
+
+describe('global integration settings', () => {
+  const server = {
+    serverName: 'notes', transport: 'streamable-http', url: 'http://127.0.0.1:8080/mcp',
+    toolLoading: 'on-demand', toolCallTimeoutMs: 60_000,
+  } as const
+
+  it('rechecks the same local plugin and drops workspace grants only when the files change', async () => {
+    const { service, plugin, resolve, a } = await fixture()
+    const remote = join(plugin, '.mcp.json')
+    await writeFile(remote, JSON.stringify({ mcpServers: { notes: { command: 'node' } } }))
+    const added = await service.integrations({ action: 'import', revision: 0, path: plugin })
+    const { id, items } = added.plugins[0]!
+    const target = { kind: 'mcp', pluginId: id, itemId: items.find(item => item.kind === 'mcp')!.id } as const
+    const workspace = { kind: 'workspace', workspaceId: workspaceId('a') } as const
+    await service.setEnabled(workspace, target, true, 1, resolve)
+    await service.setEnabled(workspace, { kind: 'plugin', pluginId: id }, true, 2, resolve)
+    const update = { action: 'rescan', id, revision: 3 } as const
+    expect((await service.integrations(update)).revision).toBe(3)
+    expect((await service.resolveForWorkspace(a))[0]!.enabledItemIds.has(target.itemId)).toBe(true)
+    await writeFile(remote, JSON.stringify({ mcpServers: { notes: { command: 'new-command' } } }))
+    await expect(service.resolveForWorkspace(a)).rejects.toThrow('changed')
+    const updated = await service.integrations(update)
+    expect(updated.revision).toBe(4)
+    expect(updated.plugins[0]?.id).toBe(id)
+    expect(updated.plugins[0]?.items.map(item => item.enabled)).toEqual([false, false])
+    expect((await service.list(workspace, resolve)).plugins[0]?.override).toBe(true)
+    expect(await service.resolveForWorkspace(a)).toEqual([])
+    await expect(service.integrations(update)).rejects.toThrow('revision conflict')
+    await writeFile(join(plugin, '.claude-plugin', 'plugin.json'), '{"name":"other"}')
+    await expect(service.integrations({ ...update, revision: 4 })).rejects.toThrow('identity changed')
+    expect(await service.integrations({ action: 'list' })).toEqual(updated)
+  })
+
+  it('keeps header values write-only, fences stale clients and requires fresh consent after an edit', async () => {
+    const { service, home, plugin } = await fixture()
+    const save = { action: 'save', server, replace: false, values: { Authorization: 'Bearer private-test-value' } } as const
+    const added = await service.integrations({ action: 'server', revision: 0, change: save })
+    expect(added.servers).toEqual([{ server, enabled: false, keys: ['Authorization'] }])
+    await expect(service.integrations({ action: 'server', revision: 0, change: save })).rejects.toThrow('revision conflict')
+    await expect(service.integrations({ action: 'server', revision: 1, change: save })).rejects.toThrow('name conflict')
+    const enabled = await service.integrations({ action: 'server', revision: 1, change: { action: 'toggle', serverName: 'notes', enabled: true } })
+    expect(enabled.servers[0]?.enabled).toBe(true)
+    const edit = { action: 'save', replace: true, server: { ...server, toolCallTimeoutMs: 2000 } } as const
+    await expect(service.integrations({ action: 'server', revision: 2, change: {
+      ...edit, server: { ...server, url: 'https://other.example.org/mcp' },
+    } })).rejects.toThrow('Replace credentials')
+    const modified = await service.integrations({ action: 'server', revision: 2, change: edit })
+    expect(modified.servers).toEqual([{ server: edit.server, enabled: false, keys: ['Authorization'] }])
+    expect(await readFile(join(home, 'plugin-compat.json'), 'utf8')).toContain('Bearer private-test-value')
+    const imported = await service.integrations({ action: 'import', revision: 3, path: plugin })
+    const id = imported.plugins[0]!.id
+    const disabled = await service.integrations({ action: 'enable', revision: 4, target: { kind: 'plugin', pluginId: id }, enabled: false })
+    expect(disabled.plugins[0]?.enabled).toBe(false)
+    const removed = await service.integrations({ action: 'remove', revision: 5, id })
+    expect(removed.plugins).toEqual([])
+    const empty = await service.integrations({ action: 'server', revision: 6, change: { action: 'delete', serverName: 'notes' } })
+    expect(empty.servers).toEqual([])
+    expect(await service.integrations({ action: 'list' })).toEqual(empty)
+    expect(await readFile(join(home, 'plugin-compat.json'), 'utf8')).not.toContain('Bearer private-test-value')
+  })
+
+  it('rejects unsafe endpoints, malformed command settings and invalid header values before writing', async () => {
+    const { service } = await fixture()
+    for (const entry of [
+      { ...server, url: 'file:///etc/hosts' }, { ...server, url: 'https://key@host/mcp' },
+      { ...server, url: 'https://host/mcp?key=secret' }, { ...server, serverName: 'bad / name' },
+      { ...server, toolCallTimeoutMs: 0 },
+      { serverName: 'local', transport: 'stdio', toolLoading: 'eager', toolCallTimeoutMs: 1000, args: [], command: '  ', cwd: '' } as const,
+    ]) {
+      await expect(service.integrations({ action: 'server', revision: 0, change: { action: 'save', server: entry, replace: false } })).rejects.toThrow('Invalid MCP')
+    }
+    await expect(service.integrations({ action: 'server', revision: 0, change: {
+      action: 'save', server, replace: false, values: { Authorization: 'x\r\nBad: value' },
+    } })).rejects.toThrow('Invalid MCP')
+    expect((await service.integrations({ action: 'list' })).revision).toBe(0)
+  })
+})

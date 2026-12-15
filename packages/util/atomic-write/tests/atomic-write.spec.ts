@@ -254,6 +254,22 @@ describe('withFileLock', () => {
     expect(await readdir(dir)).toEqual([])
   })
 
+  it('keeps binary content intact and cancels a contended lock before dispatch', async () => {
+    const target = join(await scratch(), 'helper')
+    const bytes = Uint8Array.of(0, 255, 17)
+    await writeFileAtomic(target, bytes, { mode: 0o700 })
+    expect(await readFile(target)).toEqual(Buffer.from(bytes))
+    const operation = vi.fn(async () => undefined)
+    await withFileLock(target, async () => {
+      const control = new AbortController()
+      const waiting = withFileLock(target, operation, { signal: control.signal })
+      setTimeout(() => { control.abort() }, 15)
+      await expect(waiting).rejects.toMatchObject({ name: 'AbortError' })
+      await expect(withFileLock(target, operation, { signal: control.signal })).rejects.toMatchObject({ name: 'AbortError' })
+      expect(operation).not.toHaveBeenCalled()
+    })
+  })
+
   it('rejects an invalid parent hierarchy before running the operation', async () => {
     const dir = await scratch()
     const parent = join(dir, 'not-a-directory')

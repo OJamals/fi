@@ -14,21 +14,25 @@
   - region "Subscriptions":
     - region "Sign in with your subscription":
       - heading "Sign in with your subscription" [level=3]
-      - paragraph: Use an existing subscription without an API key. Sign in once, then add the provider to Models.
+      - paragraph: Connect an existing subscription, then add its models. Each provider offers its supported sign-in method.
       - text: Subscription provider
       - combobox "Subscription provider":
-        - option "Anthropic"
-        - option "OpenAI Codex"
-        - option "xAI"
-        - option "Antigravity" [selected]
-        - option "OpenCode Console"
-        - option "Ollama Cloud"
+        - option "anthropic"
+        - option "openai codex"
+        - option "xai"
+        - option "antigravity" [selected]
+        - option "opencode console"
+        - option "ollama cloud"
+        - option "github copilot"
+        - option "cursor"
+        - option "kiro"
+        - option "cline free / pass"
       - text: Signed in
-      - button "Set up Antigravity provider": Set up provider
-      - button "Sign in to Antigravity again": Sign in again
-      - button "Remove Antigravity sign-in": Remove sign-in
+      - button "Set up antigravity provider": Set up provider
+      - button "Sign in to antigravity again": Sign in again
+      - button "Remove antigravity sign-in": Remove sign-in
       - status:
-        - paragraph: "Antigravity is ready: a provider entry was created, and it lists 29 models."
+        - paragraph: "antigravity is ready: a provider entry was created, and it lists 29 models."
         - button "Models this provider entry serves 29"
     - list:
       - listitem:

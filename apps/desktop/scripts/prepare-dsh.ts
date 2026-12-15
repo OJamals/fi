@@ -1,7 +1,8 @@
 /** Materialize the complete production runtime before publishing Desktop resources. */
 
 import { packagingStep } from './packaging-step.mjs'
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
+import { promisify } from 'node:util'
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join, relative, resolve } from 'node:path'
@@ -164,6 +165,25 @@ async function main(): Promise<void> {
         await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'sign:dsh-native', () => signMacOSRuntime(DSH_OUTPUT_ROOT, DESKTOP_APP_ID, resolveMacOSSigningEnvironment(process.env), target.arch, join(BUILD_PATHS.root, 'signature-cache')))
         await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'sign:primary-native', () => signMacOSRuntime(join(RUNTIME_ROOT, 'primary-runtime'), DESKTOP_APP_ID, resolveMacOSSigningEnvironment(process.env), target.arch, join(BUILD_PATHS.root, 'signature-cache')))
       }
+    }
+    // Build the signed helper after per-file runtime signing so the macOS application seal stays intact.
+    if (process.platform === 'darwin' || process.platform === 'win32') {
+      const source = resolve(APP_ROOT, '../../packages/computer-use/cua')
+      const dest = join(DSH_OUTPUT_ROOT, 'node_modules/@deepseek-ai/dsh-cua')
+      if (!existsSync(join(dest, 'package.json'))) throw new Error('Desktop runtime is missing Computer Use')
+      await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'runtime:computer-use', async () => {
+        if (process.platform === 'darwin') {
+          const identity = process.env.DSH_DESKTOP_UNSIGNED === '1' ? '-' : resolveMacOSSigningEnvironment(process.env).signingIdentity
+          await promisify(execFile)('/usr/bin/xcrun', ['python3', join(source, 'native/build_app.py'),
+            '--variant', 'release', '--arch', target.arch === 'arm64' ? 'arm64' : 'x86_64', '--identity', identity,
+            '--output-directory', join(dest, 'native/bin', 'darwin-' + target.arch)])
+        } else {
+          const runtime = 'win-' + target.arch
+          await promisify(execFile)('dotnet', ['publish', join(source, 'windows/entry/CuaWindows.csproj'),
+            '--configuration', 'Release', '--runtime', runtime, '--self-contained', 'true',
+            '--output', join(dest, 'windows/bin', runtime), '-p:EnableWindowsTargeting=true'])
+        }
+      })
     }
     await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'runtime:manifests', () => prepareRuntimeManifests(DSH_OUTPUT_ROOT))
     await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'runtime:primary-smoke', async () => smokePrimaryRuntime(join(RUNTIME_ROOT, 'primary-runtime')))

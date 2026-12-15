@@ -81,6 +81,9 @@ export const openAICompletionsApi = notImplementedFail(MODULE, 'openAICompletion
 /** OpenAI responses API binding (unavailable). */
 export const openAIResponsesApi = notImplementedFail(MODULE, 'openAIResponsesApi')
 
+/** The worker has no pi-ai request or image estimation runtime. */
+export const estimateTextAndImageContentTokens = notImplementedFail(MODULE, 'estimateTextAndImageContentTokens')
+
 /** CommonJS interop marker: the worker loader hands `default` to default imports. */
 export const __esModule = true
 
@@ -88,5 +91,5 @@ export const __esModule = true
 export default {
   createProvider, createModels, getSupportedThinkingLevels, isContextOverflow, builtinProviders,
   getBuiltinModels, getBuiltinProviders, anthropicMessagesApi, openAICompletionsApi,
-  openAIResponsesApi,
+  openAIResponsesApi, estimateTextAndImageContentTokens,
 }

@@ -66,8 +66,22 @@ export type SubagentInterruptAuthority =
   | { readonly kind: 'user'; readonly parentSessionId: SessionId }
   | { readonly kind: 'ancestor'; readonly agent: Agent }
 
-/** Options for one model-authored message between adjacent Agents. */
+/** One live Agent visible to a peer in the same Host. Never includes task content. */
+export interface LiveAgentEntry {
+  readonly kind: 'agent'
+  readonly id: SessionId
+  readonly self: boolean
+  readonly role: 'root' | 'subagent'
+  readonly status: 'idle' | 'running'
+  readonly canMessage: boolean
+  readonly parent?: SessionId
+}
+
+/** Options for one model-authored message between Agents. */
 export interface SubagentSendMessageOptions {
+  /** Default adjacency supports cold children. Host delivery requires two live peers. */
+  readonly scope?: 'adjacent' | 'host'
+
   /** Caller cancellation, owning the operation only until inbox acceptance. */
   readonly signal: AbortSignal
 }

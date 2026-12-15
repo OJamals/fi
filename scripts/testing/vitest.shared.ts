@@ -1,6 +1,21 @@
-import ts from 'typescript'
+import { lowerDecorators } from '../../packages/typert/generator/src/decorators.ts'
 
-const decoratorSyntax = /^\s*@[A-Za-z_$][\w$]*/m
+/**
+ * Read a test worker or concurrency limit and reject invalid overrides.
+ * @param name - environment variable for the limit.
+ * @param fallback - lane default when unset.
+ * @returns the selected positive integer.
+ */
+export function positiveIntFromEnv(name: string, fallback: number): number {
+  const raw = process.env[name]
+  if (raw === undefined || raw === '') return fallback
+
+  const value = Number(raw)
+  if (!Number.isInteger(value) || value < 1) {
+    throw new Error(`${name} must be a positive integer, got ${JSON.stringify(raw)}`)
+  }
+  return value
+}
 
 /**
  * Worker arguments that keep process-wide Web Storage from shadowing jsdom storage.
@@ -17,26 +32,14 @@ export function standardDecoratorPlugin() {
     name: 'dsh-standard-decorators',
     enforce: 'pre' as const,
     transform(code: string, id: string) {
-      const queryIndex = id.indexOf('?')
-      const file = queryIndex === -1 ? id : id.slice(0, queryIndex)
-      if (!/\.[cm]?tsx?$/.test(file) || !decoratorSyntax.test(code)) return
-      const result = ts.transpileModule(code, {
-        fileName: file,
-        compilerOptions: {
-          target: ts.ScriptTarget.ES2024,
-          module: ts.ModuleKind.ESNext,
-          ...(file.endsWith('x') ? { jsx: ts.JsxEmit.ReactJSX } : {}),
-          sourceMap: true,
-        },
-      })
+      const result = lowerDecorators(code, id)
+      if (!result) return
       return {
-        code: result.outputText
-          .replace(
-            /^(\s*)(__esDecorate\()/gmu,
-            '$1/* v8 ignore next -- compiler-synthetic decorator accessors have no source behavior */ $2',
-          )
-          .replace(/\n?\/\/# sourceMappingURL=.*$/u, '\n'),
-        map: result.sourceMapText,
+        code: result.code.replace(
+          /^(\s*)(__esDecorate\()/gmu,
+          '$1/* v8 ignore next -- compiler-synthetic decorator accessors have no source behavior */ $2',
+        ),
+        map: result.map,
       }
     },
   }

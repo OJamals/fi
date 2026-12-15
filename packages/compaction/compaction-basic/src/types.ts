@@ -10,7 +10,7 @@ import type { LlmCallConfig } from '@deepseek-ai/dsh-llm'
 export interface CompactionPolicyConfig {
   /** Window fraction for pressure; capped at context window minus reserved output and `headroomTokens`. Defaults to `0.8`. */
   thresholdRatio?: number
-  /** Additional pressure headroom beyond the routed output reservation. Non-negative integer; defaults to `65536`. */
+  /** Additional pressure headroom beyond the routed output reservation. Defaults to 20% of the remaining window, capped at `65536`. */
   headroomTokens?: number
   /** Recent context retained as a fraction of context window minus reserved output tokens. Defaults to `0.16`. */
   retainRatio?: number
@@ -53,6 +53,9 @@ export type ResolvedRetention =
 interface ResolvedPolicyFields {
   readonly thresholdRatio: number
   readonly headroomTokens: number
+  /** Only implicit headroom and generation limits scale down with model capacity. */
+  readonly adaptiveHeadroom?: true
+  readonly adaptiveMaxTokens?: true
   readonly summarizationProvider: string
   readonly summarizationModel: string
   readonly maxTokens: number
@@ -72,7 +75,7 @@ export type ResolvedTargetPolicy = ResolvedPolicyFields & ResolvedRetention & {
 }
 
 /** One routed model's concrete pressure and retention budget. */
-export type ResolvedCompactSpec = Omit<ResolvedTargetPolicy, 'retainRatio' | 'retainTokens' | 'headroomTokens'> & {
+export type ResolvedCompactSpec = Omit<ResolvedTargetPolicy, 'retainRatio' | 'retainTokens' | 'headroomTokens' | 'adaptiveHeadroom' | 'adaptiveMaxTokens'> & {
   /** Adapter-declared full window; token budgets below exclude reserved output tokens. */
   readonly contextWindow: number
   readonly thresholdTokens: number

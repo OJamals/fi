@@ -20,6 +20,8 @@ import type {} from '@deepseek-ai/dsh-api-remotes/client'
 // Type-only: the forwarded events' own declaration (`$on`'s key face resolves
 // through the owning package's client-safe types subpath).
 import type {} from '@deepseek-ai/dsh-plugin-manager/types'
+import { ComputerUseCard, type ComputerUseProps } from './ComputerUseCard.tsx'
+import { IntegrationCard, type IntegrationProps } from './IntegrationCard.tsx'
 import { PluginManagerPage } from './PluginManagerPage.tsx'
 import { PluginRefreshToast, type PluginRefreshToastFace } from './PluginRefreshToast.tsx'
 import { PluginsPanelIcon } from './PluginsPanelIcon.tsx'
@@ -136,6 +138,26 @@ export function apply(ctx: ClientContext): void {
     })
     yield () => { void disposeNavigation() }
   })
+  const request: IntegrationProps['request'] = async (action) => {
+    const result = await ctx.remote.pluginRegistryProbe.integrations(action)
+    if (!result.ok) throw new Error(result.error.message)
+    return result.value
+  }
+  const computerUse: ComputerUseProps['request'] = async (action) => {
+    const result = await ctx.remote.pluginRegistryProbe.computerUse(action)
+    if (!result.ok) throw new Error(result.error.message)
+    return result.value
+  }
+  ctx.slots.inject('plugins.item', () => ctx.slots.register({
+    name: 'plugins.item', id: 'computerUse', order: -9, label: () => t('computerUse'), locale: NS,
+    inject: () => ({ request: computerUse, language: () => ctx.locale.getSnapshot().active }),
+  }, ComputerUseCard))
+  for (const kind of ['mcp', 'localPlugins'] as const) {
+    ctx.slots.inject('plugins.item', () => ctx.slots.register({
+      name: 'plugins.item', id: kind, order: -10, label: () => t(kind), locale: NS,
+      inject: () => ({ kind, request }),
+    }, IntegrationCard))
+  }
   ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
     name: 'sidebar.panellist',
     id: PANEL_ID,

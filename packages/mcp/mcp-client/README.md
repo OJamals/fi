@@ -57,8 +57,10 @@ Add one entry per server; nothing else is required. After the harness starts, th
 | `transport` | required | `stdio` or `streamable-http` |
 | `serverName` | required | Namespace for the server's tool names; `[A-Za-z0-9_-]{1,32}`, unique inside one registration scope |
 | `command` / `args` / `env` / `cwd` | — | stdio: executable, arguments, extra env merged over scrubbed ambient env, working directory |
-| `url` / `headers` | — | streamable-http: endpoint URL and extra request headers |
+| `url` / `headers` | — | For Streamable HTTP, enter the final endpoint URL and any request headers. Connection tests and live requests reject redirects. |
 | `toolCallTimeoutMs` | `60,000` | Timeout per `tools/call` or resource request |
+| `toolLoading` | `eager` | Choose `on-demand` for a short catalog plus a loader tool. |
+| `catalogDescriptionMaxLength` | `160` | Maximum characters per on-demand summary, at least four. |
 | `maxInstructionBytes` | `32,768` | Maximum UTF-8 bytes of server instructions including attribution; an oversized value rejects the connection |
 | `failOnStartupError` | `false` | Reject plugin activation when the initial connection or tool synchronization fails |
 | `reconnect.enabled` | `true` | Reconnect automatically after a lost connection |
@@ -87,6 +89,8 @@ When the model calls an MCP tool, the call runs against the remote server with a
 Images are supported when the current model accepts image input and the harness attachment feature is enabled; they then appear in the conversation like other images. Otherwise — and for audio or embedded resources — the model sees a clear diagnostic message instead of nothing.
 
 ### Startup, updates, and reconnection
+
+The Plugins page uses `checkMcpServer` for explicit connection tests. The handshake and tool discovery share the saved `toolCallTimeoutMs` budget. The temporary client closes without registering or invoking any tools. The caller receives a tool count or a failure category. Connection tests do not reconnect.
 
 The server's tools appear before the harness starts its first turn. When the server changes its tool list, the model's tool set updates automatically; if the update fails, the previous tool set keeps working.
 
@@ -161,7 +165,7 @@ Read these pages when the package-level contract is not enough. They move from t
 
 #### What the model sees
 
-After discovery succeeds, SDK-admitted MCP tools appear as native tools named `mcp__<serverName>__<rawName>` (or their deterministic normalized form), with the server description and input schema. A re-sync replaces the generation; disposal or an exhausted reconnect budget removes it. A server without the tools capability connects with an empty tool set.
+Eager discovery registers each tool as `mcp__<serverName>__<rawName>` with its description and input schema. On-demand discovery registers only `mcp__<serverName>__load_tools` and lists names and short descriptions in the system prompt. A call with `tools` set to an array of raw names adds those schemas to the calling agent. A name conflict rolls back the entire load and leaves previously loaded tools available. The loader reserves the raw name `load_tools`. Reconnection restores selected tools still offered by the server.
 
 #### Token effect
 
@@ -208,7 +212,7 @@ These limits describe what you cannot do with this plugin and when it needs oper
 
 - **Resources are read on demand** — shipped profiles provide the [shared resource service](../mcp-resources/README.md); resource subscriptions and MCP prompt templates are unsupported.
 - **Startup and discovery timeouts are inherited from the MCP SDK** — the plugin exposes no separate connection or discovery timeout. Negotiation and discovery use the SDK's 60-second request default; discovery also uses its page limit. Plugin unload closes the transport to interrupt pending startup requests before awaiting teardown.
-- **Reconnect handles failed negotiation and transport close** — a failed initial probe or crashed stdio child uses the configured reconnect budget. Once HTTP is connected, request failures use the SDK transport's recovery rather than respawning the connection.
+- **HTTP session expiry.** With reconnection enabled, a session-bound tool POST rejected with HTTP 404 or an explicit invalid-session HTTP 400 can be retried once after initialization if its declaration is unchanged. Transport failures and ambiguous responses never trigger an automatic resend.
 - **Image is the only durable rich-result bridge** — PNG, JPEG, WebP, and GIF enter Native context after exact capability proof. Audio and embedded-resource payloads remain execution-local with explicit diagnostics, while resource links preserve only their name and URI as text.
 - **Invalid protocol results or output schemas fail through the SDK** — the bridge does not accept legacy `toolResult` substitutes or bypass advertised schema validation.
 - **Task-required MCP tools are rejected at call time** — a tool that requires the task-based execution extension throws instead of bridging; the extension is not implemented.

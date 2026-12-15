@@ -136,8 +136,13 @@ function capacitySpelling(value: number | undefined): string {
   return value === undefined ? '' : formatCapacity(value)
 }
 
-/** Adopt a candidate, preserving disclosed capacities and input types. */
-function adopt(candidate: LlmDiscoveredModel, inputField: 'input' | 'inputModalities'): ModelDraft {
+/**
+ * Preserve the capacities and input types disclosed by the endpoint.
+ * @param candidate - one discovered model.
+ * @param inputField - adapter-specific input modality key.
+ * @returns an editable model entry.
+ */
+export function adopt(candidate: LlmDiscoveredModel, inputField: 'input' | 'inputModalities'): ModelDraft {
   return {
     id: candidate.id,
     ...candidate.name === undefined ? {} : { name: candidate.name },

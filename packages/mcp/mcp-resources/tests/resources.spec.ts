@@ -195,6 +195,50 @@ describe('MCP resource tools', () => {
     expect(visibleResourceTools(ctx, owner)).toEqual([])
   })
 
+  it('classifies valid resource requests in their live tool scope', async () => {
+    const ctx = await setup()
+    const remove = ctx.mcpResources.register('docs', { request: () => Promise.resolve({}) })
+    const mode = (name: string, args: object) => ctx.tools.executionMode({
+      name, arguments: args, signal: new AbortController().signal, callId: ToolCallId('mode'),
+    }).kind
+    for (const name of resourceToolNames) {
+      expect(mode(name, name === 'read_mcp_resource' ? { server: 'docs', uri: 'docs://a' } : { server: 'docs' })).toBe('parallel')
+      expect(mode(name, {})).toBe('exclusive')
+    }
+    remove()
+    expect(mode('list_mcp_resources', { server: 'docs' })).toBe('exclusive')
+  })
+
+  it('starts all three PTC resource operations before any reply', async () => {
+    const ctx = await setup('ptc')
+    const gate = Promise.withResolvers<undefined>()
+    const started: string[] = []
+    ctx.mcpResources.register('docs', {
+      async request({ method }) {
+        started.push(method)
+        await gate.promise
+        return method
+      },
+    })
+    const runtime = ctx.ptcRuntime as BindingProbe
+    runtime.behavior = async (spec) => {
+      const tools = spec.bindings[0]!.functions
+      const value = await Promise.all([
+        tools.list_mcp_resources!({ server: 'docs' }),
+        tools.read_mcp_resource!({ server: 'docs', uri: 'docs://a' }),
+        tools.list_mcp_resource_templates!({ server: 'docs' }),
+      ])
+      return { logs: [], value }
+    }
+    const pending = call(ctx, 'run_code', { code: 'read resources', description: 'Read resources' })
+    await nextEventLoopTurn()
+    const beforeReply = [...started]
+    gate.resolve(undefined)
+    const expected = ['resources/list', 'resources/read', 'resources/templates/list']
+    expect(await pending).toMatchObject({ isError: false, value: { result: expected } })
+    expect(beforeReply).toEqual(expected)
+  })
+
   it('removes PTC declarations and bindings and rejects a previously materialized call after disposal', async () => {
     const ctx = await setup('ptc')
     const request = vi.fn<McpResourceProvider['request']>().mockResolvedValue({ resources: [] })

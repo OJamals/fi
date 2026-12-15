@@ -30,7 +30,7 @@ kind: "package-reference"
 <a id="protocol-sources"></a>
 ## 协议来源
 
-推理 HTTP 401 报告 `CREDENTIAL_REVOKED` 并提示重新登录，而不是诊断 API 密钥无效。此诊断不复制提供方的错误响应体。
+推理 HTTP 401 报告 `CREDENTIAL_REVOKED` 并提示重新登录，而不是诊断 API 密钥无效。此诊断不复制提供方的错误响应体。其他请求失败时会尽可能保留 HTTP 状态、请求标识和重试延迟。
 
 实现遵循 Ollama 的[设备授权 URL](https://github.com/ollama/ollama/blob/63b4f61ca926d382b9010e6e15aee93449eab2ac/app/auth/connect.go)、[Ed25519 授权头](https://github.com/ollama/ollama/blob/63b4f61ca926d382b9010e6e15aee93449eab2ac/auth/auth.go)、[云代理签名](https://github.com/ollama/ollama/blob/63b4f61ca926d382b9010e6e15aee93449eab2ac/server/cloud_proxy.go)和[账户客户端](https://github.com/ollama/ollama/blob/63b4f61ca926d382b9010e6e15aee93449eab2ac/api/client.go)。维护中的 pi-ai 转换负责 OpenAI 兼容消息和流式响应。
 

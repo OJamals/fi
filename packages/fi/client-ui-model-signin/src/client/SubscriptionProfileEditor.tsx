@@ -46,10 +46,15 @@ export function SubscriptionProfileEditor({ provider, readOnly, onClose, operati
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
   const active = useRef(true)
+  const listing = useRef(0)
   const changed = useRef({ name: false, models: false })
   useEffect(() => {
     let disposed = false
     active.current = true
+    const generation = ++listing.current
+    void operations.discover(provider.settingsNs, provider.provider).then((found) => {
+      if (!disposed && generation === listing.current) setCatalog(found)
+    }).catch(() => { /* The saved selection remains editable. Manual retry surfaces the provider error. */ })
     void operations.read(provider.settingsNs).then((value) => {
       if (disposed || !active.current) return
       let profile: unknown = value.value
@@ -77,8 +82,9 @@ export function SubscriptionProfileEditor({ provider, readOnly, onClose, operati
     } finally { if (active.current) setBusy(false) }
   }
   const fetchModels = (): void => { void run(async () => {
+    const generation = ++listing.current
     const found = await operations.discover(provider.settingsNs, provider.provider)
-    if (!active.current) return
+    if (!active.current || generation !== listing.current) return
     setCatalog(found)
     if (found.length === 0) setError(t('modelsEmpty'))
   }) }

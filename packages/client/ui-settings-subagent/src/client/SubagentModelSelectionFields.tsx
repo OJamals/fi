@@ -1,6 +1,7 @@
-/** User control for model-selectable subagent delegation in new sessions. */
+/** User controls for the default subagent route and per-session model permissions. */
 
-import { Switch } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useId, useState } from 'react'
+import { IconChevronDownOutlineRegular, Menu, type MenuEntry, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type {
   SubagentModelCandidate,
@@ -8,37 +9,75 @@ import type {
   SubagentModelSelectionCardState,
 } from './subagent-model-selection-card-controller.ts'
 import css from './SubagentModelSelectionFields.module.css'
+import fieldCss from './SubagentDefaultModelField.module.css'
 
 /** Plain model state and callbacks supplied by the owning Subagent card. */
 export type SubagentModelSelectionFieldsProps = PropsLocale<'settings.subagent'>
-  & Pick<SubagentModelSelectionCardFace, 'toggleEnabled' | 'toggleModel' | 'retryCatalog'>
+  & Pick<SubagentModelSelectionCardFace, 'toggleEnabled' | 'toggleModel' | 'retryCatalog' | 'selectDefault'>
   & { state: SubagentModelSelectionCardState }
 
-/**
- * Render the default-off preference and its exact adapter-route choices.
- * @param props - locale copy, the card snapshot, and its toggle action.
- * @returns the model permission and route choices inside the shared card.
- */
-export function SubagentModelSelectionFields(props: SubagentModelSelectionFieldsProps) {
-  const { t, state } = props
-  const availableGroups = new Map<string, {
+/** Candidates split into advertised provider groups and stored routes no adapter advertises. */
+function groupCandidates(candidates: readonly SubagentModelCandidate[]) {
+  const groups = new Map<string, {
     providerName: string
     candidates: SubagentModelCandidate[]
   }>()
   const unavailable: SubagentModelCandidate[] = []
-  for (const candidate of state.candidates) {
+  for (const candidate of candidates) {
     if (!candidate.available) {
       unavailable.push(candidate)
       continue
     }
-    const group = availableGroups.get(candidate.provider)
+    const group = groups.get(candidate.provider)
     if (group === undefined) {
-      availableGroups.set(candidate.provider, {
+      groups.set(candidate.provider, {
         providerName: candidate.providerName,
         candidates: [candidate],
       })
     } else {
       group.candidates.push(candidate)
+    }
+  }
+  return { groups, unavailable }
+}
+
+/**
+ * Render the default route, the default-off preference, and its exact adapter-route choices.
+ * @param props - locale copy, the card snapshot, and its actions.
+ * @returns the default model, model permission, and route choices inside the shared card.
+ */
+export function SubagentModelSelectionFields(props: SubagentModelSelectionFieldsProps) {
+  const { t, state } = props
+  const defaultId = useId()
+  const [open, setOpen] = useState(false)
+  const disabled = !state.writable || state.saving
+  if (open && disabled) setOpen(false)
+  const { groups: availableGroups, unavailable } = groupCandidates(state.enabled ? state.candidates : [])
+  const inherit = t('subagentDefaultModelInherit')
+  const defaultKey = state.defaultKey ?? ''
+  const selected = state.defaultCandidates.find(model => model.key === defaultKey)
+  const defaultLabel = selected === undefined ? inherit
+    : selected.available ? `${selected.modelName} · ${selected.providerName}` : `${selected.provider}/${selected.model}`
+  const items: MenuEntry[] = []
+  if (open) {
+    const defaults = groupCandidates(state.defaultCandidates)
+    items.push({ id: '', label: inherit })
+    for (const [provider, group] of defaults.groups) {
+      items.push({ type: 'label', id: `provider:${provider}`, text: group.providerName })
+      for (const model of group.candidates) {
+        items.push({ id: model.key, label: (
+          <>
+            <span aria-hidden="true">{model.modelName}</span>
+            <span className={fieldCss.srOnly}>{`${model.modelName} · ${group.providerName}`}</span>
+          </>
+        ) })
+      }
+    }
+    if (defaults.unavailable.length > 0) {
+      items.push({ type: 'label', id: 'unavailable', text: t('subagentModelSelectionUnavailableGroup') })
+      for (const model of defaults.unavailable) {
+        items.push({ id: model.key, label: `${model.provider}/${model.model}` })
+      }
     }
   }
   const renderCandidate = (candidate: SubagentModelCandidate) => (
@@ -58,8 +97,59 @@ export function SubagentModelSelectionFields(props: SubagentModelSelectionFields
         : null}
     </label>
   )
+  const catalogFeedback = (
+    <>
+      {state.catalogStatus === 'loading'
+        ? <p className={css.notice} role="status">{t('subagentModelSelectionLoading')}</p>
+        : null}
+      {state.catalogStatus === 'error'
+        ? (
+          <div className={css.catalogError} role="alert">
+            <span>{t('subagentModelSelectionLoadFailed')}</span>
+            <button type="button" disabled={state.saving} onClick={props.retryCatalog}>
+              {t('subagentModelSelectionRetry')}
+            </button>
+          </div>
+        )
+        : null}
+      {state.catalogPartial
+        ? <p className={css.notice}>{t('subagentModelSelectionPartial')}</p>
+        : null}
+    </>
+  )
   return (
     <>
+      <div className={css.toggleRow}>
+        <div className={css.permission}>
+          <label id={`${defaultId}-label`} htmlFor={defaultId}>{t('subagentDefaultModel')}</label>
+          <p className={css.hint} id={`${defaultId}-hint`}>
+            {t('subagentDefaultModelHint')}
+            {selected?.available === false && state.catalogStatus === 'ready'
+              ? <span className={css.unavailable}> {t('subagentModelSelectionUnavailable')}</span>
+              : null}
+          </p>
+        </div>
+        <Menu
+          className={fieldCss.anchor}
+          portal align="end" autoFocus
+          open={open} onClose={() => { setOpen(false) }}
+          items={items} selectedId={defaultKey}
+          onSelect={(key) => {
+            setOpen(false)
+            if (key !== defaultKey) props.selectDefault(key === '' ? undefined : key)
+          }}
+          anchor={(
+            <button type="button" id={defaultId} className={fieldCss.select} disabled={disabled}
+              aria-haspopup="menu" aria-expanded={open}
+              aria-labelledby={`${defaultId}-label ${defaultId}-value`} aria-describedby={`${defaultId}-hint`}
+              onClick={() => { setOpen(!open) }}>
+              <span id={`${defaultId}-value`} className={fieldCss.value}>{defaultLabel}</span>
+              <IconChevronDownOutlineRegular size={12} className={fieldCss.chevron} />
+            </button>
+          )}
+        />
+      </div>
+      {!state.enabled && catalogFeedback}
       <div className={css.permission}>
         <div className={css.toggleRow}>
           <span className={css.toggleLabel}>{t('subagentModelSelectionToggle')}</span>
@@ -77,22 +167,7 @@ export function SubagentModelSelectionFields(props: SubagentModelSelectionFields
       {state.enabled
         ? (
           <div className={css.selection}>
-            {state.catalogStatus === 'loading'
-              ? <p className={css.notice} role="status">{t('subagentModelSelectionLoading')}</p>
-              : null}
-            {state.catalogStatus === 'error'
-              ? (
-                <div className={css.catalogError} role="alert">
-                  <span>{t('subagentModelSelectionLoadFailed')}</span>
-                  <button type="button" disabled={state.saving} onClick={props.retryCatalog}>
-                    {t('subagentModelSelectionRetry')}
-                  </button>
-                </div>
-              )
-              : null}
-            {state.catalogPartial
-              ? <p className={css.notice}>{t('subagentModelSelectionPartial')}</p>
-              : null}
+            {catalogFeedback}
             {state.candidates.length > 0
               ? (
                 <fieldset className={css.models}>

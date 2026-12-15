@@ -38,12 +38,12 @@ Connect them in **Settings → Models → Sign in with your subscription**.
 | Provider | How you connect |
 |---|---|
 | Claude, ChatGPT/Codex, Grok | [Subscription sign-in](packages/fi/client-ui-model-signin/README.md) |
-| GitHub Copilot, Cursor, Kiro, Cline, Gemini Code Assist | [Browser, device, or account-key sign-in](packages/fi/llm-subscriptions/README.md) |
+| GitHub Copilot, Cursor, Kiro, Cline | [Browser, device, or account-key sign-in](packages/fi/llm-subscriptions/README.md) |
 | Antigravity | [Google account sign-in](packages/fi/llm-antigravity/README.md) |
 | OpenCode Console | [Console sign-in](packages/fi/llm-opencode/README.md) |
 | Ollama Cloud | [Device approval](packages/fi/llm-ollama/README.md) |
 
-Each provider keeps its own models, credits, and quotas, and a successful sign-in does not guarantee inference access. Gemini Code Assist also needs a configured Google OAuth client and an eligible project.
+Each provider keeps its own models, credits, and quotas, and a successful sign-in does not guarantee inference access.
 
 ## Download
 

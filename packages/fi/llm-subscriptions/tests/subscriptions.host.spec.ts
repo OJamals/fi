@@ -8,14 +8,13 @@ import { Context } from '@deepseek-ai/cordis'
 import AuthorizationService from '@deepseek-ai/dsh-authorization'
 import { credentialKey } from '@deepseek-ai/dsh-credentials'
 import LocalCredentialProvider from '@deepseek-ai/dsh-credentials-local'
-import LlmRuntime from '@deepseek-ai/dsh-llm'
+import LlmRuntime, { APP_IDENTITY, userAgent } from '@deepseek-ai/dsh-llm'
 import type { StreamChunk } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import SubscriptionService from '../src/index.ts'
 import { SubscriptionAdapter } from '../src/adapter.ts'
 import { registerFlows, resolveGrant } from '../src/authorization.ts'
 import { catalog } from '../src/catalog.ts'
-import { discoverProject, refreshGemini } from '../src/gemini-auth.ts'
 import type { SubscriptionGrant, SubscriptionOptions } from '../src/protocol.ts'
 import { liveConfig } from '../../../settings/settings/tests/live-config.ts'
 
@@ -28,10 +27,6 @@ const options: SubscriptionOptions = {
   defaultContextWindow: 32768,
   defaultMaxTokens: 1024,
   kiroRegion: 'us-east-1',
-  geminiProjectId: '',
-  geminiClientId: 'client',
-  geminiClientSecret: 'public-client',
-  geminiCallbackPort: 45289,
 }
 const seed: SubscriptionGrant = {
   provider: 'cline',
@@ -146,43 +141,6 @@ it.each(['cursor', 'kiro'] as const)('commits %s only after browser or device ap
   expect(await resolveGrant(ctx, provider, options)).toMatchObject({ provider })
 })
 
-it.each(['geminiClientId', 'geminiClientSecret'] as const)('rejects missing %s before Google authorization or refresh', async (field) => {
-  const config = { ...options, [field]: '' }
-  const ctx = await harness()
-  registerFlows(ctx, () => config)
-  const notify = vi.fn()
-  const fetch = vi.fn()
-  vi.stubGlobal('fetch', fetch)
-  const key = credentialKey('fi-subscriptions', 'gemini-cli')
-  await expect(ctx.authorization.begin({ key, method: 'oauth', interaction: {
-    notify, prompt: async () => '',
-  } })).rejects.toThrow('Configure geminiClientId and geminiClientSecret')
-  await expect(refreshGemini({ ...seed, provider: 'gemini-cli' }, config))
-    .rejects.toThrow('Configure geminiClientId and geminiClientSecret')
-  expect(notify).not.toHaveBeenCalled()
-  expect(fetch).not.toHaveBeenCalled()
-  expect(await ctx.credentials.readRecord(key)).toBeUndefined()
-})
-
-it('uses Code Assist project envelope and shared Gemini stream translation', async () => {
-  const grant: SubscriptionGrant = { ...seed, provider: 'gemini-cli', subscriptionAuth: { projectId: 'test-project' } }
-  script(async (request) => {
-    if (request.url.endsWith('retrieveUserQuota')) return Response.json({ buckets: [{ modelId: 'gemini-test' }] })
-    expect(request.url).toBe('https://cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse')
-    const body: unknown = await request.json()
-    expect(body).toMatchObject({ model: 'gemini-test', project: 'test-project' })
-    expect(body).toHaveProperty('request.contents')
-    expect(body).not.toHaveProperty('userAgent')
-    return new Response(`data: ${JSON.stringify({ response: { candidates: [{ content: { parts: [{ text: 'PONG' }] }, finishReason: 'STOP' }] } })}\n\n`,
-      { headers: { 'content-type': 'text/event-stream' } })
-  })
-  const adapter = new SubscriptionAdapter(() => options, async () => grant, () => ({}))
-  const chunks: StreamChunk[] = []
-  for await (const chunk of adapter.stream({ provider: 'gemini-cli', model: 'gemini-test',
-    messages: [{ role: 'user', content: [{ type: 'text', text: 'PING' }] }] })) chunks.push(chunk)
-  expect(chunks).toContainEqual(expect.objectContaining({ type: 'text-delta', text: 'PONG' }))
-  expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
-})
 afterEach(async () => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -190,13 +148,13 @@ afterEach(async () => {
   for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true })
 })
 
-it('exposes native flows and adopts Cline through Loader without Google client configuration', async () => {
+it('exposes native flows and adopts Cline through Loader', async () => {
   const ctx = await harness()
   const live = await liveConfig(ctx, SubscriptionService, {
-    ...options, geminiClientId: '', geminiClientSecret: '', providers: {},
+    ...options, providers: {},
   }, 'fi-subscriptions')
   expect(ctx.authorization.list().map(row => row.key)).toEqual(
-    ['cursor', 'kiro', 'cline', 'gemini-cli'].map(id => `fi-subscriptions/${id}`),
+    ['cursor', 'kiro', 'cline'].map(id => `fi-subscriptions/${id}`),
   )
   expect(ctx.llm.listProviders()).toEqual([])
   await ctx.credentials.modifyRecord(clineKey, async () => ({ kind: 'grant', payload: seed }))
@@ -261,35 +219,6 @@ it('serializes Kiro refresh and retains refresh token when upstream omits rotati
   expect(fetch).toHaveBeenCalledOnce()
 })
 
-it('fails Code Assist entitlement without inventing an eligible project', async () => {
-  script(() => Response.json({ ineligibleTiers: [{ reasonCode: 'UNSUPPORTED_CLIENT' }] }))
-  await expect(discoverProject('token', options, new AbortController().signal)).rejects.toThrow('UNSUPPORTED_CLIENT')
-})
-
-it('omits a configured Cloud project from free-tier onboarding metadata', async () => {
-  script(async (request) => {
-    const body: unknown = await request.json()
-    if (request.url.endsWith(':loadCodeAssist'))
-      return Response.json({ allowedTiers: [{ id: 'free-tier', isDefault: true }] })
-    expect(body).toEqual({ tierId: 'free-tier', metadata: {
-      ideType: 'IDE_UNSPECIFIED', pluginType: 'GEMINI', platform: 'PLATFORM_UNSPECIFIED',
-    } })
-    return Response.json({ done: true, response: { cloudaicompanionProject: 'free-project' } })
-  })
-  expect(await discoverProject('token', { ...options, geminiProjectId: 'configured-project' }, new AbortController().signal))
-    .toBe('free-project')
-})
-
-it('deduplicates Gemini quota models and rejects malformed catalogs', async () => {
-  const grant: SubscriptionGrant = { ...seed, provider: 'gemini-cli', subscriptionAuth: { projectId: 'project-id' } }
-  script(() =>
-    Response.json({ buckets: [{ modelId: 'gemini-test' }, { modelId: 'gemini-test' }, { modelId: 'not-chat' }] }),
-  )
-  expect(await catalog(grant, options)).toEqual(['gemini-test'])
-  script(() => Response.json({ buckets: false }))
-  await expect(catalog(grant, options)).rejects.toThrow()
-})
-
 it.each([
   { model: 'cline-free/test', sessionId: undefined, maxTokens: undefined },
   { model: 'cline-pass/test', sessionId: SessionId('cline-session'), maxTokens: 2048 },
@@ -298,6 +227,8 @@ it.each([
     if (request.url.endsWith('recommended-models')) return Response.json(models)
     expect(request.url).toBe('https://api.cline.bot/api/v1/chat/completions')
     expect(request.headers.get('x-client-type')).toBe('fi')
+    expect(request.headers.get('x-client-version')).toBe(APP_IDENTITY.version)
+    expect(request.headers.get('user-agent')).toBe(userAgent())
     expect(request.headers.get('x-task-id')).toBe(sessionId ?? null)
     const body = await request.text()
     expect(body).not.toContain(seed.accessToken)

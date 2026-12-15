@@ -16,12 +16,8 @@ import { decodeProto, frame, pb, str } from './subscription-protobuf.ts'
 
 // AgentService protocol adapted from 9router (MIT); see packages/fi/llm-subscriptions/NOTICE.md.
 const HOST = 'https://agent.api5.cursor.sh'
-/**
- * The Cursor desktop build presented as `x-cursor-client-version`. 3.27.22 is the current
- * stable macOS release, read on 2026-11-01 from Cursor's update feed and download API. It
- * is the product version the IDE reports, not a captured fingerprint of a running client.
- */
-export const CURSOR_CLIENT_VERSION = '3.27.22'
+/** Stable macOS desktop version from Cursor's download API for the client version header. */
+export const CURSOR_CLIENT_VERSION = '3.34.23'
 
 function machineIdOf(token: TokenData): string {
   const machine = token.subscriptionAuth?.machineId

@@ -53,6 +53,8 @@ Generic command rows retain the ordinary command glyph in every lifecycle state;
 
 -----
 
+An empty user message with an RPC ID marks a manual continuation. Chat displays the request as a turn trigger so the transcript shows who resumed generation without repeating the original prompt.
+
 <a id="turn-token-usage"></a>
 ## Turn token usage
 

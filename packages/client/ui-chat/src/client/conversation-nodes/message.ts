@@ -73,6 +73,9 @@ export const messageDefinition: ConversationNodeDefinition<MessageNode> = {
   start: (_context, match, reader) => {
     const event = match.event
     if (event.type !== 'user/message') throw new Error('input-message start requires user/message')
+    if (event.data.source.kind === 'user' && 'rpcId' in event.data.source && event.data.content.length === 0) {
+      return { ...contextMessage(event, event.data), waking: true }
+    }
     if (event.data.source.kind !== 'user') {
       const nextTurn = reader.previous<InboxState>('inbox-next-turn')?.state
       const nextStep = reader.previous<InboxState>('inbox-next-step')?.state

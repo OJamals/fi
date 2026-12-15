@@ -50,6 +50,12 @@
     },
     {
       "path": "../product-analytics/tsconfig.client.json"
+    },
+    {
+      "path": "../../extensions/plugin-compat"
+    },
+    {
+      "path": "../../computer-use/cua"
     }
   ],
   "include": [

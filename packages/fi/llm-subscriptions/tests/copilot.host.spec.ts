@@ -36,9 +36,9 @@ it('presents the VS Code Copilot Chat client with stable per-account and per-con
   expect(headers).toMatchObject({
     authorization: 'Bearer copilot-token',
     'copilot-integration-id': 'vscode-chat',
-    'editor-version': 'vscode/1.144.0',
-    'editor-plugin-version': 'copilot-chat/0.72.0',
-    'user-agent': 'GitHubCopilotChat/0.72.0',
+    'editor-version': 'vscode/1.150.0',
+    'editor-plugin-version': 'copilot-chat/0.78.0',
+    'user-agent': 'GitHubCopilotChat/0.78.0',
     'x-github-api-version': '2025-05-01',
     'x-initiator': 'agent',
     'openai-intent': 'conversation-panel',
@@ -123,7 +123,7 @@ it('asks the account for its reset date, then falls back to the next UTC month',
   expect(seen[0]?.url).toBe('https://api.github.com/copilot_internal/user')
   expect(seen[0]?.headers.get('authorization')).toBe('token github-token')
   expect(seen[0]?.headers.get('x-github-api-version')).toBe('2025-04-01')
-  expect(seen[0]?.headers.get('editor-version')).toBe('vscode/1.144.0')
+  expect(seen[0]?.headers.get('editor-version')).toBe('vscode/1.150.0')
   answer(() => Response.json({ quota_reset_date: new Date(now + 2 * 86_400_000).toISOString() }))
   expect((await annotateQuotaFailure(quota(402), grant, undefined, now)).headers.get('retry-after')).toBe(String(2 * 86_400))
   for (const lookup of [

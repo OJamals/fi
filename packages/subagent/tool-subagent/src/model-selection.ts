@@ -87,13 +87,13 @@ function assertNonEmpty(value: string | undefined, field: keyof DelegationModelR
 }
 
 /**
- * Merge model-supplied selection fields over configured child defaults.
+ * Merge a Host default or explicit model selection over configured child defaults.
  * Provider and model form one route and must be supplied together. Changing
  * that route without an effort clears the configured route-owned effort.
  * @param parentOptions - Current parent values that supply missing child values.
  * @param configured - Tool-instance child defaults.
- * @param request - Model-facing route override.
- * @param enabled - Whether this tool instance permits model-facing selection.
+ * @param request - User default route or model-facing override.
+ * @param enabled - Whether the caller may supply this override.
  * @returns Child Agent options, preserving omission when no layer contributes one.
  */
 export function requestedAgentOptions(

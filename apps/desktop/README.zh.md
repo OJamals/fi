@@ -87,11 +87,11 @@ Node 准备内置解释器和 Python 库，无需系统 Python 或 pip。[下载
 
 Desktop 包操作与创作工具共用主运行时的 pnpm 分发，不再打包第二份 pnpm。离线安装保留 Python 可执行文件的相对链接别名。macOS 准备阶段在签名前仅保留通用原生二进制中的目标架构；每个原生二进制都必须包含该架构。所有解释器、Python 库、Office 和语音运行时仍随应用提供。
 
-macOS 主运行时准备阶段在签名前使用 `strip -S` 移除原生调试信息，并将原始二进制保留在目标构建目录的 `debug-originals/primary-runtime` 下。运行时导出和本地符号保持不变。Desktop 打包时排除 Domino 构建工具及 Zod、gaxios 和 fast-uri 测试夹具，保留其运行时源码导出和许可证。
+macOS 主运行时准备阶段在签名前使用 `strip -S` 移除原生调试信息，并将原始二进制保留在目标构建目录的 `debug-originals/primary-runtime` 下。运行时导出和本地符号保持不变。Desktop 保留 OpenTelemetry 的 Node 入口，排除其重复的 `build/esm` 和 `build/esnext` 构建产物。打包时还会排除 Domino 构建工具及 Zod、gaxios 和 fast-uri 测试夹具，保留其运行时源码导出和许可证。
 
 macOS 包将已签名的主运行时保存为 `runtime/primary-runtime/payload.tar.xz`，其 SHA-256 记录在 `runtime.json` 旁的 `archive.json` 中。Desktop 在插件管理需要 pnpm 之前，将完整运行时准备到 Harness 主目录的 `dsh-runtimes/dsh-primary-runtime`；工作区工具复用该安装。准备过程无需网络访问，在解压前验证归档条目，并在替换旧运行时前暂存更新。应用包保持只读。非 Windows 包排除 node-pty 仅供 Windows 使用的 ConPTY 二进制文件；Windows 包保留这些文件。
 
-签名完成后，macOS 打包流程使用透明文件系统压缩复制应用，并在替换构建产物前验证副本签名。本地安装或替换时，先退出 fi，再运行 `node apps/desktop/scripts/install-macos-application.mjs source.app /Applications/fi.app`；源应用签名无效时保留原有应用。压缩只改变实际磁盘占用，不改变逻辑文件大小，且目标文件系统必须支持压缩。归档解压和自动更新可能展开文件；重新运行此安装器可恢复压缩。应用启动时不会改写自身安装目录。
+签名完成后，macOS 安装程序会禁用 APFS 克隆，让 `ditto` 压缩符合条件的文件。替换应用前，安装程序会验证副本的签名。本地安装或替换时，先退出 fi，再运行 `node apps/desktop/scripts/install-macos-application.mjs source.app /Applications/fi.app`；源应用签名无效时保留原有应用。压缩只改变实际磁盘占用，不改变逻辑文件大小，且目标文件系统必须支持压缩。归档解压和自动更新可能展开文件；重新运行此安装器可恢复压缩。应用启动时不会改写自身安装目录。
 
 默认情况下，Electron 使用 `<Electron userData>/harness` 作为 Harness home。在 macOS 上，该路径为 `~/Library/Application Support/fi/harness`；其他平台使用 Electron 的 `userData` 目录。`fi-cli` 继续使用自己的默认 home。Desktop 的新 home 中没有 CLI 的会话历史、设置、凭据、插件或存储；两个 home 都不会被移动或删除。启动 FI 前设置非空 `FI_HOME` 可选择已有 home。Electron 与 Host 接收同一个解析后的 home，Electron 拥有 `$FI_HOME/profiles/desktop`。其 `dependencies` 包含 pnpm 安装的包；`dsh.profile.bundles` 依次以 `@deepseek-ai/dsh-base`、`@deepseek-ai/dsh-web-app`、`@fi/runtime-bundle` 和 `@fi/authorization-bundle` 开头，后接已启用插件。签名应用从 `resources/app.asar/dsh` 提供 fi、私有 Desktop Host、私有 FI bundle 及其生产依赖。打包应用选择 runtime profile 解析，不创建包链接；开发 profile 使用文件系统链接。宿主与插件在同一个 Electron Node 模式进程中执行；Desktop 不启用 `--preserve-symlinks`。npm 安装的 CLI 不能启动或修改此 profile。
 
@@ -321,6 +321,8 @@ pnpm run package:desktop:win:x64:unsigned
 该命令使用源码拥有的 `com.fi.app` 标识，并要求具备常规构建依赖，包括编译原生模块所需的 Python 和 Visual C++ 构建工具。Python 不在 `PATH` 中时，将 `PYTHON` 设置为其可执行文件路径。命令将安装包写入 `.desktop-build/targets/win-x64/unsigned-artifacts/`，省略自动更新配置，清除签名凭据，且不生成发布完成记录。它不需要 EV 凭据或更新源地址。签名打包和上传命令仍遵循正式发布要求。
 
 ### 未签名 macOS 测试构建
+
+桌面打包会在 Electron 归档外部署对应平台的[电脑操作助手](../../packages/computer-use/cua/README.zh.md)。在 macOS 上，主运行时文件签名后，助手作为独立应用签名。
 
 在 Apple Silicon 上，使用完整的未签名打包命令进行本地安装测试：
 

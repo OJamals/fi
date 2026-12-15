@@ -18,7 +18,7 @@ Antigravity OAuth 适配器与 Cloud Code 传输，为 fi 提供 Antigravity 登
 - [已知限制与延期工作](#known-limitations-and-deferred-work)
 - [开发备注](#dev-note)
 
-`callCodeAssistChat` 向原生 Code Assist 订阅适配器提供共享 Gemini 消息与 SSE 编解码器。它使用固定 Code Assist 端点、真实 FI 客户端头及明确的合格项目，不添加 Antigravity 请求身份。`callGeminiChat` 将同一编解码器应用于调用方指定的公开 Gemini `streamGenerateContent` 端点：HTTPS API 根地址、模型路径、`x-goog-api-key`、调用方提供的身份标头，以及不含 Cloud Code 信封和会话 ID 的简洁请求。它拒绝重定向，读取未包装和带 `response` 包装的事件，可替换 `thinkingConfig` 并补充 `generationConfig` 字段，且原样返回非成功的上游响应，由调用方分类。
+`callGeminiChat` 将 Gemini 消息和 SSE 编解码器应用于调用方指定的公开 Gemini `streamGenerateContent` 端点：HTTPS API 根地址、模型路径、`x-goog-api-key`、调用方提供的身份标头，以及不含 Cloud Code 信封和会话 ID 的简洁请求。它拒绝重定向，读取未包装和带 `response` 包装的事件，可替换 `thinkingConfig` 并补充 `generationConfig` 字段，且原样返回非成功的上游响应，由调用方分类。
 
 <a id="summary"></a>
 ## 概述

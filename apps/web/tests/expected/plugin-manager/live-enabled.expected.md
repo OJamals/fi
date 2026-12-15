@@ -3,6 +3,18 @@
 - button "插件说明"
 - button "刷新"
 - button "添加插件"
+- heading "连接" [level=3]
+- text: "3"
+- list:
+  - listitem:
+    - button "查看 MCP 服务器": MCP 服务器
+    - text: 连接本地命令或远程 HTTP 服务器，并选择加载工具的时机。
+  - listitem:
+    - button "查看 Codex 与 Claude Code": Codex 与 Claude Code
+    - text: 从本地插件目录导入技能、MCP 服务器和命令钩子。
+  - listitem:
+    - button "查看 电脑操作": 电脑操作
+    - text: 允许智能体在获得授权后读取和操作主机上的应用。
 - heading "实验性插件" [level=3]
 - text: "4"
 - button "更多"

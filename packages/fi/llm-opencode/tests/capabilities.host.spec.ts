@@ -14,7 +14,7 @@ import type { ConsoleGrant, ConsoleOptions } from '../src/protocol.ts'
 import { REGISTRY_URL } from '../src/registry.ts'
 
 const config: ConsoleOptions = {
-  server: 'https://opencode.ai/console', clientId: 'opencode-cli', userAgent: 'opencode/latest/2.2.5/cli',
+  server: 'https://opencode.ai/console', clientId: 'opencode-cli', userAgent: 'opencode/latest/2.5.1/cli',
   requestTimeoutMs: 1000, streamIdleTimeoutMs: 1000, refreshMarginMs: 120_000,
   catalogRetryCount: 0, catalogRetryDelayMs: 250, catalogCacheMs: 0, registryCacheMs: 300_000, registryStaleMs: 86_400_000,
   defaultContextWindow: 128_000, defaultMaxTokens: 8192,
@@ -95,7 +95,7 @@ afterEach(async () => {
 })
 
 describe('OpenCode native request headers and usage', () => {
-  it('sends one 2.2.5 session identity in every session header and asks chat streams for usage', async () => {
+  it('sends one session identity in every session header and asks chat streams for usage', async () => {
     const adapter = new OpenCodeAdapter(() => config, async () => grant)
     const captured = serve(model('@ai-sdk/openai-compatible'), completionsText)
     const chunks = await run(adapter)

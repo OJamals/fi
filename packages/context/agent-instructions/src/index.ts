@@ -89,7 +89,7 @@ export function apply(ctx: Context, config: Config): void {
     excludedScopes: ReadonlySet<string>
   }>()
   const projectionLifecycle = new AbortController()
-  type ProjectionTouch = { agent: Agent; path: string }
+  type ProjectionTouch = { agent: Agent; paths: readonly string[] }
   const executionTouches = new Map<ToolExecutionToken, ProjectionTouch[]>()
   ctx.effect(
     () => () => {
@@ -265,10 +265,10 @@ export function apply(ctx: Context, config: Config): void {
 
   const queueProjection = (
     agent: Agent,
-    touchedPath: string,
+    touchedPaths: readonly string[],
   ): void => {
     const previous = projectionTails.get(agent) ?? Promise.resolve()
-    const current = previous.then(() => composeAndSync(agent, projectionLifecycle.signal, [], [touchedPath]))
+    const current = previous.then(() => composeAndSync(agent, projectionLifecycle.signal, [], touchedPaths))
       .catch((error: unknown) => {
         if (!projectionLifecycle.signal.aborted) ctx.logger.warn('workspace instruction refresh failed: %o', error)
       })
@@ -296,7 +296,7 @@ export function apply(ctx: Context, config: Config): void {
   const projectTouch = (touch: ProjectionTouch): void => {
     const session = touch.agent.session
     if (!stepIsOpen(session)) {
-      queueProjection(touch.agent, touch.path)
+      queueProjection(touch.agent, touch.paths)
       return
     }
     const pending = stepTouches.get(session)
@@ -309,7 +309,7 @@ export function apply(ctx: Context, config: Config): void {
     const pending = stepTouches.get(session)
     if (pending === undefined) return
     stepTouches.delete(session)
-    for (const touch of pending) queueProjection(touch.agent, touch.path)
+    for (const touch of pending) queueProjection(touch.agent, touch.paths)
   })
 
   ctx.on('agent/pre-step', async (
@@ -340,12 +340,22 @@ export function apply(ctx: Context, config: Config): void {
     return { ...decision, messages: entered }
   })
 
+  const patchPaths = new WeakMap<object, Set<string>>()
+  ctx.on('fs/observed', (target, _observation, actor) => {
+    if (actor === undefined || !('name' in actor) || actor.name !== 'apply_patch') return
+    const paths = patchPaths.get(actor) ?? new Set<string>()
+    paths.add(target.displayPath)
+    patchPaths.set(actor, paths)
+  })
+
   ctx.on('tools/result', (exec: ToolExecution, result: ToolExecutionResult) => {
     const touches = executionTouches.get(exec.token) ?? []
     executionTouches.delete(exec.token)
     if (!result.isError && exec.agent !== undefined && !exec.signal.aborted) {
       const ownPath = filePathFromExecution(exec)
-      if (ownPath !== undefined) touches.push({ agent: exec.agent, path: ownPath })
+      if (ownPath !== undefined) touches.push({ agent: exec.agent, paths: [ownPath] })
+      const paths = patchPaths.get(exec)
+      if (paths !== undefined) touches.push({ agent: exec.agent, paths: [...paths] })
     }
     if (exec.parent !== undefined) {
       if (touches.length > 0) {

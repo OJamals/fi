@@ -4,7 +4,7 @@ import {
   IconAgentPresetOutlineRegular, IconClockOutlineRegular, IconBranchOutlineRegular,
   IconChevronDownOutlineRegular, IconContextInjectionOutlineRegular, IconCordisPluginOutlineRegular,
   IconGoalOutlineRegular, IconGlobeOutlineRegular, IconPaperPlaneOutlineRegular, IconQueueOutlineRegular,
-  type IconProps,
+  IconTriangleRightFillRegular, type IconProps,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ChatNodeViewProps } from '../contract/slots.ts'
 import { formatMessageClock } from './message-chrome.ts'
@@ -31,6 +31,12 @@ export function TurnTriggerNodeView({ node, t }: Pick<ChatNodeViewProps<'turn-tr
   const bodyId = useId()
   const details = turnTriggerDetails(node.data)
   const TriggerIcon = TRIGGER_ICONS[details.icon]
+  if (details.title === 'message.continuation.requested') return (
+    <div className={css.continuation} data-generation-continuation>
+      <IconTriangleRightFillRegular size={14} />
+      <span>{t('message.continuation.requested')}</span>
+    </div>
+  )
   const date = new Date(node.data.time)
   const time = formatMessageClock(node.data.time, t)
   return (

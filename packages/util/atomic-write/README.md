@@ -29,6 +29,8 @@ Use `writeFileAtomic` when a file-backed store must replace one already-rendered
 
 ### Writing a file atomically
 
+`writeFileAtomic` accepts a string or `Uint8Array`. Pass an `AbortSignal` as `withFileLock`’s `signal` to cancel lock acquisition. After entry, the operation handles cancellation.
+
 ```ts
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 

@@ -41,12 +41,12 @@ const PI_AI_SCOPE = 'llm-pi-ai'
  */
 export const SUBSCRIPTION_PROVIDER_IDS = [
   'anthropic', 'openai-codex', 'xai', 'antigravity', 'opencode-console', 'ollama-cloud',
-  'copilot', 'cursor', 'kiro', 'cline', 'gemini-cli',
+  'copilot', 'cursor', 'kiro', 'cline',
 ] as const
 
 const NATIVE_SCOPES: Readonly<Record<string, string>> = {
   'ollama-cloud': 'fi-ollama', 'opencode-console': 'fi-opencode', antigravity: 'fi-antigravity',
-  cursor: 'fi-subscriptions', kiro: 'fi-subscriptions', cline: 'fi-subscriptions', 'gemini-cli': 'fi-subscriptions',
+  cursor: 'fi-subscriptions', kiro: 'fi-subscriptions', cline: 'fi-subscriptions',
 }
 const OFFERED = SUBSCRIPTION_PROVIDER_IDS.map(provider => provider === 'copilot'
   ? 'llm-pi-ai/github-copilot' : `${NATIVE_SCOPES[provider] ?? PI_AI_SCOPE}/${provider}`)
