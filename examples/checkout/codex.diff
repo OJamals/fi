@@ -1,0 +1,23 @@
+--- starter/index.html
++++ Codex/index.html
+@@ -99,3 +99,2 @@
+     let quantity = 1
+-    let total = price
+     let applied = false
+@@ -103,2 +102,4 @@
+     function render() {
++      const subtotal = price * quantity
++      const total = applied ? subtotal * 0.8 : subtotal
+       get('minus').disabled = quantity === 1
+@@ -111,3 +112,2 @@
+       quantity += delta
+-      total = price * quantity
+       render()
+@@ -119,3 +119,2 @@
+       applied = true
+-      total *= 0.8
+       render()
+@@ -124,3 +123,2 @@
+       applied = false
+-      total = price * quantity
+       render()

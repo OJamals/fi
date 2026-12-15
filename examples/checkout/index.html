@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Studio checkout · fi coding challenge</title>
+  <style>
+    * { box-sizing: border-box }
+    body { margin: 0; min-height: 100svh; background: #e8e8e2; color: #171916; display: grid; place-items: center; padding: 18px; font: 16px/1.3 "Helvetica Neue", Arial, sans-serif; font-variant-numeric: tabular-nums }
+    main { width: min(100%, 416px); min-width: 0 }
+    header, section, .row, .step, .line { display:flex; align-items: center }
+    header { justify-content: space-between; margin-bottom: 17px; gap: 8px }
+    header b { font-size: 19px; letter-spacing:-.7px }
+    small, footer { font: 600 11px/1.4 ui-monospace, monospace; letter-spacing: 1px; text-transform: uppercase }
+    .sheet { padding: clamp(16px, 5.9vw, 26px); background: #fffefa; border-radius: 18px; box-shadow: 0 6px 18px #292b2610, 0 2px 4px #292b2607 }
+    h1 { font-weight: 600; font-size: 26px; margin: 0; letter-spacing: -1px }
+    .row { justify-content: space-between; gap: 6px }
+    section { margin: 20px 0 24px; gap: 18px; border-top: 1px solid #dedfd9; padding-top: 22px }
+    svg { flex: none; width: 25%; height: auto; box-shadow: 0 2px 6px #292b2622 }
+    .item { flex: 1 }
+    .name { font-weight: 600; font-size: 18px; letter-spacing: -.5px }
+    p { margin: 3px 0 13px; color: #64655f; font-size: 14px }
+    button { background: none; border: none; padding: 0; cursor: pointer; font: inherit; color: inherit }
+    button:focus-visible { outline: 3px solid #e37412; outline-offset: 3px }
+    button:disabled { opacity: .35; cursor: default }
+    .step { border: 1px solid #dadbd4; border-radius: 9px; width: fit-content }
+    .step button { font-size: 20px; width: 36px; height: 36px }
+    .step output { text-align: center; min-width: 22px; font-size: 15px; font-weight: 600 }
+    .line { padding: 6px 6px 6px 16px; justify-content: space-between; gap: 4px; background: #e9efff; color: #1435bb; border-radius: 12px }
+    .code { font-size: 16px; font-weight: 700; letter-spacing: .3px }
+    #apply { background: #153ede; color: #fff; font-weight: 600; border-radius: 8px; padding: 12px 22px; min-height: 45px }
+    #apply:hover { background: #0c2dc1 }
+    #apply:active, #apply.pressed { transform: scale(.95) }
+    .offer { font-size: 14px; margin: 11px 0 20px; color: #51534f }
+    #remove { text-decoration: underline; font-weight: 500 }
+    .total { border-top: 1.5px dashed #c9cbc3; padding-top: 15px; font-size: 20px; font-weight: 600; letter-spacing: -.6px }
+    #total { font-size: 46px; letter-spacing: -2.4px; font-weight: 600 }
+    footer { text-align: center; color: #63655c; margin-top: 19px }
+    @media (max-width: 370px) { section { gap: 10px } .name, .code { font-size: 15px } #total { font-size: 38px } .step button { width: 33px } .offer { font-size: 12px } }
+    #checks { margin: 20px auto 0; text-align: center; color: #1435bb }
+    #run, #copy { background: #171916; color: white; border-radius: 10px; font-size: 15px; padding: 12px 19px; font-weight: 600 }
+    #result { padding: 20px; border-radius: 16px; background: #fffefa; text-align: left; color: #171916; margin-top: 16px }
+    h2 { font-size: 25px; letter-spacing: -1px; margin: 0 0 10px }
+    #cases { padding: 0; list-style: none; font-size: 14px; margin: 0 0 18px }
+    #cases li { padding: 7px 0; display: flex; justify-content: space-between; gap: 8px; border-bottom: 1px solid #e6e6df }
+    #cases b { font-size: 13px; color: #057041; white-space: nowrap }
+    #cases .fail { color: #b33e20 }
+    #model { border: 1px solid #c5c8c5; padding: 11px 10px; min-width: 0; flex: 1; font: inherit; font-size: 15px; border-radius: 9px }
+    #share { display: block; white-space: pre-wrap; font-size: 13px; margin-top: 12px; overflow-wrap: anywhere; user-select: all }
+    #share:empty { display: none }
+    #copy { background: #153ede }
+    #run-note { font-size: 13px; margin: 7px 0 0 }
+  </style>
+</head>
+<body>
+  <main>
+    <header><b>fi / Coding challenge</b><small>01 &nbsp; Checkout</small></header>
+    <div class="sheet">
+      <div class="row"><h1>Your cart</h1><small>USD</small></div>
+      <section>
+        <svg viewBox="0 0 90 112" aria-label="Blue waves and an orange sun on a cream print" role="img">
+          <rect width="90" height="112" fill="#f8edcf"/>
+          <circle cx="59" cy="35" r="23" fill="#ff552e"/>
+          <path fill="#163edd" d="M0 28Q24 27 46 52T90 72V112H0Z"/>
+          <path stroke="#f8edcf" stroke-width="2" fill="none" d="M-4 35Q22 33 44 58T94 80M-4 43Q22 41 44 66T94 88M-4 51Q22 49 44 74T94 96M-4 59Q22 57 44 82T94 104M-4 67Q22 65 44 90T94 112"/>
+        </svg>
+        <div class="item">
+          <div class="row name"><span>Blue Hour</span><span>$100</span></div>
+          <p>Studio print · 18 × 24 in</p>
+          <div class="step">
+            <button id="minus" aria-label="Decrease quantity">−</button>
+            <output id="quantity" aria-label="Quantity">1</output>
+            <button id="plus" aria-label="Increase quantity">+</button>
+          </div>
+        </div>
+      </section>
+      <div class="line"><span class="code">STUDIO20</span><button id="apply">Apply</button></div>
+      <div class="row offer"><span>20% off · One use per order</span><button id="remove" hidden>Remove</button></div>
+      <div class="row total">Total <output id="total" aria-label="Total price"></output></div>
+    </div>
+    <div id="checks">
+      <button id="run" aria-describedby="run-note">Run 6 checks</button>
+      <p id="run-note">This resets the sample cart.</p>
+      <div id="result" hidden>
+        <h2 id="score" aria-live="polite"></h2>
+        <ul id="cases"></ul>
+        <div class="row">
+          <input id="model" aria-label="Model name (optional)" maxlength="60" placeholder="Model (optional)">
+          <button id="copy">Copy score</button>
+        </div>
+        <output id="share"></output>
+      </div>
+    </div>
+    <footer>Sample cart · No payment</footer>
+  </main>
+  <script>
+    const get = id => document.getElementById(id)
+    const price = 100
+    let quantity = 1
+    let total = price
+    let applied = false
+
+    function render() {
+      get('minus').disabled = quantity === 1
+      get('quantity').textContent = quantity
+      get('total').textContent = '$' + Number(total.toFixed(2))
+      get('remove').hidden = !applied
+    }
+
+    function changeQuantity(delta) {
+      quantity += delta
+      total = price * quantity
+      render()
+    }
+
+    get('minus').onclick = () => changeQuantity(-1)
+    get('plus').onclick = () => changeQuantity(1)
+    get('apply').onclick = () => {
+      applied = true
+      total *= 0.8
+      render()
+    }
+    get('remove').onclick = () => {
+      applied = false
+      total = price * quantity
+      render()
+    }
+    render()
+  </script>
+  <script>
+    // The six checks exercise the displayed cart through its public controls.
+    (() => {
+      const el = id => document.getElementById(id)
+      const checks = [
+        ['Apply 20%', 'apply', 80],
+        ['Apply again', 'apply', 80],
+        ['Add one print', 'plus', 160],
+        ['Take one away', 'minus', 80],
+        ['Remove code', 'remove', 100],
+        ['Apply after removal', 'apply', 80]
+      ]
+      let score = ''
+      let failed = []
+      function reset() {
+        if (!el('remove').hidden) el('remove').click()
+        while (Number(el('quantity').textContent) > 1) {
+          const before = Number(el('quantity').textContent)
+          el('minus').click()
+          if (Number(el('quantity').textContent) >= before) break
+        }
+      }
+      el('run').onclick = () => {
+        reset()
+        failed = []
+        el('cases').replaceChildren()
+        el('copy').textContent = 'Copy score'
+        el('share').textContent = ''
+        for (const [name, id, expected] of checks) {
+          const button = el(id)
+          const available = !button.hidden && !button.disabled
+          if (available) button.click()
+          const actual = Number(el('total').textContent.replace(/[$,]/g, ''))
+          const ok = actual === expected && (available || name === 'Apply again')
+          if (!ok) failed.push(name)
+          const row = document.createElement('li')
+          const value = document.createElement('b')
+          row.textContent = name
+          value.className = ok ? 'pass' : 'fail'
+          value.textContent = ok ? '✓ $' + expected : '$' + actual + ' ≠ $' + expected
+          if (!ok && !available) value.textContent = 'Unavailable'
+          row.append(value)
+          el('cases').append(row)
+        }
+        reset()
+        score = (checks.length - failed.length) + '/' + checks.length
+        el('score').textContent = score + ' checks passed'
+        el('result').hidden = false
+        el('result').scrollIntoView({block: 'nearest'})
+      }
+      el('model').oninput = () => {
+        el('copy').textContent = 'Copy score'
+        el('share').textContent = ''
+      }
+      el('copy').onclick = async () => {
+        const model = el('model').value.trim()
+        const result = (model ? model + ' · ' : '') + 'fi checkout challenge · ' + score +
+          (failed.length ? '\nMissed ' + failed.join(', ') + '.' : '\nThe discount survives repeat clicks and quantity changes.') +
+          '\nTry it with your model → https://github.com/OJamals/fi'
+        el('share').textContent = result
+        try {
+          await navigator.clipboard.writeText(result)
+          el('copy').textContent = 'Copied'
+        } catch {
+          el('copy').textContent = 'Select text'
+          const range = document.createRange()
+          range.selectNodeContents(el('share'))
+          window.getSelection().removeAllRanges()
+          window.getSelection().addRange(range)
+        }
+      }
+    })()
+  </script>
+</body>
+</html>

@@ -4,19 +4,36 @@
 
 <img src="apps/web/public/fi-logo.png" alt="fi" width="88">
 
-**Your AI subscriptions, together in one agentic workspace.**
+**Use Claude, ChatGPT/Codex, Grok and more in one open-source coding app.**
 
-Sign in with the AI plans you already have (Claude, ChatGPT/Codex, Grok, GitHub Copilot, Cursor, and more) and choose the model for each conversation in one open-source coding app.
+Keep your accounts signed in, choose a model for each chat and review the changes before you merge. Give two agents the same task in separate workspaces to compare their fixes.
 
 [![Latest release](https://img.shields.io/github/v/release/OJamals/fi?label=release)](https://github.com/OJamals/fi/releases/latest) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE) [![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey)](#download)
 
-[Download](#download) · [Features](#features) · [Providers](#supported-providers) · [Get started](#get-started) · [Run from source](#run-from-source) · [Contribute](.github/CONTRIBUTING.md)
+[Download fi](https://github.com/OJamals/fi/releases/latest) · [Try the checkout challenge](#checkout-challenge) · [Features](#features) · [Providers](#supported-providers) · [Get started](#get-started) · [Run from source](#run-from-source) · [Contribute](.github/CONTRIBUTING.md)
 
 </div>
 
-![fi coding demo: connect a ChatGPT subscription, choose a model, build a focus timer, and run its tests](https://raw.githubusercontent.com/OJamals/fi/refs/heads/fi-readme-assets/2026-10-17/fi-coding-demo.gif)
+[![A coupon stacks twice in a sample checkout. Claude Code and Codex fix it in separate fi terminals and pass the same six checks.](https://raw.githubusercontent.com/OJamals/fi/refs/heads/fi-readme-assets/2026-12-15/checkout.gif)](https://github.com/OJamals/fi/raw/refs/heads/fi-readme-assets/2026-12-15/checkout.mp4)
 
-Connect a ChatGPT subscription, pick a model, then build and test a focus-timer app. The clip is condensed; [watch the full video](https://github.com/OJamals/fi/raw/refs/heads/fi-readme-assets/2026-10-17/fi-coding-demo.mp4).
+## Checkout challenge
+
+Click **Apply** twice and a $100 print costs $64. Add a second print and the discount disappears. Can your agent fix both bugs with one prompt?
+
+1. Open [index.html](examples/checkout/index.html) on GitHub and choose **Download raw file**. Save it in an empty folder and open the file in your browser. **Run 6 checks** should show **3/6**. The sample works offline and takes no payments.
+2. Open the folder in fi and [choose a model](#get-started). For a comparison, make a second copy of the original folder and open it as a separate workspace.
+3. Give each agent the same prompt, inspect its changes, then reload each file and run the checks again.
+
+> Fix the coupon in index.html. STUDIO20 should take 20% off the current subtotal once, even after quantity changes. Removing the coupon must restore the full subtotal. Keep the controls and layout intact. Only edit the cart logic in the first script. Leave the six checks unchanged. Explain your fix in one sentence.
+
+<details>
+<summary>Compare the two patches and see the scores</summary>
+
+In one recorded run, Claude Code and Codex each passed **6/6**. Both started with identical files and left the six checks unchanged. [Claude Code](examples/checkout/claude.diff) recalculated the total on every render. [Codex](examples/checkout/codex.diff) also removed the stored total, so the click handlers only update the quantity and coupon state.
+
+The recording uses the separately installed Claude Code and Codex CLIs in [fi’s integrated terminals](packages/client/ui-sidebar-terminal/README.md). Each CLI used its own sign-in. The checks ran in Chromium. The [short video](https://github.com/OJamals/fi/raw/refs/heads/fi-readme-assets/2026-12-15/checkout.mp4) condenses the run.
+
+</details>
 
 ## Features
 
@@ -27,9 +44,12 @@ Connect a ChatGPT subscription, pick a model, then build and test a focus-timer 
 - **Built-in web search.** Uses your subscription's search when available and free Bing search otherwise. [Choose a provider](packages/fi/web-search-preferences/README.md).
 - **Image generation.** Create and edit images with an eligible [Codex, Grok, or Antigravity account](packages/fi/tool-image-generation/README.md).
 - **Plugins and MCP.** Add [MCP servers and plugins](packages/mcp/README.md), or [import Claude Code and Codex contributions](packages/extensions/plugin-compat/README.md); imported servers and hooks start disabled.
+- **[fi for Chrome](https://github.com/OJamals/fi/tree/v1.0.4#fi-for-chrome).** Continue a desktop conversation in the side panel and approve proposed page actions. The extension loads unpacked from the desktop app.
 - **Desktop, web, or CLI.** Desktop apps for macOS, Windows, and Linux with automatic updates; the browser app and headless CLI run from source.
 
 ## Supported providers
+
+These are the sign-in options in this source checkout. The [release guide](https://github.com/OJamals/fi/tree/v1.0.4#supported-providers) lists providers for the packaged app.
 
 Connect them in **Settings → Models → Sign in with your subscription**.
 
@@ -45,11 +65,13 @@ Each provider keeps its own models, credits, and quotas, and a successful sign-i
 
 ## Download
 
-| Platform | v1.0.1 download | Signing |
+[Open the latest stable release](https://github.com/OJamals/fi/releases/latest) and choose the file for your platform under **Assets**.
+
+| Platform | File | Signing |
 |---|---|---|
-| macOS · Apple Silicon | [DMG](https://github.com/OJamals/fi/releases/download/v1.0.1/fi-1.0.1-mac-arm64.dmg) | Signed and notarized |
-| Windows · x64 | [Installer](https://github.com/OJamals/fi/releases/download/v1.0.1/fi-1.0.1-win-x64-unsigned.exe) | Unsigned |
-| Linux · x64 | [AppImage](https://github.com/OJamals/fi/releases/download/v1.0.1/fi-1.0.1-linux-x64.AppImage) | Unsigned |
+| macOS · Apple Silicon | `fi-<version>-mac-arm64.dmg` | Signed and notarized |
+| Windows · x64 | `fi-<version>-win-x64-unsigned.exe` | Unsigned |
+| Linux · x64 | `fi-<version>-linux-x64.AppImage` | Unsigned |
 
 On macOS, drag fi from the DMG into Applications. On Linux, make the AppImage executable. Installed apps check [GitHub Releases](https://github.com/OJamals/fi/releases) for updates; use **Check for Updates** in the app menu.
 
@@ -61,6 +83,15 @@ On macOS, drag fi from the DMG into Applications. On Linux, make the AppImage ex
 4. Describe a task, approve the permissions it requests, and review the file changes.
 
 Read the [safety guide](docs/SAFETY.md) before granting tools access to local files or commands.
+
+<details>
+<summary>Watch a ChatGPT subscription build and test a focus timer</summary>
+
+![fi coding demo: connect a ChatGPT subscription, choose a model, build a focus timer, and run its tests](https://raw.githubusercontent.com/OJamals/fi/refs/heads/fi-readme-assets/2026-10-17/fi-coding-demo.gif)
+
+Connect a ChatGPT subscription, pick a model, then build and test a focus-timer app. [Watch the full video](https://github.com/OJamals/fi/raw/refs/heads/fi-readme-assets/2026-10-17/fi-coding-demo.mp4).
+
+</details>
 
 <a id="run"></a>
 
