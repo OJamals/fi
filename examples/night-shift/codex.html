@@ -1,0 +1,854 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Night Shift Music Festival</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --ink: #090718;
+      --paper: #fffaef;
+      --signal: #e3ff35;
+      --beat: 500ms;
+      --gutter: clamp(16px, 5vw, 28px);
+      --width: min(calc(100% - 2 * var(--gutter)), max(56svh, 320px), 540px);
+      --gap: clamp(14px, 2.6svh, 28px);
+    }
+    * { box-sizing: border-box }
+    body, h1, h2, p, ul { margin: 0 }
+    body {
+      background: var(--ink);
+      color: var(--paper);
+      font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    svg, canvas { display: block }
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+    main {
+      position: relative;
+      isolation: isolate;
+      min-height: 100vh;
+      min-height: 100svh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      overflow: hidden;
+    }
+    .art {
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      pointer-events: none;
+      overflow: hidden;
+    }
+    .art canvas { position: absolute; inset: 0; width: 100% }
+    .art #floor, .art #listener { bottom: auto }
+    .art #listener { inset: auto; width: auto }
+    .meteor {
+      position: absolute;
+      height: 1px;
+      width: min(28vw, 18svh);
+      border-radius: 50%;
+      background: linear-gradient(90deg, #fff, #ffcef299 26%, transparent);
+      filter: drop-shadow(0 0 3px #ffc9ff);
+      transform: rotate(-32deg);
+      animation: streak calc(var(--beat) * 12) linear infinite;
+      opacity: 0;
+    }
+    @keyframes streak {
+      0% { transform: rotate(-32deg) translateX(100%) scaleX(.2); opacity: 0 }
+      6% { opacity: 1 }
+      14% { transform: rotate(-32deg) translateX(-50%); opacity: 0 }
+      100% { transform: rotate(-32deg) translateX(-50%); opacity: 0 }
+    }
+    .window { flex: 1; min-height: 136px; width: 100% }
+    header, .info { width: var(--width); text-align: center }
+    header {
+      margin-top: clamp(16px, 2.8svh, 36px);
+      position: relative;
+    }
+    .kicker, .lineup h2, .total-label {
+      text-transform: uppercase;
+      font-weight: 800;
+      font-size: clamp(10px, min(2.82vw, 1.56svh), 14px);
+      line-height: 1.2;
+      letter-spacing: .19em;
+    }
+    .kicker, .lineup h2 {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 1em;
+    }
+    .kicker { white-space: nowrap; line-height: 1.6 }
+    .wave {
+      height: 1.55em;
+      display: flex;
+      flex: 0 1 4.7em;
+      justify-content: space-between;
+      align-items: center;
+      color: var(--signal);
+    }
+    .wave:last-child { transform: scaleX(-1) }
+    .wave i {
+      background: currentColor;
+      width: 5%;
+      height: var(--peak);
+      animation: level var(--beat) ease-in-out infinite alternate;
+      animation-delay: var(--offset);
+    }
+    @keyframes level {
+      0% { transform: scaleY(.44) }
+      40% { transform: scaleY(1.16) }
+      65% { transform: scaleY(.72) }
+      100% { transform: scaleY(1) }
+    }
+    h1 { margin: clamp(6px, 1.3svh, 18px) -2% 0; position: relative }
+    .wordmark { width: 100%; overflow: visible }
+    .shine {
+      transform-box: fill-box;
+      transform-origin: center;
+      animation: glint calc(var(--beat) * 8) ease-in-out infinite;
+    }
+    .shine:nth-of-type(2) { animation-delay: -2s }
+    @keyframes glint {
+      0%, 50%, 100% { transform: scale(.84); opacity: .84 }
+      8% { transform: scale(1.16); opacity: 1 }
+      20% { transform: scale(.72); opacity: .72 }
+    }
+    .date {
+      font-size: clamp(20px, min(6.15vw, 3.25svh), 32px);
+      font-weight: 750;
+      letter-spacing: -.04em;
+      line-height: 1.18;
+    }
+    .where {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: .95em;
+      margin-top: 8px;
+      font-weight: 500;
+      font-size: clamp(14px, min(4vw, 2.1svh), 19px);
+      line-height: 1.3;
+      letter-spacing: -.015em;
+    }
+    .where span { display: inline-flex; align-items: center; gap: .4em }
+    .where svg {
+      width: 1.13em;
+      height: 1.13em;
+      color: var(--signal);
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2;
+      stroke-linejoin: round;
+      stroke-linecap: round;
+    }
+    .where::before { content: ""; height: .95em; width: 1px; background: #716481 }
+    .where span:first-child { order: -1 }
+    .lineup { margin: var(--gap) 0 calc(var(--gap) * 1.16) }
+    .lineup h2 { color: var(--signal); letter-spacing: .24em }
+    .lineup h2::before, .lineup h2::after {
+      content: "";
+      flex: 1;
+      height: 1px;
+      background: #4a415f;
+    }
+    ul {
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0;
+      margin-top: clamp(8px, 1.4svh, 16px);
+    }
+    li { position: relative; width: 29%; color: var(--paper); font-weight: 800 }
+    li svg { width: 100%; fill: currentColor }
+    li + li::before {
+      content: "";
+      position: absolute;
+      width: 13%;
+      aspect-ratio: 1;
+      left: -17.7%;
+      top: 50%;
+      transform: translateY(-50%);
+      clip-path: polygon(50% 0, 63% 36%, 100% 50%, 63% 64%, 50% 100%, 37% 64%, 0 50%, 37% 36%);
+      background: var(--signal);
+    }
+    .ticket {
+      --inset: clamp(14px, 4.5vw, 24px);
+      --tear: clamp(39px, 5.8svh, 54px);
+      background: var(--signal);
+      color: var(--ink);
+      border-radius: 9px;
+      position: relative;
+      padding: 0 var(--inset);
+    }
+    .ticket::before, .ticket::after {
+      content: "";
+      position: absolute;
+      top: var(--tear);
+      transform: translateY(-50%);
+      width: 8px;
+      height: 16px;
+      background: var(--ink);
+      border-radius: 0 16px 16px 0;
+      left: 0;
+    }
+    .ticket::after { left: auto; right: 0; border-radius: 16px 0 0 16px }
+    .ticket-head, .ticket-body, .ticket h2, .stepper, .total {
+      display: flex;
+      align-items: center;
+    }
+    .ticket-head, .ticket-body { justify-content: space-between }
+    .ticket-head {
+      height: var(--tear);
+      font-size: clamp(12px, min(3.4vw, 1.78svh), 16px);
+      font-weight: 550;
+      letter-spacing: -.015em;
+    }
+    .ticket h2 {
+      font-size: 1.22em;
+      text-transform: uppercase;
+      font-weight: 900;
+      letter-spacing: -.035em;
+      gap: .35em;
+    }
+    .ticket h2 svg { width: 1.32em; transform: rotate(-14deg) }
+    .ticket-body {
+      padding: clamp(10px, 1.72svh, 18px) 0;
+      background: repeating-linear-gradient(90deg, #09071870 0 5px, transparent 5px 9px) top / 100% 1px no-repeat;
+    }
+    .stepper { font-size: clamp(23px, 3.25svh, 30px); font-weight: 750 }
+    button {
+      width: clamp(44px, 5.8svh, 54px);
+      aspect-ratio: 1;
+      border-radius: 50%;
+      color: var(--signal);
+      background: var(--ink);
+      border: 2px solid var(--ink);
+      display: grid;
+      place-items: center;
+      padding: 0;
+      cursor: pointer;
+      touch-action: manipulation;
+      transition: transform .15s;
+    }
+    button svg { width: 48%; stroke: currentColor; stroke-width: 2.7 }
+    button:disabled { cursor: default; background: transparent; color: var(--ink); opacity: .43 }
+    button:focus-visible { outline: 3px solid #6615bc; outline-offset: 3px }
+    @media (hover: hover) {
+      button:enabled:hover { transform: scale(1.06); background: #352051 }
+    }
+    button:enabled:active { transform: scale(.92) }
+    #count { min-width: clamp(42px, 6svh, 60px) }
+    .total { gap: .6em; font-weight: 800 }
+    .total-label { letter-spacing: .1em }
+    #total {
+      font-size: clamp(30px, 4.4svh, 40px);
+      letter-spacing: -.055em;
+      font-weight: 800;
+      line-height: 1;
+    }
+    small {
+      display: block;
+      color: #b2acc6;
+      font-size: clamp(11px, 1.52svh, 13px);
+      line-height: 1.4;
+      letter-spacing: .035em;
+      padding: clamp(12px, 1.9svh, 20px) 0 clamp(14px, 2.2svh, 24px);
+    }
+    @media (max-width: 365px) {
+      .ticket { --inset: 13px }
+      .ticket h2 svg { display: none }
+      .total { gap: .35em }
+      #total { font-size: 28px }
+      #count { min-width: 38px }
+      button { width: 44px }
+      .kicker { font-size: 9px }
+      .where { font-size: 13px }
+    }
+    @media (min-width: 720px) and (min-aspect-ratio: 11/10), (min-width: 1100px) {
+      :root {
+        --width: min(43vw, max(60svh, 320px), 740px);
+        --gap: clamp(16px, 3svh, 36px);
+      }
+      main {
+        align-items: flex-start;
+        justify-content: center;
+        padding-left: max(5vw, (52vw - var(--width)) / 2);
+      }
+      .window { position: absolute; inset: 0 0 0 51%; width: auto }
+      .art::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(90deg, #090718fc, #090718ed 28%, #0c0623bb 44%, transparent 62%);
+      }
+      header { margin-top: 24px }
+      h1 { margin: 2.5% -1% 0 }
+      .info { margin-top: min(3svh, 36px) }
+      .ticket { --inset: clamp(18px, 2vw, 32px) }
+      .kicker { font-size: clamp(11px, min(1.25vw, 1.76svh), 18px) }
+      .where { font-size: clamp(16px, min(1.7vw, 2.25svh), 24px) }
+      .ticket-head { font-size: clamp(12px, min(1.6vw, 1.95svh), 20px) }
+    }
+    @media (max-height: 680px) {
+      header { margin-top: 12px }
+      h1 { margin-top: 6px; aspect-ratio: 2.05 }
+      .wordmark { height: 100% }
+      .where { margin-top: 6px }
+      .lineup { margin: 11px 0 14px }
+      .ticket { --tear: 36px; --inset: 14px }
+      .ticket-body { padding: 9px 0 }
+      small { padding: 8px 0 10px }
+    }
+    @media (min-width: 720px) and (max-height: 460px) {
+      header { margin-top: 8px }
+      .kicker { font-size: 10px }
+      h1 { width: 72%; margin: 3px auto 0 }
+      .info { margin-top: 6px }
+      .lineup { margin: 8px 0 11px }
+      small { padding: 5px 0 6px }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="art" aria-hidden="true">
+      <canvas id="city"></canvas>
+      <i class="meteor"></i><i class="meteor"></i><i class="meteor"></i>
+      <canvas id="floor"></canvas>
+      <canvas id="listener"></canvas>
+    </div>
+    <header>
+      <p class="kicker">
+        <span class="wave" aria-hidden="true"></span>
+        Electronic music festival
+        <span class="wave" aria-hidden="true"></span>
+      </p>
+      <h1>
+        <span class="sr-only">Night Shift</span>
+        <svg class="wordmark" aria-hidden="true" viewBox="0 0 368 196" preserveAspectRatio="none">
+          <defs>
+            <!-- The two lines share the same cut corners, slant and crossbar. -->
+            <path id="letter-h" d="M0 0H26V29H46V0H72V80H46V50H26V80H0Z"/>
+            <path id="letter-t" d="M0 0H68L65 21H45V80H19V21H0Z"/>
+            <g id="night">
+              <path d="M0 0H26L49 39V0H74V80H48L25 41V80H0V28L13 25H0Z"/>
+              <path d="M78 0H104V80H78Z"/>
+              <path d="M119 0H171L182 11V27H156V20H134V60H156V51H145V34H182V69L171 80H119L108 69V11Z"/>
+              <use href="#letter-h" x="186"/>
+              <use href="#letter-t" x="262"/>
+            </g>
+            <g id="shift" transform="translate(3 84) scale(1.028 1)">
+              <path d="M11 0H64L75 11V25H49V19H26V30H64L75 41V69L64 80H11L0 69V55H26V61H49V50H11L0 39V11Z"/>
+              <use href="#letter-h" x="79"/>
+              <path d="M155 0H181V80H155Z"/>
+              <path d="M185 0H250V21H211V32H244V52H211V80H185Z"/>
+              <use href="#letter-t" x="254"/>
+            </g>
+            <g id="type"><use href="#night"/><use href="#shift"/></g>
+            <path id="spark" d="M0 -21C2 -4 3 -3 17 0C3 2 2 4 0 21C-2 4 -3 2 -17 0C-3 -3 -2 -4 0 -21"/>
+          </defs>
+          <g transform="matrix(1 -.052 -.19 1 34 22)">
+            <use href="#type" y="8" fill="#120b2c" stroke="#120b2c" stroke-width="5"/>
+            <use href="#type" y="6" fill="#9052ff" stroke="#120b2c" stroke-width="3"/>
+            <use href="#type" stroke="#100820" stroke-width="5"/>
+            <use href="#night" fill="var(--paper)"/>
+            <use href="#shift" fill="var(--signal)"/>
+            <path fill="var(--paper)" d="M-13 25H16L-13 28Z M306 32H338L306 36Z"/>
+            <path fill="var(--signal)" d="M307 134H343L307 138Z M307 142H332L307 145Z"/>
+          </g>
+          <use class="shine" href="#spark" x="331" y="148" fill="var(--paper)"/>
+          <use class="shine" href="#spark" x="18" y="87" fill="var(--signal)"/>
+        </svg>
+      </h1>
+    </header>
+    <div class="window" aria-hidden="true"></div>
+    <div class="info">
+      <p class="date"><time datetime="2027-07-17">Saturday, July 17, 2027</time></p>
+      <p class="where">
+        <span>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M12 6v6l4 2"/></svg>
+          8 PM to 2 AM
+        </span>
+        <span>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.7"/></svg>
+          Pier 9, Detroit
+        </span>
+      </p>
+      <section class="lineup">
+        <h2>Lineup</h2>
+        <ul role="list">
+          <li>Sol Array</li>
+          <li>Echo Vale</li>
+          <li>Neon Tide</li>
+        </ul>
+      </section>
+      <section class="ticket">
+        <div class="ticket-head">
+          <h2>
+            <svg aria-hidden="true" viewBox="0 0 24 18" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M2 2h20v4a3 3 0 0 0 0 6v4H2v-4a3 3 0 0 0 0-6Z"/><path d="M15 2v14" stroke-dasharray="2 2"/>
+            </svg>
+            Tickets
+          </h2>
+          <p>General admission · <strong>$40 each</strong></p>
+        </div>
+        <div class="ticket-body">
+          <div class="stepper">
+            <button type="button" id="minus" aria-label="Remove one ticket" disabled>
+              <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M1 10H19"/></svg>
+            </button>
+            <output id="count" aria-label="Ticket quantity">1</output>
+            <button type="button" id="plus" aria-label="Add one ticket">
+              <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M1 10H19M10 1V19"/></svg>
+            </button>
+          </div>
+          <p class="total"><span class="total-label">Total</span> <output id="total" aria-live="polite">$40</output></p>
+        </div>
+      </section>
+      <small>Fictional event · Demo only</small>
+    </div>
+  </main>
+  <script>
+    let quantity = 1
+    const get = id => document.getElementById(id)
+    function update(delta) {
+      quantity = Math.max(1, Math.min(6, quantity + delta))
+      get('minus').disabled = quantity === 1
+      get('plus').disabled = quantity === 6
+      get('count').textContent = quantity
+      get('total').textContent = '$' + 40 * quantity
+    }
+    get('minus').onclick = () => update(-1)
+    get('plus').onclick = () => update(1)
+    update(0)
+  </script>
+  <script>
+    // The same pulse is printed on the back of the jacket.
+    const peaks = [18, 36, 62, 26, 84, 100, 46, 73, 30, 56, 35, 22]
+    for (const wave of document.querySelectorAll('.wave')) {
+      peaks.forEach((height, i) => {
+        const bar = document.createElement('i')
+        bar.style.cssText = `--peak:${height}%;--offset:-${i * 135}ms`
+        wave.append(bar)
+      })
+    }
+
+    // Narrow, square-cut lettering for the artist names.
+    const alphabet = {
+      A: 'M0 20L3 0H10L13 20H8L7.7 16H5.3L5 20ZM5.5 12H7.5L6.5 4Z',
+      C: 'M3 0H9L12 3V8H7V4H5V16H7V12H12V17L9 20H3L0 17V3Z',
+      D: 'M0 0H9L12 3V17L9 20H0ZM5 4V16H7V4Z',
+      E: 'M0 0H11V4H5V8H10V12H5V16H11V20H0Z',
+      H: 'M0 0H5V8H7V0H12V20H7V12H5V20H0Z',
+      I: 'M0 0H5V20H0Z',
+      L: 'M0 0H5V16H11V20H0Z',
+      N: 'M0 0H5L8 9V0H12V20H7L4 11V20H0Z',
+      O: 'M3 0H9L12 3V17L9 20H3L0 17V3ZM5 4V16H7V4Z',
+      R: 'M0 0H9L12 3V10L10 12L12.6 20H7.4L5.4 13H5V20H0ZM5 4V9H7V4Z',
+      S: 'M3 0H9L12 3V7H7V4H5V8H9L12 11V17L9 20H3L0 17V13H5V16H7V12H3L0 9V3Z',
+      T: 'M0 0H12V4H8.5V20H3.5V4H0Z',
+      V: 'M0 0H5L6.5 15L8 0H13L10 20H3Z',
+      Y: 'M0 0H5L6.5 7L8 0H13L9 12V20H4V12Z'
+    }
+    const svgNS = 'http://www.w3.org/2000/svg'
+    for (const item of document.querySelectorAll('.lineup li')) {
+      const name = document.createElement('span')
+      name.className = 'sr-only'
+      name.textContent = item.textContent
+      const svg = document.createElementNS(svgNS, 'svg')
+      svg.setAttribute('viewBox', '0 0 100 22')
+      svg.setAttribute('aria-hidden', true)
+      const word = document.createElementNS(svgNS, 'g')
+      word.setAttribute('fill-rule', 'evenodd')
+      let width = 0
+      for (const letter of name.textContent.toUpperCase()) {
+        if (letter === ' ') {
+          width += 4
+          continue
+        }
+        const glyph = document.createElementNS(svgNS, 'path')
+        glyph.setAttribute('transform', `translate(${width} 0)`)
+        glyph.setAttribute('d', alphabet[letter])
+        word.append(glyph)
+        width += ({A:13, E:11, I:5, L:11, V:13, Y:13}[letter] || 12) + 1.4
+      }
+      word.setAttribute('transform', `matrix(${97 / (width - 1.4)} 0 -.15 1.1 3 0)`)
+      svg.append(word)
+      item.replaceChildren(name, svg)
+    }
+  </script>
+
+  <script>
+    // All distances in the illustration are relative to the vanishing point.
+    const city = get('city')
+    const floor = get('floor')
+    const listener = get('listener')
+    const frame = document.querySelector('.window')
+    const still = matchMedia('(prefers-reduced-motion: reduce)')
+    const ink = '#090718'
+    const tau = Math.PI * 2
+    let seed
+    function random() {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+      return seed / 4294967296
+    }
+
+    function surface(canvas, w, h, scale, x, y) {
+      const pixel = Math.min(2.5, window.devicePixelRatio || 1)
+      canvas.width = Math.round(w * pixel)
+      canvas.height = Math.round(h * pixel)
+      canvas.style.width = w + 'px'
+      canvas.style.height = h + 'px'
+      const ctx = canvas.getContext('2d')
+      ctx.setTransform(scale * pixel, 0, 0, scale * pixel, x * pixel, y * pixel)
+      return ctx
+    }
+    function colors(gradient, stops) {
+      for (const [at, color] of stops) gradient.addColorStop(at, color)
+      return gradient
+    }
+    function line(ctx, color, width, x, y, endX, endY) {
+      ctx.strokeStyle = color
+      ctx.lineWidth = width
+      ctx.beginPath()
+      ctx.moveTo(x, y)
+      ctx.lineTo(endX, endY)
+      ctx.stroke()
+    }
+    function glow(ctx, x, y, r, color, stretch = 1) {
+      ctx.save()
+      ctx.translate(x, y)
+      ctx.scale(1, stretch)
+      ctx.fillStyle = colors(ctx.createRadialGradient(0, 0, 0, 0, 0, r),
+        [[0, color], [1, color.slice(0, 7) + '00']])
+      ctx.fillRect(-r, -r, 2 * r, 2 * r)
+      ctx.restore()
+    }
+    function star(ctx, x, y, size, color) {
+      glow(ctx, x, y, size * 2, '#c198ff66')
+      ctx.save()
+      ctx.translate(x, y)
+      ctx.scale(size, size)
+      ctx.fillStyle = color
+      ctx.fill(new Path2D('M0 -1 Q.06 -.06 .72 0 Q.06 .06 0 1 Q-.06 .06 -.72 0 Q-.06 -.06 0 -1'))
+      ctx.restore()
+    }
+
+    function sky(ctx, left, right, top) {
+      const width = right - left
+      ctx.fillStyle = colors(ctx.createLinearGradient(0, top, 0, 0), [
+        [0, '#0a071e'], [.26, '#160b40'], [.52, '#3b168c'], [.7, '#7527db'],
+        [.85, '#c752fa'], [.96, '#ff8fbd'], [1, '#ffb393']
+      ])
+      ctx.fillRect(left, top, width, -top)
+      glow(ctx, 0, -55, 182, '#fc267fd4')
+      glow(ctx, 0, -81, 125, '#ff8658af')
+
+      // Sparse points of light and the tracks of two crossing satellites.
+      for (let i = 0; i < -width * top / 142; i++) {
+        const x = left + random() * width
+        const y = top * random()
+        const radius = .14 + Math.pow(random(), 6) * .95
+        ctx.fillStyle = 'rgba(255,242,255,' + (.18 + random() * .78) + ')'
+        ctx.beginPath()
+        ctx.arc(x, y, radius, 0, tau)
+        ctx.fill()
+      }
+      for (const [x,y,s] of [[-160,-99,6],[-113,-119,4],[136,-141,7],[119,-91,3],
+                              [-201,-202,7],[181,-195,4],[-97,-203,5],[58,-172,4]]) {
+        star(ctx, x, y, s, '#fffdf5')
+      }
+      for (const [x, y, length] of [[-119,-89,81],[135,-113,69],[-151,-151,32],[75,-164,58]]) {
+        const endX = x + length
+        const endY = y - length * .61
+        const streak = colors(ctx.createLinearGradient(x,y,endX,endY), [[0,'#fffbec'],[1,'#ffebff00']])
+        line(ctx, streak, .65, x, y, endX, endY)
+        glow(ctx, x, y, 3, '#ffdfffab')
+      }
+      for (let i = 0; i < 3; i++) {
+        ctx.lineWidth = i === 0 ? .65 : .32
+        ctx.strokeStyle = ['#ffc5ff94','#fadaff40','#e8bdff45'][i]
+        ctx.beginPath()
+        ctx.ellipse(0, -65, 184 + i * 9, 59 + i * 5, -.34, Math.PI, tau + .9)
+        ctx.stroke()
+      }
+
+      // A cut-paper sunset. The gaps widen as they approach the horizon.
+      ctx.save()
+      ctx.beginPath()
+      ctx.arc(0, -53, 92, 0, tau)
+      ctx.clip()
+      ctx.fillStyle = colors(ctx.createLinearGradient(0, -105, 0, -20), [
+        [0,'#c55497'],[.56,'#af2389'],[1,'#d93ca6']
+      ])
+      ctx.fillRect(-94, -146, 188, 146)
+      ctx.fillStyle = colors(ctx.createLinearGradient(0, -145, 0, 0), [
+        [0,'#fffba7'],[.18,'#ffdb66'],[.44,'#ff8743'],[.68,'#ff4562'],[1,'#ff2493']
+      ])
+      let y = -146
+      for (const [end, gap] of [[-103,1],[-92,1.6],[-81,2.4],[-70,3],[-59,4],[-48,5],[-37,6],[-26,7],[-15,8],[-4,9]]) {
+        ctx.fillRect(-94, y, 188, end - y)
+        y = end + gap
+      }
+      ctx.restore()
+
+      // Thin banks of cloud catch the light from the disc.
+      for (let i = 0; i < 90; i++) {
+        const x = left + random() * width
+        const y = -30 - random() * 68
+        if (Math.abs(x) < 73) continue
+        const size = 4 + random() * 53
+        const streak = colors(ctx.createLinearGradient(x-size,y,x+size,y), [
+          [0, '#ffc3d100'], [.5, i % 4 ? '#ffc3d155' : '#ffe19690'], [1, '#ffc3d100']
+        ])
+        ctx.fillStyle = streak
+        ctx.fillRect(x-size, y, size*2, random() * 1.35 + .25)
+      }
+    }
+    function skyline(ctx, left, right) {
+      function tower(x, height, width, depth, style = '') {
+        const edge = x < 0 ? x + width : x
+        const dir = x < 0 ? -1 : 1
+        const y = -height
+        const tint = depth === 0 ? '#b23ca5' : depth === 1 ? '#511580' : '#160b3b'
+        const dark = depth === 0 ? '#98299d' : depth === 1 ? '#3a1367' : '#0c0825'
+        const side = width * (.2 + .3 * random())
+        const round = style === 'drum'
+        ctx.fillStyle = dark
+        ctx.fillRect(x, y, width, height)
+        ctx.fillStyle = tint
+        ctx.fillRect(edge, y, side * dir, height)
+        if (round) {
+          ctx.fillStyle = colors(ctx.createLinearGradient(edge, 0, edge+width*dir, 0), [
+            [0,'#c26ceb'], [.18,'#622196'], [.43,'#331067'], [.9,dark], [1,'#562599']
+          ])
+          ctx.fillRect(x, y, width, height)
+          ctx.fillStyle = dark
+          ctx.fillRect(x-.45, y, width+.9, 2)
+          ctx.fillRect(x+.7, y-1.6, width-1.4, 2)
+          ctx.fillStyle = '#ff92a7'
+          ctx.fillRect(x+.6, y-.7, width-1.2, .6)
+        } else if (style === 'spire') {
+          for (let i=1; i<5; i++) {
+            const inset = i * width / 10
+            ctx.fillStyle = dark
+            ctx.fillRect(x+inset, y-i*3, width-inset*2, 4)
+            ctx.fillStyle = '#ff8abd'
+            ctx.fillRect(edge+dir*inset, y-i*3, dir*.8, 3)
+          }
+        } else {
+          ctx.fillStyle = dark
+          ctx.fillRect(x+width*.16, y-2, width*.48, 3)
+        }
+        if (style === 'spire' || random() < .34) {
+          const mast = x + width*.5
+          const tip = y - (style === 'spire' ? 26 : random()*15 + 2)
+          line(ctx, dark, .66, mast, y, mast, tip)
+          glow(ctx, mast, tip, 3.5, '#ff487e')
+          ctx.fillStyle = '#ffe7bc'
+          ctx.fillRect(mast-.6, tip-.6, 1.2, 1.2)
+        }
+        if (depth) {
+          const pitch = round ? 1.95 : 1.7 + random()*1.6
+          const lights = ['#c990ff','#8351ff','#ff73c4','#ffad79','#ffdcaf']
+          const hue = lights[Math.floor(random() * lights.length)]
+          for (let row=y+3; row<-1; row+=pitch) {
+            if (random() < .22) continue
+            for (let col=x+1; col<x+width-1; col+=1.9) {
+              if (!round && random() < .65) continue
+              ctx.fillStyle = random() < .17 ? hue : '#b688ff70'
+              ctx.fillRect(col, row, 1.1, .5 + .35 * random())
+            }
+          }
+          if (!round && height > 32) {
+            ctx.fillStyle = random() < .5 ? '#ff50b9' : '#955aff'
+            ctx.fillRect(edge + dir * (side + .6), y+1, dir*1.25, height * random()*.8)
+          }
+        }
+        ctx.fillStyle = depth === 0 ? '#ff92bb' : '#ffa5cb'
+        ctx.fillRect(edge, y, dir * .68, height * .79)
+      }
+
+      // Successive silhouettes give the waterfront atmospheric depth.
+      for (let layer = 0; layer < 2; layer++) {
+        for (let x = left; x < right;) {
+          const width = 3 + random() * (layer ? 10 : 6)
+          const distance = Math.min(1, Math.abs(x) / 135)
+          const height = (6 + random() * 32 + 45 * distance) * (.22 + .75 * distance)
+          tower(x, height, width, layer)
+          x += width * .91
+        }
+        glow(ctx, 0, -5, 150, layer ? '#ff54a6ed' : '#ff7f98e8', .38)
+      }
+
+      // Cluster of cylindrical towers on the riverfront and a stepped crown.
+      tower(-151, 68, 17, 2)
+      tower(-120, 69, 12, 2, 'drum')
+      tower(-104, 93, 16, 2, 'drum')
+      tower(-92, 67, 12, 2, 'drum')
+      tower(-112, 62, 13, 2, 'drum')
+      tower(-99, 57, 12, 2, 'drum')
+      tower(-67, 36, 9, 1, 'spire')
+      tower(65, 46, 11, 1)
+      tower(83, 67, 15, 2, 'spire')
+      tower(99, 54, 10, 2)
+      tower(123, 78, 19, 2)
+      tower(143, 65, 12, 2)
+      for (let x=left; x<right;) {
+        const width = random() * 13 + 4
+        const h = Math.min(93, Math.pow(Math.abs(x)/182, 1.6) * 78)
+        tower(x, 3 + (random()*.78 + .44) * h, width, 2)
+        x += width * .86
+      }
+      glow(ctx, 0, 0, 140, '#ff3796ed', .28)
+      glow(ctx, 0, 0, 76, '#ffb8a8', .26)
+      for (let i = 0; i < (right-left) * 1.4; i++) {
+        const x = left + random() * (right-left)
+        const y = random() * -4
+        ctx.fillStyle = random() < .5 ? '#ffd7ba' : '#fb72fb'
+        ctx.fillRect(x, y, random()*2, .62)
+      }
+      glow(ctx, 0, 0, 111, '#ffdfb7', .07)
+    }
+
+    function drawListener(ctx) {
+      const shape = (color, d) => {
+        ctx.fillStyle = color
+        ctx.fill(new Path2D(d))
+      }
+      const coat = '#09071c'
+      const violet = '#372060'
+      const rim = '#f572be'
+      // The shadow stays fixed as the beat passes underneath.
+      const shadow = colors(ctx.createLinearGradient(0,0,0,50), [
+        [0,'#090718'],[.45,'#090718ce'],[1,'#09071800']
+      ])
+      shape(shadow,'M-10 0L-25 50H25L11 0L4 0L0 15L-4 0Z')
+      ctx.translate(0, -80)
+      // Loose trousers, cuffs and high tops
+      shape(coat, 'M-9 39L8 39L10 52L9 56L11 66L10 70L11 73L10 76L12 78L12 80H4L4 76L3 73L4 71L2 66L2 61L0 52L-2 61L-2 65L-4 71L-3 74L-5 76L-5 80H-13L-13 78L-10 76L-11 73L-10 69L-11 66L-9 56L-10 51Z')
+      shape('#542992','M-9 47L-8 56L-10 66L-7 69L-8 60L-6 54ZM6 50L8 62L7 68L10 66L8 55L9 53ZM3 72L9 73L5 71ZM-10 75L-6 73L-9 71Z')
+      shape(rim,'M-9.2 48L-10 51L-9.4 56L-11 66L-9.6 62L-8.3 57ZM9 56L11 66L10 68L10 65Z')
+      // Windbreaker, sleeves and hood
+      shape(coat, 'M-4 12L-8 11L-7 16L-13 19L-15 28L-14 32L-16 36L-14 40L-13 44L-11 44L-12 48L-7 47L-4 46L4 46L10 48L10 44L13 43L16 38L15 34L16 32L14 26L13 19L7 16L8 11L4 12Z')
+      shape(violet,'M-7 16L-2 20L6 16L3 20L-1 22L-7 19L-12 25L-10 32L-13 37L-14 32L-13 30L-14 28L-12 20ZM12 19L10 26L12 31L11 39L14 34L13 33L15 31L13 25ZM-11 43L-6 39L4 40L-2 41L8 44L-4 43Z')
+      shape(rim,'M-8 11L-7 16L-13 19L-15 28L-14 29L-12 20L-5 16ZM7 16L13 19L15 28L13 27L12 20ZM-16 36L-14 39L-15 36L-13 32ZM14 34L16 38L13 41L15 38Z')
+      // Headphones
+      shape(coat,'M-3 14L-3.4 11L-5 10L-5.6 6L-5 5Q-5 -1 0 -1Q5 -1 5 5L5.6 6L5 10L3.4 11L3 14Z')
+      shape('#7131ab','M-4 5Q-3 -2 2 1Q-2 1 -4 5M-5 6H-4V10H-5ZM4 6H5V10H4Z')
+      ctx.fillStyle = '#e3ff35'
+      peaks.forEach((h,i) => ctx.fillRect(i*.9-5.25, 29-h*.035, .63, h*.07))
+    }
+
+    // Only the horizontal grid lines and their reflection move each frame.
+    function road(ctx, left, right, bottom) {
+      ctx.fillStyle = colors(ctx.createLinearGradient(0,0,0,bottom), [
+        [0,'#e565f9'], [.04,'#7d35dd'], [.26,'#371478'], [.64,'#130c3e'], [1,ink]
+      ])
+      ctx.fillRect(left, 0, right-left, bottom)
+      glow(ctx, 0, 0, 87, '#ff3cda', .83)
+      glow(ctx, 0, 0, 44, '#ffbdab', 1.15)
+      const grid = colors(ctx.createLinearGradient(0,0,0,bottom), [
+        [0,'#ffa8ee'],[.19,'#ba7cff'],[.72,'#8d43fe'],[1,'#3c228c']
+      ])
+      for (let i=-36; i<=36; i++) {
+        const slope = (i+.5) * 1.02
+        line(ctx, grid, .74, slope*4, 0, slope*(bottom+4), bottom)
+      }
+    }
+
+    function grain(ctx, w, h) {
+      const tile = document.createElement('canvas')
+      tile.width = tile.height = 180
+      const brush = tile.getContext('2d')
+      const speck = brush.createImageData(180,180)
+      for (let i=0; i<speck.data.length; i+=4) {
+        const value = random() > .5 ? 255 : 0
+        speck.data[i] = speck.data[i+1] = speck.data[i+2] = value
+        speck.data[i+3] = random() * 20
+      }
+      brush.putImageData(speck,0,0)
+      ctx.save()
+      ctx.resetTransform()
+      ctx.fillStyle = ctx.createPattern(tile, 'repeat')
+      ctx.fillRect(0,0,w,h)
+      ctx.restore()
+    }
+
+    let animation
+    function render() {
+      seed = 1727
+      cancelAnimationFrame(animation)
+      const bounds = city.parentNode.getBoundingClientRect()
+      const {width: w, height: h} = bounds
+      const scene = frame.getBoundingClientRect()
+      const wide = scene.width < w * .75
+      const scale = wide ? Math.min(scene.width/216, h/309) : Math.min(w/354, scene.height/218)
+      const x = scene.left - bounds.left + scene.width/2
+      const y = wide ? h*.695 : scene.bottom - bounds.top - scale*74
+      const left = -x/scale
+      const right = (w-x)/scale
+      const bottom = wide ? (h-y)/scale : 74
+      const ctx = surface(city, w, y+bottom*scale, scale, x, y)
+      sky(ctx, left, right, -y/scale)
+      skyline(ctx, left, right)
+      road(ctx, left, right, bottom)
+      grain(ctx, city.width, city.height)
+
+      const ground = surface(floor, w, bottom*scale, scale, x, 0)
+      floor.style.top = y + 'px'
+      const person = surface(listener, 50*scale, 134*scale, scale, 25*scale, 84*scale)
+      listener.style.left = x - 25*scale + 'px'
+      listener.style.top = y - 51*scale + 'px'
+      drawListener(person)
+      for (const layer of [city, floor, listener]) {
+        layer.style.maskImage = wide ? 'none' : 'linear-gradient(black calc(100% - ' +
+          ((layer === listener ? 43 : 34) * scale) + 'px), transparent)'
+      }
+      const tracks = [[-171,-118], [117,-84], [44,-188]]
+      document.querySelectorAll('.meteor').forEach((meteor, i) => {
+        meteor.style.left = x + tracks[i][0] * scale + 'px'
+        meteor.style.top = y + tracks[i][1] * scale + 'px'
+        meteor.style.animationDelay = -(2*i + .1) + 's'
+      })
+
+      const beam = colors(ground.createLinearGradient(-210,0,210,0), [
+        [0, '#b061ff'], [.31,'#ad74ff'], [.5,'#ffd1fd'], [.69,'#ad74ff'], [1,'#b061ff']
+      ])
+      let last = -Infinity
+      function animate(time) {
+        if (!still.matches) animation = requestAnimationFrame(animate)
+        if (time-last < 1000/30 - 1) return
+        last = time
+        ground.clearRect(left,0,right-left,bottom)
+        glow(ground,0,0,104,'#ffdfcfaa',.08 + .07 * Math.exp(-(time%500)/155))
+        const phase = (time%1000)/1000
+        for (let i=0; i<18; i++) {
+          const distance = 4.5 * (Math.pow(1.51, i+phase) - 1)
+          if (distance > bottom) break
+          line(ground, beam, .45 + .65 * distance/bottom, left, distance, right, distance)
+        }
+      }
+      animate(0)
+    }
+
+    new ResizeObserver(render).observe(frame)
+    still.addEventListener('change', render)
+  </script>
+</body>
+</html>

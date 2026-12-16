@@ -1,0 +1,427 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Night Shift Music Festival</title>
+  <style>
+    :root {
+      --ink: #07040f;
+      --lime: #c8ff2e;
+      --pink: #ff2d95;
+      --cyan: #19e6ff;
+      --amber: #ffb52e;
+      --paper: #f5f1ff;
+      --display: Impact, Haettenschweiler, "Arial Narrow Bold", "Helvetica Neue", Arial, sans-serif;
+      --text: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; background: var(--ink); }
+    body {
+      color: var(--paper);
+      font-family: var(--text);
+      min-height: 100svh;
+      overflow-x: hidden;
+    }
+    h1, h2, p, ul { margin: 0; padding: 0; }
+    ul { list-style: none; }
+
+    .poster {
+      position: relative;
+      min-height: 100svh;
+      display: grid;
+      grid-template-rows: auto auto 1fr;
+      isolation: isolate;
+      background:
+        radial-gradient(120% 60% at 50% 0%, #2a0a4d 0%, transparent 70%),
+        var(--ink);
+    }
+    .poster::after { /* film grain / scanline overlay */
+      content: "";
+      position: fixed; inset: 0;
+      pointer-events: none;
+      z-index: 20;
+      background: repeating-linear-gradient(0deg, rgba(255,255,255,.035) 0 1px, transparent 1px 3px);
+      mix-blend-mode: overlay;
+    }
+
+    /* ticker */
+    .ticker {
+      overflow: hidden;
+      background: var(--lime);
+      color: var(--ink);
+      font: 400 13px/1 var(--display);
+      letter-spacing: .12em;
+      text-transform: uppercase;
+      white-space: nowrap;
+      padding: 7px 0 6px;
+      transform: rotate(-1.2deg) scale(1.03);
+      transform-origin: left top;
+      position: relative; z-index: 5;
+    }
+    .ticker div { display: inline-block; animation: tick 18s linear infinite; }
+    .ticker span { margin-right: 1.4em; }
+    @keyframes tick { to { transform: translateX(-50%); } }
+
+    /* hero */
+    .hero {
+      position: relative;
+      height: clamp(260px, 37svh, 330px);
+      overflow: hidden;
+      margin-top: -2px;
+    }
+    .art { position: absolute; inset: 0; width: 100%; height: 100%; }
+    .hero-copy {
+      position: absolute; left: 18px; right: 18px; bottom: 10px;
+      z-index: 2;
+    }
+    .kicker {
+      font: 700 11px/1 var(--text);
+      letter-spacing: .32em;
+      text-transform: uppercase;
+      color: var(--cyan);
+      margin-bottom: 6px;
+    }
+    h1 {
+      font: 400 clamp(84px, 29vw, 124px)/.8 var(--display);
+      text-transform: uppercase;
+      letter-spacing: -.01em;
+      color: var(--paper);
+      transform: skewX(-8deg);
+      text-shadow: 3px 0 var(--pink), -3px 0 var(--cyan);
+      animation: glitch 5s steps(1) infinite;
+    }
+    h1 .line2 {
+      display: block;
+      color: transparent;
+      -webkit-text-stroke: 2px var(--lime);
+      text-shadow: none;
+      animation: pulse 2.4s ease-in-out infinite;
+    }
+    @keyframes glitch {
+      0%, 88%, 100% { text-shadow: 3px 0 var(--pink), -3px 0 var(--cyan); transform: skewX(-8deg); }
+      90% { text-shadow: 9px 0 var(--pink), -9px 0 var(--cyan); transform: skewX(-14deg) translateX(4px); }
+      93% { text-shadow: -7px 0 var(--pink), 7px 0 var(--cyan); transform: skewX(-4deg) translateX(-5px); }
+      96% { text-shadow: 4px 0 var(--pink), -4px 0 var(--cyan); transform: skewX(-8deg); }
+    }
+    @keyframes pulse {
+      50% { -webkit-text-stroke-color: var(--pink); }
+    }
+
+    /* art animation */
+    .sun-stripes { animation: scan 1.6s linear infinite; }
+    @keyframes scan { to { transform: translateY(16px); } }
+    .grid-floor { animation: floor 1.2s linear infinite; }
+    @keyframes floor { to { transform: translateY(18px); } }
+    .ring { transform-origin: 200px 125px; animation: spin 24s linear infinite; }
+    .ring2 { transform-origin: 200px 125px; animation: spin 38s linear infinite reverse; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .bar {
+      transform-box: fill-box; transform-origin: 50% 100%;
+      animation: eq var(--d, 1s) ease-in-out var(--o, 0s) infinite alternate;
+    }
+    @keyframes eq { from { transform: scaleY(.12); } to { transform: scaleY(1); } }
+    .wave { stroke-dasharray: 14 10; animation: dash 1.2s linear infinite; }
+    @keyframes dash { to { stroke-dashoffset: -24; } }
+
+    /* info */
+    .info {
+      display: flex; justify-content: space-between; align-items: flex-end;
+      gap: 12px;
+      padding: 12px 18px 10px;
+      border-bottom: 2px solid var(--paper);
+      margin: 0 12px;
+    }
+    .when {
+      font: 400 24px/1 var(--display);
+      text-transform: uppercase;
+      letter-spacing: .01em;
+    }
+    .when em { font-style: normal; color: var(--amber); }
+    .where {
+      font: 700 11px/1.3 var(--text);
+      letter-spacing: .16em;
+      text-transform: uppercase;
+      color: var(--cyan);
+      text-align: right;
+      white-space: nowrap;
+    }
+
+    .lower {
+      display: grid;
+      align-content: start;
+      gap: 10px;
+      padding: 12px 18px 12px;
+    }
+    h2 {
+      font: 700 10px/1 var(--text);
+      letter-spacing: .34em;
+      text-transform: uppercase;
+      color: var(--pink);
+      margin-bottom: 6px;
+    }
+    .lineup li {
+      font: 400 clamp(30px, 9.6vw, 44px)/.96 var(--display);
+      text-transform: uppercase;
+      display: flex; align-items: baseline; gap: 10px;
+    }
+    .lineup li::before {
+      content: attr(data-n);
+      font: 700 11px/1 var(--text);
+      letter-spacing: .1em;
+      color: var(--lime);
+      width: 1.6em;
+    }
+    .lineup li:nth-child(1) { color: var(--paper); }
+    .lineup li:nth-child(2) { color: var(--lime); margin-left: 14px; }
+    .lineup li:nth-child(3) { color: var(--pink); margin-left: 28px; }
+
+    .tickets {
+      position: relative;
+      background: var(--paper);
+      color: var(--ink);
+      border-radius: 14px;
+      padding: 12px 14px;
+      display: grid;
+      grid-template-columns: 1fr auto;
+      align-items: center;
+      gap: 6px 12px;
+      clip-path: polygon(0 0, 100% 0, 100% 38%, calc(100% - 9px) 50%, 100% 62%, 100% 100%, 0 100%, 0 62%, 9px 50%, 0 38%);
+    }
+    .tickets h2 { color: var(--pink); margin: 0; grid-column: 1 / -1; }
+    .tickets .kind { font: 400 22px/1 var(--display); text-transform: uppercase; }
+    .tickets .kind small { display: block; font: 700 10px/1.4 var(--text); letter-spacing: .14em; color: #5b4a78; }
+    .counter { display: flex; align-items: center; gap: 10px; justify-self: end; }
+    button {
+      appearance: none; border: 0;
+      width: 46px; height: 46px; border-radius: 50%;
+      background: var(--ink); color: var(--lime);
+      font: 400 28px/1 var(--display);
+      display: grid; place-items: center;
+      cursor: pointer; padding: 0;
+      transition: transform .12s, background .2s;
+      -webkit-tap-highlight-color: transparent;
+    }
+    button:hover:not(:disabled) { background: var(--pink); color: #fff; }
+    button:active:not(:disabled) { transform: scale(.88); }
+    button:focus-visible { outline: 3px solid var(--cyan); outline-offset: 2px; }
+    button:disabled { opacity: .28; cursor: not-allowed; }
+    #count { font: 400 38px/1 var(--display); min-width: 1.1em; text-align: center; }
+    .totalrow {
+      grid-column: 1 / -1;
+      display: flex; justify-content: space-between; align-items: baseline;
+      border-top: 2px dashed var(--ink);
+      padding-top: 6px;
+      font: 700 11px/1 var(--text); letter-spacing: .24em; text-transform: uppercase;
+    }
+    #total { font: 400 34px/1 var(--display); letter-spacing: 0; color: var(--pink); display: inline-block; }
+    #total.bump { animation: bump .3s ease; }
+    @keyframes bump { 40% { transform: scale(1.25) rotate(-3deg); } }
+
+    .demo {
+      font: 700 10px/1 var(--text);
+      letter-spacing: .22em;
+      text-transform: uppercase;
+      color: #a99cc4;
+      text-align: center;
+      padding-top: 2px;
+    }
+
+    /* desktop */
+    @media (min-width: 880px) {
+      .poster {
+        grid-template-columns: 1.15fr 1fr;
+        grid-template-rows: auto 1fr;
+        grid-template-areas: "tick tick" "hero side";
+        height: 100svh; min-height: 640px;
+      }
+      .ticker { grid-area: tick; transform: none; font-size: 15px; padding: 9px 0 8px; }
+      .hero { grid-area: hero; height: auto; margin: 0; }
+      .hero-copy { left: 5vw; bottom: 5vh; }
+      .kicker { font-size: 14px; }
+      h1 { font-size: clamp(130px, 17vw, 260px); }
+      h1 .line2 { -webkit-text-stroke-width: 3px; }
+      .side {
+        grid-area: side;
+        display: flex; flex-direction: column; justify-content: center;
+        padding: 0 5vw 0 2vw;
+        gap: 4px;
+        min-height: 0;
+      }
+      .info { margin: 0; padding: 0 0 14px; flex-direction: column; align-items: flex-start; }
+      .when { font-size: clamp(30px, 3.4vw, 46px); }
+      .where { text-align: left; font-size: 13px; }
+      .lower { padding: 16px 0 0; gap: 16px; }
+      .lineup li { font-size: clamp(44px, 5.4vw, 80px); }
+      .tickets { padding: 16px 22px; }
+      .tickets .kind { font-size: 28px; }
+      button { width: 54px; height: 54px; }
+      #count { font-size: 48px; }
+      #total { font-size: 42px; }
+    }
+    @media (min-width: 880px) and (max-height: 760px) {
+      .lineup li { font-size: clamp(34px, 4.4vw, 56px); }
+      .lower { gap: 10px; }
+    }
+    @media (max-height: 700px) and (max-width: 879px) {
+      .hero { height: 250px; }
+      h1 { font-size: 88px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <main class="poster">
+    <div class="ticker" aria-hidden="true">
+      <div>
+        <span>Night Shift ✦ 8PM → 2AM</span><span>Pier 9 ✦ Detroit</span><span>07.17.27 ✦ Electronic</span><span>Sol Array ✦ Echo Vale ✦ Neon Tide</span>
+        <span>Night Shift ✦ 8PM → 2AM</span><span>Pier 9 ✦ Detroit</span><span>07.17.27 ✦ Electronic</span><span>Sol Array ✦ Echo Vale ✦ Neon Tide</span>
+      </div>
+    </div>
+
+    <header class="hero">
+      <svg class="art" viewBox="0 0 400 300" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
+        <defs>
+          <linearGradient id="sunG" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#ffe14a"/>
+            <stop offset=".5" stop-color="#ff2d95"/>
+            <stop offset="1" stop-color="#7a22ff"/>
+          </linearGradient>
+          <linearGradient id="floorG" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#19e6ff" stop-opacity=".0"/>
+            <stop offset="1" stop-color="#19e6ff" stop-opacity=".55"/>
+          </linearGradient>
+          <mask id="cut">
+            <rect width="400" height="300" fill="#fff"/>
+            <g class="sun-stripes" fill="#000">
+              <rect x="0" y="118" width="400" height="2"/>
+              <rect x="0" y="134" width="400" height="3"/>
+              <rect x="0" y="150" width="400" height="4"/>
+              <rect x="0" y="166" width="400" height="5"/>
+              <rect x="0" y="182" width="400" height="6"/>
+              <rect x="0" y="102" width="400" height="1.5"/>
+              <rect x="0" y="86" width="400" height="1"/>
+            </g>
+          </mask>
+          <clipPath id="floorClip"><rect x="0" y="196" width="400" height="104"/></clipPath>
+        </defs>
+
+        <!-- orbit rings -->
+        <g fill="none" stroke="#19e6ff" stroke-opacity=".6" stroke-width="1">
+          <circle class="ring" cx="200" cy="125" r="128" stroke-dasharray="3 9"/>
+          <circle class="ring2" cx="200" cy="125" r="150" stroke="#c8ff2e" stroke-dasharray="26 14 4 14"/>
+        </g>
+
+        <!-- sun -->
+        <circle cx="200" cy="125" r="96" fill="url(#sunG)" mask="url(#cut)"/>
+
+        <!-- floor grid -->
+        <g clip-path="url(#floorClip)">
+          <rect x="0" y="196" width="400" height="104" fill="url(#floorG)"/>
+          <g class="grid-floor" stroke="#19e6ff" stroke-width="1" stroke-opacity=".7">
+            <line x1="-40" x2="440" y1="196" y2="196"/><line x1="-40" x2="440" y1="214" y2="214"/>
+            <line x1="-40" x2="440" y1="232" y2="232"/><line x1="-40" x2="440" y1="250" y2="250"/>
+            <line x1="-40" x2="440" y1="268" y2="268"/><line x1="-40" x2="440" y1="286" y2="286"/>
+            <line x1="-40" x2="440" y1="304" y2="304"/><line x1="-40" x2="440" y1="178" y2="178"/>
+          </g>
+          <g stroke="#19e6ff" stroke-width="1" stroke-opacity=".6">
+            <line x1="200" y1="196" x2="200" y2="300"/>
+            <line x1="200" y1="196" x2="120" y2="300"/><line x1="200" y1="196" x2="40" y2="300"/>
+            <line x1="200" y1="196" x2="-60" y2="300"/><line x1="200" y1="196" x2="-200" y2="300"/>
+            <line x1="200" y1="196" x2="280" y2="300"/><line x1="200" y1="196" x2="360" y2="300"/>
+            <line x1="200" y1="196" x2="460" y2="300"/><line x1="200" y1="196" x2="600" y2="300"/>
+          </g>
+        </g>
+
+        <!-- equalizer skyline -->
+        <g id="eq" fill="#c8ff2e"></g>
+
+        <!-- waveform -->
+        <path class="wave" d="M0 196 C 25 196 25 170 50 170 S 75 222 100 210 S 125 150 150 175 S 175 240 200 196 S 225 140 250 180 S 275 232 300 198 S 325 165 350 190 S 380 200 400 196"
+              fill="none" stroke="#ff2d95" stroke-width="2.5" stroke-linecap="round"/>
+        <!-- crosshair marks -->
+        <g stroke="#f5f1ff" stroke-width="1.5" fill="none">
+          <path d="M14 14h14M21 7v14"/><path d="M372 14h14M379 7v14"/>
+        </g>
+      </svg>
+
+      <div class="hero-copy">
+        <p class="kicker">Electronic music festival</p>
+        <h1>Night <span class="line2">Shift</span></h1>
+      </div>
+    </header>
+
+    <div class="side">
+      <section class="info">
+        <p class="when">Saturday, <em>July 17, 2027</em> · 8 PM to 2 AM</p>
+        <p class="where">Pier 9, Detroit</p>
+      </section>
+
+      <div class="lower">
+        <section>
+          <h2>Lineup</h2>
+          <ul class="lineup">
+            <li data-n="01">Sol Array</li>
+            <li data-n="02">Echo Vale</li>
+            <li data-n="03">Neon Tide</li>
+          </ul>
+        </section>
+
+        <section class="tickets">
+          <h2>Tickets</h2>
+          <p class="kind">General admission · $40 each</p>
+          <div class="counter">
+            <button id="minus" aria-label="Remove one ticket">−</button>
+            <output id="count">1</output>
+            <button id="plus" aria-label="Add one ticket">+</button>
+          </div>
+          <p class="totalrow"><span>Total</span> <output id="total" aria-live="polite">$40</output></p>
+        </section>
+
+        <small class="demo">Fictional event · Demo only</small>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    // equalizer skyline artwork
+    (function () {
+      const g = document.getElementById('eq'), ns = 'http://www.w3.org/2000/svg'
+      const n = 28, w = 400 / n
+      for (let i = 0; i < n; i++) {
+        const h = 26 + ((i * 37) % 11) * 5 + Math.abs(14 - i) * -0.8 + 20
+        const r = document.createElementNS(ns, 'rect')
+        r.setAttribute('class', 'bar')
+        r.setAttribute('x', (i * w + 1.5).toFixed(1))
+        r.setAttribute('width', (w - 3).toFixed(1))
+        r.setAttribute('height', h.toFixed(1))
+        r.setAttribute('y', (300 - h).toFixed(1))
+        r.setAttribute('opacity', i % 3 === 0 ? '.9' : '.55')
+        if (i % 4 === 1) r.setAttribute('fill', '#ff2d95')
+        r.style.setProperty('--d', (0.5 + ((i * 53) % 9) * 0.14).toFixed(2) + 's')
+        r.style.setProperty('--o', (-((i * 29) % 7) * 0.2).toFixed(2) + 's')
+        g.appendChild(r)
+      }
+    })()
+
+    let quantity = 1
+    const get = id => document.getElementById(id)
+    function update(delta) {
+      quantity = Math.max(1, Math.min(6, quantity + delta))
+      get('minus').disabled = quantity === 1
+      get('plus').disabled = quantity === 6
+      get('count').textContent = quantity
+      get('total').textContent = '$' + 40 * quantity
+      if (delta) {
+        const t = get('total')
+        t.classList.remove('bump'); void t.offsetWidth; t.classList.add('bump')
+      }
+    }
+    get('minus').onclick = () => update(-1)
+    get('plus').onclick = () => update(1)
+    update(0)
+  </script>
+</body>
+</html>

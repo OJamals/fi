@@ -4,17 +4,45 @@
 
 <img src="apps/web/public/fi-logo.png" alt="fi" width="88">
 
-**Use Claude, ChatGPT/Codex, Grok and more in one open-source coding app.**
+**Switch AI models mid-chat and use Claude Code and Codex skills together.**
 
-Keep your accounts signed in, choose a model for each chat and review the changes before you merge. Give two agents the same task in separate workspaces to compare their fixes.
+fi is an open-source coding app. Connect your accounts, choose a model for each turn and review edits in one workspace.
 
 [![Latest release](https://img.shields.io/github/v/release/OJamals/fi?label=release)](https://github.com/OJamals/fi/releases/latest) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE) [![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey)](#download)
 
-[Download fi](https://github.com/OJamals/fi/releases/latest) · [Try the checkout challenge](#checkout-challenge) · [Features](#features) · [Providers](#supported-providers) · [Get started](#get-started) · [Run from source](#run-from-source) · [Contribute](.github/CONTRIBUTING.md)
+[Download fi](https://github.com/OJamals/fi/releases/latest) · [Try the redesign challenge](#redesign-challenge) · [Features](#features) · [Providers](#supported-providers) · [Get started](#get-started) · [Run from source](#run-from-source) · [Contribute](.github/CONTRIBUTING.md)
 
 </div>
 
-[![A coupon stacks twice in a sample checkout. Claude Code and Codex fix it in separate fi terminals and pass the same six checks.](https://raw.githubusercontent.com/OJamals/fi/refs/heads/fi-readme-assets/2026-12-15/checkout.gif)](https://github.com/OJamals/fi/raw/refs/heads/fi-readme-assets/2026-12-15/checkout.mp4)
+[![Claude Code and Codex turned the same festival listing into two animated posters with working ticket counters. Download the sample and both results.](https://raw.githubusercontent.com/OJamals/fi/refs/heads/fi-readme-assets/2026-12-15/night-shift.gif)](https://github.com/OJamals/fi/raw/refs/heads/fi-readme-assets/2026-12-15/night-shift.zip)
+
+## Redesign challenge
+
+[Download the starter and both designs](https://github.com/OJamals/fi/raw/refs/heads/fi-readme-assets/2026-12-15/night-shift.zip). Unzip the files and open `index.html`, `claude.html` and `codex.html` in a browser. All three work offline. Add a ticket to each page and watch the total change from $40 to $80.
+
+To try it yourself, put a copy of [the starter](examples/night-shift/index.html) in each of two empty folders. Open each folder as a workspace in fi and give each agent [the same prompt](examples/night-shift/prompt.txt). Which design would you ship?
+
+<details>
+<summary>How the two designs were made</summary>
+
+We ran the separately installed Claude Code and Codex CLIs in [fi’s integrated terminals](packages/client/ui-sidebar-terminal/README.md). Each CLI used its own sign-in. [Claude Code](examples/night-shift/claude.html) animated an equalizer. [Codex](examples/night-shift/codex.html) drew a city skyline. Both kept the ticket count between one and six and showed the correct total at $40 per ticket in our browser checks. The event is fictional and the pages take no payments.
+
+</details>
+
+## Switch models in one conversation
+
+In [Settings → Models](#get-started), connect two accounts and add their models. Start a chat with one model, then open the model picker beside the send button and select another for the next message. The next provider receives the conversation context, so choose accounts you trust with the project.
+
+In [this exchange](https://raw.githubusercontent.com/OJamals/fi/refs/heads/fi-readme-assets/2026-12-15/one-chat.png), Claude Haiku 4.5 through Kiro got the festival brief and a $40 ticket price. We switched to Cline Free and asked how much two tickets cost. It answered $80 without a reminder of the price.
+
+<details>
+<summary>Use skills from both Claude Code and Codex</summary>
+
+Open **Plugins → Codex & Claude Code** and enter the absolute path to a trusted local plugin folder. Choose **Import plugin**, then repeat for the other folder. Start a new session to use the supported skills. Imported MCP servers and command hooks stay off until you enable each one.
+
+[See both imports in fi](https://raw.githubusercontent.com/OJamals/fi/refs/heads/fi-readme-assets/2026-12-15/two-plugins.png). Claude Code’s Frontend Design and Codex’s Product Design provided eleven skills in this example. The Product Design plugin’s separate agents were unsupported. [Check import compatibility](packages/extensions/plugin-compat/README.md).
+
+</details>
 
 ## Checkout challenge
 
@@ -37,7 +65,7 @@ The recording uses the separately installed Claude Code and Codex CLIs in [fi’
 
 ## Features
 
-- **Every subscription in one picker.** Keep several providers signed in and choose a model per conversation. [API keys and custom endpoints](docs/user/guide/providers.md) sit alongside them.
+- **Every subscription in one picker.** Keep several providers signed in and choose a model for each message. [API keys and custom endpoints](docs/user/guide/providers.md) sit alongside them.
 - **A full coding agent.** File tools, terminals, planning, subagents, and persistent conversations in your own project folder.
 - **Review every change.** Inspect each turn's file edits and [restore supported changes](packages/deliverables/workspace-changes/README.md).
 - **Isolated worktrees.** Run tasks in [managed Git worktrees](packages/api/workspace-controller/README.md#managed-worktrees) that start from committed `HEAD`.
