@@ -4,7 +4,7 @@ import type { Context as PiContext, ProviderStreams } from '@earendil-works/pi-a
 import { anthropicMessagesApi } from '@earendil-works/pi-ai/api/anthropic-messages.lazy'
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy'
 import { openAIResponsesApi } from '@earendil-works/pi-ai/api/openai-responses.lazy'
-import { contentHasImage, LlmAdapter, LlmError, QUOTA_EXCEEDED_CODE, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
+import { contentHasImage, imageProbeScope, LlmAdapter, LlmError, QUOTA_EXCEEDED_CODE, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type {
   GenerateOptions, ImageAttachmentAccess, LlmFailure, LlmModelInfo, LlmResolvedModelInfo, PreparedAdapterCall, StreamChunk,
 } from '@deepseek-ai/dsh-llm'
@@ -151,7 +151,8 @@ function modelInfo(entry: ConsoleModel): LlmResolvedModelInfo {
   const model = entry.model
   const efforts = reasoningEfforts(entry.protocol, entry.reasoning)
   return {
-    provider: model.provider, id: model.id, name: model.name, context: { contextWindow: model.contextWindow }, inputModalities: model.input,
+    provider: model.provider, id: model.id, name: model.name, context: { contextWindow: model.contextWindow },
+    ...entry.unknownInput ? {} : { inputModalities: model.input },
     ...efforts.length === 0 ? {} : { reasoning: { efforts: efforts.map(id => ({ id: ReasoningEffortId(id), name: `${id.charAt(0).toUpperCase()}${id.slice(1)}` })) } },
   }
 }
@@ -245,7 +246,9 @@ export class OpenCodeAdapter extends LlmAdapter {
     const grant = await this.grant(config)
     if (grant === undefined) return []
     return (await this.catalogs.models(config, grant, provider, undefined, true))
-      .map(entry => ({ provider, id: entry.model.id, name: entry.model.name, inputModalities: entry.model.input }))
+      .map(entry => ({
+        provider, id: entry.model.id, name: entry.model.name, ...entry.unknownInput ? {} : { inputModalities: entry.model.input },
+      }))
   }
 
   /**
@@ -289,7 +292,17 @@ export class OpenCodeAdapter extends LlmAdapter {
 
   override async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall> {
     const prepared = await this.prepare(provider, model, signal)
-    return { model: modelInfo(prepared.entry), stream: options => this.streamPrepared(prepared, options) }
+    const { entry, grant } = prepared
+    return {
+      model: modelInfo(entry),
+      stream: options => this.streamPrepared(prepared, options),
+      ...entry.unknownInput ? {
+        imageProbeScope: imageProbeScope(entry.model.baseUrl, entry.wireId, grant.accountId, grant.orgId ?? ''),
+        streamWithImages: (options: GenerateOptions) => this.streamPrepared({
+          ...prepared, entry: { ...entry, model: { ...entry.model, input: ['text', 'image'] } },
+        }, options),
+      } : {},
+    }
   }
 
   override async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {

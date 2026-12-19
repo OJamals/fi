@@ -3,6 +3,7 @@ import type {
   ConversationMatch, ConversationNodeContext, ConversationNodeDefinition, TurnErrorNode,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { chatNode } from './common.ts'
+import { quotaDetails } from '../quota.ts'
 import { displayFailure } from './event-projection.ts'
 
 declare module '../contract/chat-nodes.ts' {
@@ -14,12 +15,7 @@ declare module '../contract/chat-nodes.ts' {
 
 interface TurnErrorState {
   readonly turn: number
-  readonly failure?: {
-    readonly seq: number
-    readonly time: number
-    readonly message: string
-    readonly code?: string
-  }
+  readonly failure?: Pick<TurnErrorNode, 'seq' | 'time' | 'message' | 'code' | 'quota'>
 }
 
 function lastStep(context: ConversationNodeContext<TurnErrorState>): number {
@@ -40,7 +36,8 @@ function failureFrom(match: ConversationMatch): TurnErrorState['failure'] | unde
   return {
     seq: match.event.seq,
     time: match.event.time,
-    message: display.message,
+    ...quotaDetails(failure, match.event.time),
+    message: display.code === 'QUOTA' || display.code === 'ACCOUNT_QUOTA' ? '' : display.message,
     ...(display.code === undefined ? {} : { code: display.code }),
   }
 }
@@ -84,12 +81,9 @@ export const turnErrorDefinition: ConversationNodeDefinition<TurnErrorState> = {
     const failure = state.failure
     const node: TurnErrorNode = {
       kind: 'turn-error',
-      seq: failure.seq,
-      time: failure.time,
+      ...failure,
       turn: state.turn,
       step: lastStep(context),
-      message: failure.message,
-      ...failure.code === undefined ? {} : { code: failure.code },
     }
     return chatNode(context, 'turn-error', node.seq, node)
   },

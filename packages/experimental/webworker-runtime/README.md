@@ -51,8 +51,9 @@ None; this package neither assembles nor sends a provider request.
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- **pi-ai requires a Node Host.** The worker exposes provider names but cannot run pi-ai inference or estimate request image tokens.
+- **pi-ai requires a Node Host.** The worker lists provider names and returns an empty model catalog on refresh. Authentication, inference and image token estimates require a Node Host.
 - **The worker composition writes plaintext session logs** (`compression: 'none'` boot patch): it carries no Zstandard codec, so exported logs are `.jsonl`, never `.jsonl.zstd`.
+- The worker supports the default truth assertion from `node:assert/strict` used by Computer Use. Other assertion helpers are unavailable.
 - **`node:dns/promises`, `node:vm`, `node:net`, `node:sqlite`, `node:worker_threads` are structural stubs**: every call reports its refusal on the console and throws. Rows needing native DNS, a real process, or realm isolation cannot run here.
 - **Desktop product telemetry is unavailable**: `got.post` reports an explicit worker-host refusal. Got and its Node HTTP dependencies are excluded from the browser image; Desktop reporting remains disabled in the preview composition.
 - **Host package commands are unavailable**: `execa` reports an explicit worker-host refusal; the preview cannot run pnpm, install plugins, or install native dependencies.

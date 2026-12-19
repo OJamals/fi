@@ -65,55 +65,44 @@ it('shows a stable Thinking label during streaming and reveals reasoning on expa
       const reasoning = page.locator('[data-variant="think"][data-state="running"]')
       await expandOwningTurnProcess(page, reasoning)
       await reasoning.waitFor()
-      const whale = page.locator('[data-chat-running] span[aria-hidden="true"]:has(> svg)')
-      const animatedWhale = whale.locator(':scope > span')
-      const restingWhale = whale.locator(':scope > svg')
-      await whale.waitFor()
-      expect(await whale.locator('animate').count()).toBe(0)
-      const expectStaticWhale = async () => {
-        await expect.poll(() => animatedWhale.isVisible()).toBe(false)
-        await expect.poll(() => restingWhale.isVisible()).toBe(true)
-        expect(await animatedWhale.evaluate(element => getComputedStyle(element).maskImage)).toBe('none')
-        const colors = await restingWhale.locator('path').evaluate((path) => {
+      const mark = page.locator('[data-chat-running] span[aria-hidden="true"]:has(> svg)')
+      await mark.waitFor()
+      const animations = () => mark.evaluate(element => element.getAnimations({ subtree: true }).length)
+      const expectStaticMark = async () => {
+        await expect.poll(animations).toBe(0)
+        expect(await mark.isVisible()).toBe(true)
+        const paths = await mark.locator('svg path').evaluateAll((items) => {
           const probe = document.createElement('span')
           probe.style.cssText = 'color: Canvas; forced-color-adjust: none'
           document.body.append(probe)
           try {
-            const style = getComputedStyle(path)
-            return {
-              stroke: style.stroke.toLowerCase() === 'currentcolor' ? style.color : style.stroke,
-              canvas: getComputedStyle(probe).color,
+            const canvas = getComputedStyle(probe).color
+            return items.map(path => ({
+              fill: getComputedStyle(path).fill,
+              canvas,
               length: (path as SVGPathElement).getTotalLength(),
-            }
+            }))
           } finally { probe.remove() }
         })
-        expect(colors.stroke).not.toBe('none')
-        expect(colors.stroke).not.toBe('transparent')
-        expect(colors.stroke).not.toBe(colors.canvas)
-        expect(colors.length).toBeGreaterThan(0)
+        expect(paths).toHaveLength(2)
+        for (const path of paths) {
+          expect(path.fill).not.toBe('none')
+          expect(path.fill).not.toBe('transparent')
+          expect(path.fill).not.toBe(path.canvas)
+          expect(path.length).toBeGreaterThan(0)
+        }
       }
       try {
         await page.emulateMedia({ reducedMotion: 'no-preference', forcedColors: 'none' })
-        await expect.poll(() => animatedWhale.isVisible()).toBe(true)
-        expect(await animatedWhale.evaluate(element => getComputedStyle(element).maskMode)).toBe('alpha')
-        const imageSize = await animatedWhale.evaluate(async (element) => {
-          const source = getComputedStyle(element).maskImage.match(/^url\("?(data:image\/png;base64,[A-Za-z0-9+/=]+)"?\)$/)?.[1]
-          if (source === undefined) throw new Error('Running whale mask must use the bundled PNG data URL')
-          const image = new Image()
-          image.src = source
-          await image.decode()
-          return [image.naturalWidth, image.naturalHeight]
-        })
-        expect(imageSize).toEqual([28, 28])
-        expect(await restingWhale.isVisible()).toBe(false)
-        const firstWhaleFrame = await whale.screenshot({ animations: 'allow' })
-        await expect.poll(async () => !(await whale.screenshot({ animations: 'allow' })).equals(firstWhaleFrame), {
+        await expect.poll(animations).toBe(2)
+        const firstFrame = await mark.screenshot({ animations: 'allow' })
+        await expect.poll(async () => !(await mark.screenshot({ animations: 'allow' })).equals(firstFrame), {
           timeout: 5000,
         }).toBe(true)
         await page.emulateMedia({ reducedMotion: 'reduce' })
-        await expectStaticWhale()
+        await expectStaticMark()
         await page.emulateMedia({ reducedMotion: 'no-preference', forcedColors: 'active' })
-        await expectStaticWhale()
+        await expectStaticMark()
       } finally {
         await page.emulateMedia({ reducedMotion: null, forcedColors: null })
       }
@@ -142,7 +131,7 @@ it('shows a stable Thinking label during streaming and reveals reasoning on expa
       third.proceed.resolve(undefined)
       await settled
       await page.getByText('Done', { exact: true }).waitFor()
-      await whale.waitFor({ state: 'detached' })
+      await mark.waitFor({ state: 'detached' })
       expect(console.pageErrors).toEqual([])
       expect(console.warnings).toEqual([])
     } finally {

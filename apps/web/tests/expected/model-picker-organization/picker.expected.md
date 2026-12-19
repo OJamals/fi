@@ -9,7 +9,7 @@
     - group "OpenRouter":
       - menuitem "OpenRouter"
     - group "Subscriptions":
-      - group "anthropic":
-        - menuitem "anthropic"
+      - group "claude":
+        - menuitem "claude"
       - group "antigravity":
         - menuitem "antigravity"

@@ -12,9 +12,11 @@ export interface AgentPreset {
 /** Registry selection policy. */
 export interface Config {
   /** Deployment default when the caller omits a preset. */
-  default: string
+  default: Volatile<string>
+  /** Retired IDs that resolve to the deployment default when no declaration owns them. */
+  legacyIds: Volatile<string[] | undefined>
   /** Whether saved picker choices can override the deployment default for new sessions. */
-  allowSelectedDefault?: boolean
+  allowSelectedDefault: Volatile<boolean | undefined>
   /** User-selected default, retained even if the deployment disables the picker. */
   selectedDefault: Volatile<string | undefined>
 }

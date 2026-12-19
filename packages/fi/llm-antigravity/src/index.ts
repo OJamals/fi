@@ -484,7 +484,7 @@ export class FiAntigravityService extends Service {
     // projected catalog when a grant is stored, the static list otherwise.
     this.ctx.llm.registerModelDiscovery(settingsNs, async (request) => {
       const models = await adapter.discoverModels(request.provider ?? ANTIGRAVITY_PROVIDER_ID)
-      return models.map(model => ({ id: model.id, name: model.name }))
+      return models.map(({ id, name, inputModalities }) => ({ id, name, ...inputModalities && { inputModalities } }))
     })
   }
 }

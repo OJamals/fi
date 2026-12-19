@@ -1483,6 +1483,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'The abstract `llm` service: an adapter registry plus a streaming model-call API, interceptable via the `llm/stream` waterfall.',
     methods: [
       {
+        signature: 'async resolveImageInput(provider: string, model: string, signal?: AbortSignal): Promise<boolean | undefined>',
+        description: 'Check the current account before accepting an image. Undeclared routes receive a synthetic challenge on cache miss.',
+        parameters: [{ name: 'provider', description: 'registered route.' }, { name: 'model', description: 'exact model id.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'true for image support, false for refusal or undefined if the check was inconclusive.',
+      },
+      {
         signature: 'registerAdapter(providers: string[], adapter: LlmAdapter): AdapterRegistrationHandle',
         description: 'Register an adapter for the given provider routes. Throws `LlmError` with code `DUPLICATE_ADAPTER` if any provider already has an adapter (all-or-nothing). Disposed with the fiber.',
         parameters: [{ name: 'providers', description: 'every provider route this adapter should serve.' }, { name: 'adapter', description: 'the adapter that streams calls for those providers.' }],
@@ -1569,7 +1575,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'stream(options: GenerateOptions): AsyncIterable<StreamChunk>',
-        description: 'Stream one model call as raw chunks (token-level deltas). Replay state is retained only when the same adapter instance owns its historical provider and the target provider. Final adapter selection remains fixed through asynchronous exact-model resolution and dispatch. Adapter selection, dispatch, and iteration failures become terminal `error` or `aborted` finish chunks; middleware, nested-call, cleanup, and consumer failures remain thrown.',
+        description: 'Stream one model call as raw chunks (token-level deltas). Replay state is retained only when the same adapter instance owns its historical provider and the target provider. Final adapter selection remains fixed through asynchronous exact-model resolution and dispatch. Adapter selection, dispatch, and iteration failures become terminal `error` or `aborted` finish chunks. HTML error pages become API configuration guidance. Middleware, nested-call, cleanup, and consumer failures remain thrown.',
         parameters: [{ name: 'options', description: 'the full request; `options.provider` selects the adapter.' }],
         returns: 'the chunk stream, possibly wrapped by `llm/stream` listeners.',
       },
@@ -1840,6 +1846,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Read what a spec names before installing it.',
         parameters: [{ name: 'spec', description: 'One package spec: a registry name, an absolute path, a git address, or a tarball.' }, { name: 'options', description: 'The registry asked first.' }, { name: 'signal', description: 'Ends a registry lookup early.' }],
         returns: 'The package the spec names, or why it is refused.',
+      },
+      {
+        signature: '@Remote async profileMcp(change?: ProfileMcpChange): Promise<ProfileMcpSettings>',
+        description: 'List profile MCP servers or apply a reviewed change under the profile writer lock.',
+        parameters: [{ name: 'change', description: 'Optional toggle or removal for an unchanged server.' }],
+        returns: 'Redacted profile rows including disabled servers and the edit outcome.',
       },
       {
         signature: '@Remote setPluginEnabled(id: PluginEntryId, enabled: boolean): Promise<ChangeResult>',
@@ -5072,7 +5084,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ChatOptions',
-    declaration: 'export interface ChatOptions {\n    readonly instructions?: string;\n    readonly temperature?: number;\n    readonly maxTokens?: number;\n}',
+    declaration: 'export interface ChatOptions {\n    readonly instructions?: string;\n    readonly outputFormat?: \'text\' | \'markdown\' | \'json\' | \'csv\';\n    readonly detail?: \'concise\' | \'detailed\';\n    readonly temperature?: number;\n    readonly maxTokens?: number;\n}',
   },
   {
     name: 'ClientArtifactBaseline',
@@ -5731,6 +5743,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface GrantRecord {\n    readonly kind: \'grant\';\n    readonly payload: unknown;\n}',
   },
   {
+    name: 'HookChange',
+    declaration: 'export type HookChange = {\n    readonly action: \'pause\';\n    readonly paused: boolean;\n} | {\n    readonly action: \'save\';\n    readonly id?: ManualHookId;\n    readonly hook: ManualHook;\n} | {\n    readonly action: \'toggle\';\n    readonly id: ManualHookId;\n    readonly enabled: boolean;\n} | {\n    readonly action: \'delete\';\n    readonly id: ManualHookId;\n} | {\n    readonly action: \'remove-imported\';\n    readonly pluginId: ManagedPluginId;\n    readonly itemId: ManagedPluginItemId;\n};',
+  },
+  {
+    name: 'HookCommand',
+    declaration: 'export interface HookCommand {\n    readonly command: string;\n    readonly matcher?: string | undefined;\n    readonly timeoutSec?: number | undefined;\n}',
+  },
+  {
+    name: 'HookEvent',
+    declaration: 'export type HookEvent = \'SessionStart\' | \'UserPromptSubmit\' | \'PreToolUse\' | \'PostToolUse\' | \'Stop\' | \'SubagentStart\' | \'SubagentStop\';',
+  },
+  {
+    name: 'HookSettings',
+    declaration: 'export interface HookSettings {\n    readonly paused: boolean;\n    readonly commands: readonly (ManualHook & {\n        readonly id: ManualHookId;\n        readonly enabled: boolean;\n    })[];\n}',
+  },
+  {
     name: 'HostConnectionFetch',
     declaration: 'export interface HostConnectionFetch {\n    register(route: ConnectionFetchRoute): () => Promise<void>;\n}',
   },
@@ -5753,6 +5781,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ImageMediaType',
     declaration: 'export type ImageMediaType = \'image/png\' | \'image/jpeg\' | \'image/webp\' | \'image/gif\';',
+  },
+  {
+    name: 'ImageProbeConfig',
+    declaration: 'export interface ImageProbeConfig {\n    imageProbeCacheDirectory?: string;\n    imageProbeTimeoutMs: number;\n    imageProbeMaxTokens: number;\n    imageProbeTtlMs: number;\n    imageProbeRetryMs: number;\n}',
   },
   {
     name: 'ImageRequestTarget',
@@ -5804,11 +5836,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'IntegrationRequest',
-    declaration: 'export type IntegrationRequest = {\n    readonly action: \'list\';\n} | {\n    readonly action: \'test\';\n    readonly revision: number;\n    readonly serverName: string;\n} | {\n    readonly action: \'rescan\';\n    readonly revision: number;\n    readonly id: ManagedPluginId;\n} | {\n    readonly action: \'import\';\n    readonly revision: number;\n    readonly path: string;\n} | {\n    readonly action: \'remove\';\n    readonly revision: number;\n    readonly id: ManagedPluginId;\n} | {\n    readonly action: \'enable\';\n    readonly revision: number;\n    readonly target: ManagedPluginOverrideTarget;\n    readonly enabled: boolean;\n} | {\n    readonly action: \'server\';\n    readonly revision: number;\n    readonly change: ServerChange;\n};',
+    declaration: 'export type IntegrationRequest = {\n    readonly action: \'list\';\n} | {\n    readonly action: \'repository\';\n    readonly revision: number;\n    readonly repo: string;\n    readonly operation: \'add\' | \'refresh\' | \'remove\';\n} | {\n    readonly action: \'install\';\n    readonly revision: number;\n    readonly repo: string;\n    readonly name: string;\n} | {\n    readonly action: \'authorize\';\n    readonly revision: number;\n    readonly serverName: string;\n    readonly clientId?: string;\n} | {\n    readonly action: \'finish\';\n    readonly revision: number;\n    readonly serverName: string;\n} | {\n    readonly action: \'test\';\n    readonly revision: number;\n    readonly serverName: string;\n} | {\n    readonly action: \'rescan\';\n    readonly revision: number;\n    readonly id: ManagedPluginId;\n} | {\n    readonly action: \'import\';\n    readonly revision: number;\n    readonly path: string;\n} | {\n    readonly action: \'remove\';\n    readonly revision: number;\n    readonly id: ManagedPluginId;\n} | {\n    readonly action: \'enable\';\n    readonly revision: number;\n    readonly target: ManagedPluginOverrideTarget;\n    readonly enabled: boolean;\n} | {\n    readonly action: \'hook\';\n    readonly revision: number;\n    readonly change: HookChange;\n} | {\n    readonly action: \'server\';\n    readonly revision: number;\n    readonly change: ServerChange;\n};',
   },
   {
     name: 'IntegrationSettings',
-    declaration: 'export interface IntegrationSettings {\n    readonly test?: {\n        readonly serverName: string;\n        readonly result: number | \'access\' | \'timeout\' | \'failed\';\n        readonly tools?: readonly string[];\n    };\n    readonly revision: number;\n    readonly plugins: readonly ManagedPlugin[];\n    readonly servers: readonly {\n        readonly server: ManualServer;\n        readonly keys: readonly string[];\n        readonly enabled: boolean;\n    }[];\n}',
+    declaration: 'export interface IntegrationSettings {\n    readonly hooks?: HookSettings;\n    readonly repositories?: readonly PluginRepository[];\n    readonly authorizationUrl?: string;\n    readonly test?: {\n        readonly serverName: string;\n        readonly oauth?: boolean;\n        readonly result: number | \'access\' | \'timeout\' | \'failed\';\n        readonly tools?: readonly string[];\n    };\n    readonly revision: number;\n    readonly plugins: readonly ManagedPlugin[];\n    readonly servers: readonly {\n        readonly server: ManualServer;\n        readonly keys: readonly string[];\n        readonly oauth?: \'available\' | \'connected\';\n        readonly plugin?: {\n            readonly id: ManagedPluginId;\n            readonly name: string;\n            readonly item: string;\n            readonly enabled: boolean;\n        };\n        readonly enabled: boolean;\n    }[];\n}',
   },
   {
     name: 'InternalScheduleError',
@@ -6068,7 +6100,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'LlmRuntime',
-    declaration: 'export class LlmRuntime extends TypertRemoteService {\n    constructor(ctx: Context);\n    registerAdapter(providers: string[], adapter: LlmAdapter): AdapterRegistrationHandle;\n    @Remote\n    listProviders(): LlmProviderInfo[];\n    registerConfigurableProviders(entries: readonly LlmConfigurableProvider[]): DirectoryRegistrationHandle;\n    @Remote\n    listConfigurableProviders(): LlmConfigurableProvider[];\n    registerModelDiscovery(settingsNs: string, discover: (request: LlmModelDiscoveryRequest, signal?: AbortSignal) => Promise<readonly LlmDiscoveredModel[]>): () => void;\n    async discoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal?: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    @Remote(\'discoverModels\')\n    async remoteDiscoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    providerRetryPolicy(provider: string): ResolvedRetryPolicy;\n    imageRequestPricing(provider: string, model: string): LlmImageRequestPricing | undefined;\n    fileRequestText(ref: FileAttachmentRef): string;\n    async listModels(provider: string): Promise<LlmModelInfo[]>;\n    async resolveModelInfo(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo>;\n    async resolveCallConfig(config: LlmCallConfig, signal?: AbortSignal): Promise<LlmCallConfig>;\n    async prepareCall(config: LlmCallConfig, signal?: AbortSignal, configure?: ConfigureCall): Promise<PreparedLlmCall>;\n    strea /* …truncated — full shape in source */',
+    declaration: 'export class LlmRuntime extends TypertRemoteService {\n    static Config: Schema<ImageProbeConfig>;\n    constructor(ctx: Context, private readonly probeConfig: ImageProbeConfig = LlmRuntime.Config());\n    async resolveImageInput(provider: string, model: string, signal?: AbortSignal): Promise<boolean | undefined>;\n    registerAdapter(providers: string[], adapter: LlmAdapter): AdapterRegistrationHandle;\n    @Remote\n    listProviders(): LlmProviderInfo[];\n    registerConfigurableProviders(entries: readonly LlmConfigurableProvider[]): DirectoryRegistrationHandle;\n    @Remote\n    listConfigurableProviders(): LlmConfigurableProvider[];\n    registerModelDiscovery(settingsNs: string, discover: (request: LlmModelDiscoveryRequest, signal?: AbortSignal) => Promise<readonly LlmDiscoveredModel[]>): () => void;\n    async discoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal?: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    @Remote(\'discoverModels\')\n    async remoteDiscoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    providerRetryPolicy(provider: string): ResolvedRetryPolicy;\n    imageRequestPricing(provider: string, model: string): LlmImageRequestPricing | undefined;\n    fileRequestText(ref: FileAttachmentRef): string;\n    async listModels(provider: string): Promise<LlmModelInfo[]>;\n    async resolveModelInfo(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo>; /* …truncated — full shape in source */',
   },
   {
     name: 'LocalAtInput',
@@ -6132,7 +6164,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ManagedPluginItem',
-    declaration: 'export interface ManagedPluginItem {\n    readonly id: ManagedPluginItemId;\n    readonly kind: ManagedPluginItemKind;\n    readonly name: string;\n    readonly enabled: boolean;\n    readonly override?: boolean;\n    readonly diagnostics: readonly ManagedPluginDiagnostic[];\n}',
+    declaration: 'export interface ManagedPluginItem {\n    readonly hook?: HookCommand;\n    readonly id: ManagedPluginItemId;\n    readonly kind: ManagedPluginItemKind;\n    readonly name: string;\n    readonly enabled: boolean;\n    readonly override?: boolean;\n    readonly diagnostics: readonly ManagedPluginDiagnostic[];\n}',
   },
   {
     name: 'ManagedPluginItemId',
@@ -6160,7 +6192,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ManagedPluginSnapshot',
-    declaration: 'export interface ManagedPluginSnapshot {\n    readonly servers?: IntegrationSettings[\'servers\'];\n    readonly scope: ManagedPluginScope;\n    readonly revision: number;\n    readonly activation: \'new-session-required\';\n    readonly plugins: readonly ManagedPlugin[];\n}',
+    declaration: 'export interface ManagedPluginSnapshot {\n    readonly hooks?: HookSettings;\n    readonly repositories?: readonly PluginRepository[];\n    readonly servers?: IntegrationSettings[\'servers\'];\n    readonly scope: ManagedPluginScope;\n    readonly revision: number;\n    readonly activation: \'new-session-required\';\n    readonly plugins: readonly ManagedPlugin[];\n}',
   },
   {
     name: 'ManagementError',
@@ -6169,6 +6201,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ManualCompactAgentContext',
     declaration: 'export interface ManualCompactAgentContext extends CompactionAgentContext {\n    runMaintenance<T>(task: (signal: AbortSignal) => Promise<T>): Promise<T>;\n}',
+  },
+  {
+    name: 'ManualHook',
+    declaration: 'export interface ManualHook extends HookCommand {\n    readonly dialect: ManagedPluginOrigin;\n    readonly event: HookEvent;\n}',
+  },
+  {
+    name: 'ManualHookId',
+    declaration: 'export type ManualHookId = Branded<\'ManualHookId\'>;',
   },
   {
     name: 'ManualServer',
@@ -6448,7 +6488,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PluginHook',
-    declaration: 'export interface PluginHook {\n    readonly id: string;\n    readonly event: string;\n    readonly matcher?: string;\n    readonly command: string;\n    readonly timeoutSec?: number;\n    readonly sourcePath: string;\n}',
+    declaration: 'export interface PluginHook {\n    readonly template?: string;\n    readonly id: string;\n    readonly event: string;\n    readonly matcher?: string;\n    readonly command: string;\n    readonly timeoutSec?: number;\n    readonly sourcePath: string;\n}',
   },
   {
     name: 'PluginInfo',
@@ -6499,6 +6539,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface PluginRegistries {\n    readonly registry: Registry;\n    readonly fallbackRegistries: readonly string[];\n    readonly resolved: string | null;\n}',
   },
   {
+    name: 'PluginRepository',
+    declaration: 'export interface PluginRepository {\n    readonly repo: string;\n    readonly origin: ManagedPluginOrigin;\n    readonly plugins: readonly {\n        readonly name: string;\n        readonly path: string;\n        readonly description?: string | undefined;\n    }[];\n}',
+  },
+  {
     name: 'PluginSkill',
     declaration: 'export interface PluginSkill {\n    readonly id: string;\n    readonly path: string;\n    readonly name?: string;\n    readonly description?: string;\n    readonly source: PluginSourceFile;\n    readonly resources: readonly string[];\n    readonly unsupportedBehavior?: boolean;\n}',
   },
@@ -6516,7 +6560,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PreparedAdapterCall',
-    declaration: 'export interface PreparedAdapterCall {\n    readonly model: LlmResolvedModelInfo;\n    stream(options: GenerateOptions): AsyncIterable<StreamChunk>;\n}',
+    declaration: 'export interface PreparedAdapterCall {\n    readonly imageProbeScope?: string | (() => Promise<string>);\n    streamWithImages?(options: GenerateOptions): AsyncIterable<StreamChunk>;\n    readonly model: LlmResolvedModelInfo;\n    stream(options: GenerateOptions): AsyncIterable<StreamChunk>;\n}',
   },
   {
     name: 'PreparedDeepSeekLlmApiExtension',
@@ -6603,6 +6647,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ProductTelemetryRecord = OTelEventRecord;',
   },
   {
+    name: 'ProfileMcpChange',
+    declaration: 'export interface ProfileMcpChange {\n    key: ProfileMcpKey;\n    action: \'enable\' | \'disable\' | \'remove\';\n}',
+  },
+  {
+    name: 'ProfileMcpKey',
+    declaration: 'export type ProfileMcpKey = Branded<\'ProfileMcpKey\'>;',
+  },
+  {
+    name: 'ProfileMcpServer',
+    declaration: 'export interface ProfileMcpServer {\n    key: ProfileMcpKey;\n    serverName: string;\n    transport: \'stdio\' | \'streamable-http\';\n    toolLoading: \'eager\' | \'on-demand\';\n    enabled: boolean;\n    removable: boolean;\n}',
+  },
+  {
+    name: 'ProfileMcpSettings',
+    declaration: 'export interface ProfileMcpSettings {\n    servers: ProfileMcpServer[];\n    application?: ChangeResult[\'application\'];\n}',
+  },
+  {
     name: 'ProfilePnpmInvocation',
     declaration: 'export interface ProfilePnpmInvocation {\n    readonly command: string;\n    readonly args: readonly string[];\n    readonly env: Readonly<Record<string, string>>;\n}',
   },
@@ -6628,7 +6688,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PromptAssembly',
-    declaration: 'export interface PromptAssembly {\n    sections: AssembledSection[];\n    contexts: AssembledContext[];\n    tools: ToolSchema[];\n    variables: Record<string, string | undefined>;\n}',
+    declaration: 'export interface PromptAssembly {\n    replaceSystemPrompt?: true;\n    sections: AssembledSection[];\n    contexts: AssembledContext[];\n    tools: ToolSchema[];\n    variables: Record<string, string | undefined>;\n}',
   },
   {
     name: 'PromptContext',
@@ -6644,7 +6704,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PromptSection',
-    declaration: 'export interface PromptSection {\n    readonly name: string;\n    readonly order: number;\n    readonly text: string | ((context: AssembleContext) => string);\n    readonly interpolate?: boolean;\n    readonly complete?: boolean;\n}',
+    declaration: 'export interface PromptSection {\n    readonly name: string;\n    readonly order: number;\n    readonly text: string | ((context: AssembleContext) => string | Promise<string>);\n    readonly interpolate?: boolean;\n    readonly complete?: boolean;\n}',
   },
   {
     name: 'PromptSectionOrderName',
@@ -6964,7 +7024,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SdkSelection',
-    declaration: 'export type SdkSelection = (agent: Agent | undefined, names: readonly string[]) => ReadonlySet<string>;',
+    declaration: 'export type SdkSelection = (agent: Agent | undefined, names: readonly string[], context: AssembleContext) => ReadonlySet<string> | Promise<ReadonlySet<string>>;',
   },
   {
     name: 'SearchFileMatches',
@@ -6996,7 +7056,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ServerChange',
-    declaration: 'export type ServerChange = {\n    readonly action: \'save\';\n    readonly server: ManualServer;\n    readonly replace: boolean;\n    readonly values?: Readonly<Record<string, string>>;\n} | {\n    readonly action: \'toggle\';\n    readonly serverName: string;\n    readonly enabled: boolean;\n} | {\n    readonly action: \'delete\';\n    readonly serverName: string;\n};',
+    declaration: 'export type ServerChange = {\n    readonly action: \'save\';\n    readonly server: ManualServer;\n    readonly replace: boolean;\n    readonly values?: Readonly<Record<string, string>>;\n} | {\n    readonly action: \'tool\';\n    readonly serverName: string;\n    readonly tool: string;\n    readonly enabled: boolean;\n} | {\n    readonly action: \'disconnect\';\n    readonly serverName: string;\n} | {\n    readonly action: \'toggle\';\n    readonly serverName: string;\n    readonly enabled: boolean;\n} | {\n    readonly action: \'delete\';\n    readonly serverName: string;\n};',
   },
   {
     name: 'ServerResponse',

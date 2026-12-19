@@ -157,24 +157,20 @@ export function filesFace(
     sessionId: SessionId,
     actions: BoundActions<ReturnType<typeof createFilesStore>>,
   ): FilesInjected => {
-    /** Per tab, per absolute path: the listing generation a settlement must match; the latest request wins. */
-    const generations = new Map<TabId, Map<string, number>>()
+    /** Keep a token only for the newest in-flight listing of each path. */
+    const pending = new Map<TabId, Map<string, symbol>>()
     const roots = new Map<TabId, DirectoryNode>()
-    const nextGeneration = (tabId: TabId, path: string): number => {
-      const byPath = generations.get(tabId) ?? new Map<string, number>()
-      generations.set(tabId, byPath)
-      const generation = (byPath.get(path) ?? 0) + 1
-      byPath.set(path, generation)
-      return generation
-    }
     const load = async (tabId: TabId, path: string, signal: AbortSignal): Promise<DirLevel | undefined> => {
-      if (signal.aborted) return
-      const generation = nextGeneration(tabId, path)
+      const listings = pending.get(tabId)
+      if (signal.aborted || listings === undefined) return
+      const token = Symbol()
+      listings.set(path, token)
       actions.loading(tabId, path)
       return list(sessionId, path, signal).then((result) => {
-        // A newer listing of this level was asked for since, or the record is
-        // gone and its bookkeeping with it: nothing left for this one to write.
-        if (signal.aborted || generations.get(tabId)?.get(path) !== generation) return
+        // Tokens must stay distinct even when a new request reuses a settled path.
+        if (pending.get(tabId)?.get(path) !== token) return
+        listings.delete(path)
+        if (signal.aborted) return
         if (result.ok) actions.loaded(tabId, path, result.value)
         else actions.failed(tabId, path, result.error)
         return result.ok ? result.value : undefined
@@ -187,18 +183,20 @@ export function filesFace(
         roots.get(tabId)?.setAutomatic(enabled)
       },
       start(tabId, root, signal) {
+        if (signal.aborted || pending.has(tabId)) return
+        pending.set(tabId, new Map())
         actions.start(tabId, root)
         signal.addEventListener('abort', () => {
           void roots.get(tabId)?.close()
           roots.delete(tabId)
-          generations.delete(tabId)
+          pending.delete(tabId)
           actions.forget(tabId)
         }, { once: true })
         roots.set(tabId, new DirectoryNode(root,
           (path, lifetime) => load(tabId, path, lifetime),
           (path, lifetime) => watch(sessionId, path, lifetime),
           (path, error) => {
-            if (!signal.aborted) actions.failed(tabId, path, new RemoteError('gateway/internal', error instanceof Error ? error.message : String(error), {}))
+            actions.failed(tabId, path, new RemoteError('gateway/internal', error instanceof Error ? error.message : String(error), {}))
           }, signal,
         ).open())
       },

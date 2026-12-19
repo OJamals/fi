@@ -1,0 +1,13 @@
+{
+  "patches": [
+    {
+      "at": 1,
+      "entry": {
+        "kind": "throw",
+        "chunks": [],
+        "message": "404 <!DOCTYPE html><html>Gateway website</html>",
+        "code": "PROVIDER_ERROR"
+      }
+    }
+  ]
+}

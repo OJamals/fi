@@ -519,8 +519,9 @@ export class SubagentContinuationManager {
     const llm = this.ctx.get('llm')
     /* v8 ignore next -- without an LLM registry, delivery defers to projection. */
     if (llm === undefined) return
-    const info = await llm.resolveModelInfo(provider, model, signal)
-    if (info.inputModalities !== undefined && !info.inputModalities.includes('image')) {
+    const supported = await llm.resolveImageInput(provider, model, signal)
+    if (supported === undefined) throw new SubagentError('Image input could not be verified', 'MODEL_IMAGE_INPUT_UNKNOWN')
+    if (!supported) {
       throw new SubagentError(
         `Model "${model}" does not support image input.`,
         'MODEL_DOES_NOT_SUPPORT_IMAGES',

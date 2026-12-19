@@ -17,7 +17,7 @@
 import type { ChildProcess } from 'node:child_process'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { createRequire, SourceMap } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -499,18 +499,22 @@ describe('dsh web keyless CLI smoke', () => {
       for (const text of [
         'Research online sources', 'Keep going', 'Continue', 'Inspect the Cordis plugin',
         'Search the repo for imports', 'Write a haiku', 'No tools. Explain git.', 'Fix the failing tests',
-        '继续', 'Keep going', 'Go on', 'Please continue', 'Try again', 'Continue',
+        '继续', 'Keep going', 'Go on', 'Please continue', 'Try again', 'Continue', 'go', 'go',
       ]) {
         const previous = requests.length
+        if (previous === 15) rmdirSync(join(workspace, '.git'))
+        if (previous === 16) writeFileSync(join(workspace, 'package.json'), '{}')
         await remoteRpc<{ accepted: true }>(baseUrl, 'session/prompt', { request: {
           requestId: randomUUID(), sessionId: created.sessionId, mode: 'queue', content: [{ type: 'text', text }],
         } })
         await expect.poll(() => requests.length, { timeout: 10_000 }).toBe(previous + 1)
       }
       for (const request of requests) expect(request.tools?.map(tool => tool.name)).toEqual(['run_code'])
-      // Providers with prompt caching receive later system updates in the message stream.
-      const prompts = requests.map(request => request.messages?.findLast(message => message.role === 'system')
-        ?.content?.find(block => block.type === 'text')?.text ?? request.system)
+      for (const request of requests) expect(request.messages?.filter(message => message.role === 'system')).toEqual([])
+      const prompts = requests.map(request => request.system)
+      expect(prompts[6]).not.toMatch(/Track every background job|Use the glob tool|Start independent subagent|web_search results/u)
+      expect(prompts[15]).not.toContain('  read: {')
+      expect(prompts[16]).toContain('  read: {')
       expect(prompts[1]).toContain('  web_fetch: {')
       expect(prompts[2]).toContain('  web_search: {')
       expect(prompts[3]).toContain('  web_search: {')
@@ -573,7 +577,8 @@ describe('dsh web keyless CLI smoke', () => {
     const tsxLoader = pathToFileURL(createRequire(join(REPO_ROOT, 'package.json')).resolve('tsx')).href
     const child = spawn(
       process.execPath,
-      ['--import', tsxLoader, join(REPO_ROOT, 'apps/cli/src/bin.ts'), 'web', '--no-open', '--port', '0'],
+      ['--import', tsxLoader, join(REPO_ROOT, 'apps/cli/src/bin.ts'), 'web',
+        '--patch', join(REPO_ROOT, 'apps/cli/tests/deepseek-api-key.patch.yml'), '--no-open', '--port', '0'],
       {
         cwd: workspace,
         env: {
@@ -624,7 +629,7 @@ describe('dsh web keyless CLI smoke', () => {
     }
   }, 120_000)
 
-  it('DSH_TOOLS_MODE=ptc collapses the provider wire tools to run_code with the SDK prompt section', async () => {
+  it('Automatic presents only run_code even with a legacy tools mode override', async () => {
     requireDist()
     const workspace = mkdtempSync(join(tmpdir(), 'dsh-web-ptc-'))
 
@@ -661,7 +666,7 @@ describe('dsh web keyless CLI smoke', () => {
           ...process.env,
           DEEPSEEK_API_KEY: 'keyless-web-ptc',
           DEEPSEEK_BASE_URL: `http://127.0.0.1:${address.port}`,
-          DSH_TOOLS_MODE: 'ptc',
+          DSH_TOOLS_MODE: 'native',
           DSH_HOME: join(workspace, '.dsh'),
           DSH_AGENTS_HOME: join(workspace, '.agents'),
           TSX_TSCONFIG_PATH: join(REPO_ROOT, 'tsconfig.json'),
@@ -685,8 +690,8 @@ describe('dsh web keyless CLI smoke', () => {
         }),
       ])
       expect(captured.tools?.map(tool => tool.name)).toEqual(['run_code'])
-      expect(captured.system).toContain('## Writing code for run_code')
-      expect(captured.system).toContain('declare const tools')
+      expect(captured.system).toContain('await tools.name(args)')
+      expect(captured.system).toContain('interface Bindings')
       expect(captured.system).toContain('  describe_tool: {')
       expect(captured.system).not.toContain('  read: {')
       expect(captured.system).not.toContain('  bash: {')

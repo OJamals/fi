@@ -155,9 +155,11 @@ export type Config = PresetDefinition
 /** Registry selection policy. */
 export interface Config {
   /** Deployment default when the caller omits a preset. */
-  default: string
+  default: Volatile<string>
+  /** Retired IDs that resolve to the deployment default when no declaration owns them. */
+  legacyIds: Volatile<string[] | undefined>
   /** Whether saved picker choices can override the deployment default for new sessions. */
-  allowSelectedDefault?: boolean
+  allowSelectedDefault: Volatile<boolean | undefined>
   /** User-selected default, retained even if the deployment disables the picker. */
   selectedDefault: Volatile<string | undefined>
 }
@@ -188,6 +190,12 @@ export interface Config {
   adaptive?: boolean
   /** Recent human requests used for SDK selection, including the current input. */
   requestWindow?: number
+  /** Other chats to consider in the same project. Zero disables cross-chat recall. */
+  memorySessions?: number
+  /** Maximum recent events examined per chat. */
+  memoryEvents?: number
+  /** Maximum extra SDK declarations selected from successful experience. */
+  learnedTools?: number
   /** Workspace entries that identify a code project, relative to the working directory. */
   projectMarkers?: string[]
 }
@@ -1394,7 +1402,7 @@ export interface HmrConfig extends ChokidarOptions {
 ## `@deepseek-ai/dsh-hooks-claude-code`
 
 - `inject`: `shell` · `sessionProjections`
-- `source`: [`packages/hooks/hooks-claude-code/src/index.ts:51`](../packages/hooks/hooks-claude-code/src/index.ts)
+- `source`: [`packages/hooks/hooks-claude-code/src/index.ts:53`](../packages/hooks/hooks-claude-code/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config: where the CC hook config lives + substitution roots. */
@@ -1433,7 +1441,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-hooks-codex`
 
 - `inject`: `shell` · `sessionProjections`
-- `source`: [`packages/hooks/hooks-codex/src/index.ts:50`](../packages/hooks/hooks-codex/src/index.ts)
+- `source`: [`packages/hooks/hooks-codex/src/index.ts:52`](../packages/hooks/hooks-codex/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config: where the Codex hooks.json lives + the model name for payloads. */
@@ -1630,6 +1638,30 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-jobs-local -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-llm -->
+<a id="deepseek-aidsh-llm"></a>
+
+## `@deepseek-ai/dsh-llm`
+
+- `source`: [`packages/llm/llm/src/index.ts:172`](../packages/llm/llm/src/index.ts)
+
+```ts config-catalog
+/** Bounds for isolated image checks and their cache. */
+export interface ImageProbeConfig {
+  /** Directory for account-scoped results. Omission keeps results in memory. */
+  imageProbeCacheDirectory?: string
+  /** Maximum wait in milliseconds for one synthetic image request. */
+  imageProbeTimeoutMs: number
+  /** Maximum output tokens requested for the color names. */
+  imageProbeMaxTokens: number
+  /** Lifetime in milliseconds of confirmed support or refusal. */
+  imageProbeTtlMs: number
+  /** Minimum delay in milliseconds before retrying an inconclusive check. */
+  imageProbeRetryMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-llm -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-llm-deepseek-account -->
 <a id="deepseek-aidsh-llm-deepseek-account"></a>
 
@@ -1678,7 +1710,7 @@ export interface Config extends ProtocolConfig {
 
 - `inject`: `llm`
 - `refs`: `Api` (`@earendil-works/pi-ai`) · `CacheRetention` (`@earendil-works/pi-ai`) · `ChatTemplateKwargValue` (`@earendil-works/pi-ai`) · `Model` (`@earendil-works/pi-ai`) · `ModelThinkingLevel` (`@earendil-works/pi-ai`) · `OpenAICompletionsCompat` (`@earendil-works/pi-ai`) · [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts) · `ThinkingBudgets` (`@earendil-works/pi-ai`) · `Transport` (`@earendil-works/pi-ai`) · `Volatile` (`@deepseek-ai/cordis`)
-- `source`: [`packages/llm/llm-pi-ai/src/config.ts:267`](../packages/llm/llm-pi-ai/src/config.ts)
+- `source`: [`packages/llm/llm-pi-ai/src/config.ts:259`](../packages/llm/llm-pi-ai/src/config.ts)
 
 ```ts config-catalog
 /** Plugin configuration: the provider routes this instance owns. */
@@ -1711,7 +1743,7 @@ export interface PiAiProviderProfile {
    * unset fields from the installed model of the same id.
    */
   models?: PiAiModelProfile[]
-  /** Supplement the configured models from the saved endpoint. Defaults on for unrestricted API-key routes. */
+  /** Allow new IDs from the saved endpoint. False also disables lookup of missing inputs and context windows on API-key routes. */
   autoDiscover?: boolean
   /**
    * Installed-catalog customizations by model id: each entry reshapes that
@@ -1743,14 +1775,8 @@ export interface PiAiProviderProfile {
    */
   defaultMaxTokens?: number
   /**
-   * Request modalities for a model this route lists that neither its entry's
-   * {@link PiAiModelProfile.input} nor the installed catalog declares (default
-   * `[text]`). A fallback like the capacities above, not an override: a
-   * catalog model keeps the modalities the catalog records for it, and this
-   * value never narrows one. A gateway serving vision models the catalog does
-   * not describe declares `[text, image]` once here instead of on every entry.
-   * Unlike an entry's list, this one may not be empty — nothing sits below it
-   * to answer instead.
+   * Fallback when both the entry and installed catalog omit input modalities.
+   * Omit this setting to check image input automatically. An explicit list must be nonempty.
    */
   defaultInput?: PiAiModality[]
   /** Provider request headers, validated against Fetch when the profile resolves; Harness attribution wins reserved names. */
@@ -2120,7 +2146,7 @@ export interface LspLocalServerConfig {
 ## `@deepseek-ai/dsh-mcp-client`
 
 - `inject`: `tools`
-- `source`: [`packages/mcp/mcp-client/src/index.ts:115`](../packages/mcp/mcp-client/src/index.ts)
+- `source`: [`packages/mcp/mcp-client/src/index.ts:119`](../packages/mcp/mcp-client/src/index.ts)
 
 ```ts config-catalog
 /** Configuration for one stdio or Streamable HTTP MCP server. */
@@ -2154,6 +2180,8 @@ export interface StdioConfig {
   reconnect?: ReconnectConfig
   /** Defer individual tool schemas until the agent explicitly loads them. */
   toolLoading?: 'eager' | 'on-demand'
+  /** Raw tool names excluded from registration and on-demand loading. */
+  disabledTools?: string[]
   /** Maximum characters in each on-demand tool description. */
   catalogDescriptionMaxLength?: number
 }
@@ -2182,6 +2210,8 @@ export interface StreamableHttpConfig {
   reconnect?: ReconnectConfig
   /** Defer individual tool schemas until the agent explicitly loads them. */
   toolLoading?: 'eager' | 'on-demand'
+  /** Raw tool names excluded from registration and on-demand loading. */
+  disabledTools?: string[]
   /** Maximum characters in each on-demand tool description. */
   catalogDescriptionMaxLength?: number
 }
@@ -2361,13 +2391,19 @@ export interface PlanModeConfig {
 
 ## `@deepseek-ai/dsh-plugin-compat`
 
-- `source`: [`packages/extensions/plugin-compat/src/index.ts:22`](../packages/extensions/plugin-compat/src/index.ts)
+- `source`: [`packages/extensions/plugin-compat/src/index.ts:24`](../packages/extensions/plugin-compat/src/index.ts)
 
 ```ts config-catalog
 /** Host configuration for the compatibility document and bounded scans. */
 export interface Config {
   /** Directory containing the Host-owned compatibility document. */
   readonly home?: string
+  /** Maximum compressed and expanded repository archive size in bytes. */
+  readonly maxArchiveBytes?: number
+  /** Deadline for a repository download in milliseconds. */
+  readonly repositoryTimeoutMs?: number
+  /** Deadline for interactive MCP authorization in milliseconds. */
+  readonly oauthTimeoutMs?: number
   /** Maximum number of source files read during one scan. */
   readonly maxFiles?: number
   /** Maximum bytes read from one source file. */
@@ -2386,7 +2422,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-plugin-manager`
 
 - `inject`: `loader` · `profileContext`
-- `source`: [`packages/boot/plugin-manager/src/index.ts:40`](../packages/boot/plugin-manager/src/index.ts)
+- `source`: [`packages/boot/plugin-manager/src/index.ts:41`](../packages/boot/plugin-manager/src/index.ts)
 
 ```ts config-catalog
 /** The pnpm executable, registries, and limits for diagnostics, lookups and connection checks. */
@@ -3494,7 +3530,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-system-prompt`
 
-- `source`: [`packages/core/system-prompt/src/index.ts:249`](../packages/core/system-prompt/src/index.ts)
+- `source`: [`packages/core/system-prompt/src/index.ts:251`](../packages/core/system-prompt/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config: the deployment-authored fragment of the system prompt (see {@link Config.personaPrefix} for its contract). */
@@ -4211,7 +4247,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tools`
 
 - `inject`: `systemPrompt`
-- `source`: [`packages/core/tools/src/index.ts:679`](../packages/core/tools/src/index.ts)
+- `source`: [`packages/core/tools/src/index.ts:681`](../packages/core/tools/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config: how the registered tools are presented to the model. */
@@ -4738,8 +4774,8 @@ export interface SubscriptionOptions {
   refreshMarginMs: number
   /** Context capacity when the provider catalog omits it. */
   defaultContextWindow: number
-  /** Default output token cap. */
-  defaultMaxTokens: number
+  /** Optional output cap when the caller omits maxTokens. Otherwise the provider decides. */
+  defaultMaxTokens?: number
   /** AWS region for Kiro device authorization and inference. */
   kiroRegion: string
 }
@@ -5041,7 +5077,6 @@ export type SubscriptionSearchFamily = 'codex' | 'grok' | 'antigravity' | 'claud
 | `@deepseek-ai/dsh-host-directory-picker-auto` | `webServer` · `loader` | [`packages/host/directory-picker-auto/src/index.ts`](../packages/host/directory-picker-auto/src/index.ts) |
 | `@deepseek-ai/dsh-host-directory-picker-native` | — | [`packages/host/directory-picker-native/src/index.ts`](../packages/host/directory-picker-native/src/index.ts) |
 | `@deepseek-ai/dsh-host-plugin-inventory` | `loader` | [`packages/host/plugin-inventory/src/index.ts`](../packages/host/plugin-inventory/src/index.ts) |
-| `@deepseek-ai/dsh-llm` | — | [`packages/llm/llm/src/index.ts`](../packages/llm/llm/src/index.ts) |
 | `@deepseek-ai/dsh-lsp` | — | [`packages/lsp/lsp/src/index.ts`](../packages/lsp/lsp/src/index.ts) |
 | `@deepseek-ai/dsh-mcp-resources` | `tools` | [`packages/mcp/mcp-resources/src/index.ts`](../packages/mcp/mcp-resources/src/index.ts) |
 | `@deepseek-ai/dsh-otel` | — | [`packages/telemetry/otel/src/index.ts`](../packages/telemetry/otel/src/index.ts) |

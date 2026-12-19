@@ -9,7 +9,7 @@ import type {
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
-import type { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { EpochHeader, Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionInspection } from '@deepseek-ai/dsh-session-persistence'
 import { SessionQueryError, type SessionObservation } from '@deepseek-ai/dsh-session-query'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
@@ -306,17 +306,7 @@ export class ApiSessionAgentController {
           }
           return current
         }
-        const logged = loggedHeader.config
-        return {
-          provider: logged.provider,
-          model: logged.model,
-          // An effort the adapter defaulted is not a conversation choice: restoring
-          // it as one would make an unchanged default read as a request change.
-          ...(logged.reasoningEffort === undefined
-            || loggedHeader.adapterDefaults?.reasoningEffort === true
-            ? {}
-            : { reasoningEffort: logged.reasoningEffort }),
-        }
+        return selectionFromHeader(loggedHeader)
       },
       set current(next: AgentModelSelection) {
         picked = next
@@ -341,6 +331,17 @@ export class ApiSessionAgentController {
       const options = this.ctx.sessionProjections.stateOf(agent.session, 'modelSelection')?.options
       const assembled = await next()
       if (options === undefined || assembled.modelSelection === undefined) return assembled
+      const formats = {
+        text: 'Respond in plain text without Markdown.',
+        markdown: 'Format the response as Markdown.',
+        json: 'Return only valid JSON without code fences or commentary.',
+        csv: 'Return only CSV with a header row and no code fences.',
+      }
+      const instructions = [
+        options.instructions,
+        options.detail === undefined ? undefined : options.detail === 'concise' ? 'Be concise.' : 'Give a detailed answer.',
+        options.outputFormat === undefined ? undefined : formats[options.outputFormat],
+      ].filter(Boolean).join('\n')
       const maxTokens = options.maxTokens ?? agent.options.maxTokens
       const requestOptions = Object.freeze({
         ...options.temperature === undefined ? {} : { temperature: options.temperature },
@@ -349,11 +350,32 @@ export class ApiSessionAgentController {
       return {
         ...assembled,
         modelSelection: Object.freeze({ ...assembled.modelSelection, requestOptions }),
-        sections: options.instructions === undefined ? assembled.sections : [...assembled.sections, {
-          name: 'chat-instructions', interpolate: false, text: options.instructions,
+        sections: instructions.length === 0 ? assembled.sections : [...assembled.sections, {
+          name: 'chat-instructions', interpolate: false, text: instructions,
         }],
       }
     }, { prepend: true })
+  }
+
+  /**
+   * Carry the source chat's settings and next model into an edited turn, including a pick made after its last request.
+   * @param agent - child with the earlier conversation prefix.
+   * @param source - complete source observation at revision time.
+   */
+  inheritRevisionModel(agent: Agent, source: SessionObservation): void {
+    const state = source.projections?.values.modelSelection
+    if (state === undefined) throw new Error('api-session: required modelSelection projection is not registered')
+    if (state.options !== undefined) agent.session.append('model/options', state.options)
+    if (state.next === null) return
+    const latest = source.events.findLast(event => event.type === 'request/header' || event.type === 'model/selection')
+    const next = state.next
+    const selection = latest?.type === 'request/header'
+      && next.provider === state.lastUsed?.provider
+      && next.model === state.lastUsed.model
+      && next.reasoningEffort === state.lastUsed.reasoningEffort
+      ? selectionFromHeader(latest.data.header)
+      : agentModelSelection(next)
+    this.selectForNextRequest(agent, selection)
   }
 
   /**
@@ -563,5 +585,19 @@ function agentModelSelection(selection: ModelSelection): AgentModelSelection {
     ...(selection.reasoningEffort === undefined
       ? {}
       : { reasoningEffort: ReasoningEffortId(selection.reasoningEffort) }),
+  }
+}
+
+function selectionFromHeader(loggedHeader: EpochHeader): AgentModelSelection {
+  const logged = loggedHeader.config
+  return {
+    provider: logged.provider,
+    model: logged.model,
+    // An effort the adapter defaulted is not a conversation choice: restoring
+    // it as one would make an unchanged default read as a request change.
+    ...(logged.reasoningEffort === undefined
+      || loggedHeader.adapterDefaults?.reasoningEffort === true
+      ? {}
+      : { reasoningEffort: logged.reasoningEffort }),
   }
 }

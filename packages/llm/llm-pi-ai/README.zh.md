@@ -80,7 +80,7 @@ kind: "package-reference"
 
 | 字段 | 默认值 | 含义 |
 |---|---|---|
-| `autoDiscover` | 未限制列表的 API 密钥路由 | 在后台刷新兼容的 OpenAI 和 Anthropic 端点。显式列表需要主动启用。 |
+| `autoDiscover` | API 密钥路由 | 在后台刷新端点元数据。默认仅未限制列表的路由可添加新模型。 |
 | `apiKeyEnv` | 无 | 按请求解析的凭据引用；省略时交由 pi-ai 环境发现 |
 | `displayName` | 提供方名 | 选择器界面显示的标签 |
 | `api` | 目录协议 | 协议格式；仅目录不提供的路由需要 |
@@ -120,7 +120,7 @@ profile 的 `models` 列表会替换而非扩展路由的已安装目录；每�
 
 确切模型元数据将 `reasoning.efforts` 按可选强度从低到高排列。配置函数可从该列表中选择，再由 `prepareCall()` 校验具体强度。适配器只接收解析后的控制项。选择 `off` 不保证禁用推理：以省略推理字段表达该值的协议会沿用网关默认行为。所选等级下产生的推理 token 都计入该请求的输出上限。
 
-使用 `https://urouter.net/gateway/v1` 的 uRouter Chat Completions 时，fi 默认省略 `store`，因为即使传入 `store: false`，网关也会拒绝请求。模型或路由中显式设置的 `compat.supportsStore` 优先。每次请求最多可包含 128 个工具。对于提供大量工具的 MCP 服务器，可将 [`toolLoading`](../../mcp/mcp-client/README.zh.md#model-experience) 设为 `on-demand`，按需加载各个工具。
+使用 uRouter Chat Completions 时，将 `baseURL` 设为 `https://api.urouter.net/v1`，并从当前模型列表中选择 ID。fi 从该列表读取 `input_types`，默认省略 `store`。模型或路由中显式设置的 `compat.supportsStore` 优先。[uRouter API 模式](https://api.urouter.net/openapi.json) 限制每次请求最多包含 100 个工具。对于提供大量工具的 MCP 服务器，可将 [`toolLoading`](../../mcp/mcp-client/README.zh.md#model-experience) 设为 `on-demand`，按需加载各个工具。
 
 对于自托管 Chat Completions 端点，`thinkingTokenBudgetField` 选择推理预算参数，`vllmPriority` 在服务端启用优先级调度时设置整数调度优先级。模板参数接受 `$var: thinking.budget`。`openai-responses` 网关可设置 `supportsMaxOutputTokens: false` 来省略 `max_output_tokens`；Azure 与 Codex 传输会忽略这个共享兼容字段。这些控制均需显式启用；目录拥有的 Anthropic effort 和回退能力不是可配置开关。自定义 Completions 网关默认使用 system 角色，推理模型可启用 `supportsDeveloperRole`。若网关不接受工具调用中的 null 内容，可设置 `requiresNonNullAssistantContent`。若历史中有调用就必须提供工具字段，可设置 `requiresToolsWithToolHistory`。Completions 和 Responses 的 `promptCacheKeyMode` 可选 `auto`、`enabled` 或 `disabled`。
 
@@ -132,9 +132,9 @@ profile 的 `models` 列表会替换而非扩展路由的已安装目录；每�
 
 手动发现不会更改已保存的设置。目录中的提供方会返回已安装模型的能力和额外的订阅模型。其他路由按协议查询端点。Chat Completions 和 Responses 使用 Bearer 认证访问 `GET {baseURL}/models`。Anthropic 使用 `x-api-key` 和 `anthropic-version` 请求头访问 `GET /v1/models?limit=1000`，目录地址允许以 `/v1` 结尾。Host 提供已保存的路由请求头和凭据，草稿中填写的新密钥优先。
 
-模型选择器处于活动状态时，会在后台刷新符合条件的已保存 API 路由。设有 `apiKeyEnv` 且使用完整目录的路由默认刷新。设置 `autoDiscover: false` 可关闭刷新，设置 `autoDiscover: true` 可补充显式选择的模型。已配置的模型信息优先。请求失败时保留上次列表，刷新取消后不发布暂存的条目。
+模型选择器处于活动状态时，会在后台刷新 API 密钥路由。对于已保存的模型列表，仅按确切的模型 ID 补全缺失的输入类型和上下文窗口大小，不添加模型。显式模型设置和已安装目录的声明优先。设置 `autoDiscover: true` 可向列表添加新模型，设为 `false` 可关闭端点刷新。请求失败时保留上次成功获取的列表，刷新取消后丢弃暂存的更新。
 
-两种端点查询都接受 `data` 数组或以请求 ID 为键的 `models` 映射。同一 ID 以首次出现的记录为准。列表可提供名称、上下文和输出上限，以及支持的文本和图像输入。如果列表未提供受支持的输入类型，新模型使用路由的 `defaultInput`，默认仅支持文本。
+两种端点查询都接受 `data` 数组或以请求 ID 为键的 `models` 映射。同一 ID 以首次出现的记录为准。列表可提供名称、上下文和输出上限，以及支持的文本和图像输入。输入类型列表优先于图像输入能力标记，包括嵌套在提供方元数据中的标记。若列表和已安装目录均未声明输入类型，则使用显式配置的 `defaultInput`。若未配置，fi 会在首次使用图片功能时用合成图片检查模型。
 
 ### 失败与恢复
 

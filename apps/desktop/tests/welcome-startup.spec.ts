@@ -196,7 +196,7 @@ it.each([false, true])('enters the workspace directly on startup, with no native
   const reading = Promise.withResolvers<undefined>()
   state.beforeRead.mockReturnValueOnce(reading.promise)
   const activate = () => {
-    state.appListeners.get('second-instance')!()
+    state.appListeners.get('second-instance')!({}, ['fi'])
     state.appListeners.get('open-url')!({ preventDefault: vi.fn() }, 'dsh://open')
   }
   await import('../src/main.ts')

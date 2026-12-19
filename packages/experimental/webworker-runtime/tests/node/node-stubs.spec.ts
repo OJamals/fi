@@ -49,7 +49,7 @@ const CALLED: [string, Record<string, unknown>, readonly string[]][] = [
   ['execa', execa, ['execa']],
   ['got', got.default, ['post']],
   ['@deepseek-ai/pi-ai', piAi, [
-    'createProvider', 'createModels', 'openAICompletionsApi', 'openAIResponsesApi', 'anthropicMessagesApi',
+    'createProvider', 'openAICompletionsApi', 'openAIResponsesApi', 'anthropicMessagesApi',
     'isContextOverflow', 'getSupportedThinkingLevels', 'estimateTextAndImageContentTokens',
   ]],
 ]
@@ -95,6 +95,17 @@ describe('not-implemented stubs', () => {
       }
     })
   }
+
+  it('allows preview catalog refresh without offering pi-ai connections or requests', () => {
+    quiet()
+    const catalog = piAi.createModels()
+    expect(catalog.getModels()).toEqual([])
+    expect(catalog.getModel()).toBeUndefined()
+    expect(catalog.getProvider()).toBeUndefined()
+    expect(() => catalog.setProvider()).toThrow(/setProvider/)
+    expect(() => catalog.getAuth()).toThrow(/getAuth/)
+    expect(() => catalog.streamSimple()).toThrow(/streamSimple/)
+  })
 
   it('keeps the CommonJS interop marker and a default export on every replaced module', () => {
     for (const namespace of [dnsPromises, net, sqlite, vm, workerThreads, childProcess, stream, ws, nodePty, piAi, os, perfHooks, got]) {

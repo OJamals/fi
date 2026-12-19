@@ -936,8 +936,8 @@ describe('continuable image Queue prompts', () => {
     const { ctx, parent } = await setup([textResponse('child work')])
     const started = await ctx.subagents.startContinuable(startSpec(parent))
     await waitNoActivation(ctx, started.childId)
-    const resolve = vi.spyOn(ctx.llm, 'resolveModelInfo')
-      .mockResolvedValue({ inputModalities: ['text'] } as never)
+    const resolve = vi.spyOn(ctx.llm, 'resolveImageInput')
+      .mockResolvedValue(false)
 
     await expect(queuePrompt(ctx, parent, started.childId, [
       { type: 'text' as const, text: 'see this' },
@@ -962,8 +962,8 @@ describe('continuable image Queue prompts', () => {
     await vi.waitFor(() => {
       expect(adapter.requests).toHaveLength(1)
     })
-    vi.spyOn(ctx.llm, 'resolveModelInfo')
-      .mockResolvedValue({ inputModalities: ['text', 'image'] } as never)
+    vi.spyOn(ctx.llm, 'resolveImageInput')
+      .mockResolvedValue(true)
 
     await queuePrompt(ctx, parent, started.childId, [
       { type: 'text' as const, text: 'compare' },
@@ -988,11 +988,11 @@ describe('continuable image Queue prompts', () => {
     const { ctx, parent } = await setupWith(adapter)
     const started = await ctx.subagents.startContinuable(startSpec(parent))
     await vi.waitFor(() => { expect(adapter.requests).toHaveLength(1) })
-    const capability = Promise.withResolvers<{ inputModalities: string[] }>()
+    const capability = Promise.withResolvers<boolean>()
     const readingCapability = Promise.withResolvers<undefined>()
-    vi.spyOn(ctx.llm, 'resolveModelInfo').mockImplementation(() => {
+    vi.spyOn(ctx.llm, 'resolveImageInput').mockImplementation(() => {
       readingCapability.resolve(undefined)
-      return capability.promise as never
+      return capability.promise
     })
 
     const delivery = queuePrompt(ctx, parent, started.childId, [imageBlock])
@@ -1000,13 +1000,13 @@ describe('continuable image Queue prompts', () => {
       await Promise.race([readingCapability.promise, delivery])
       releaseFirst.resolve(undefined)
       const draining = drainManager(ctx)
-      capability.resolve({ inputModalities: ['text', 'image'] })
+      capability.resolve(true)
 
       await expect(delivery).rejects.toMatchObject({ code: 'DRAINING' })
       await draining
     } finally {
       releaseFirst.resolve(undefined)
-      capability.resolve({ inputModalities: ['text', 'image'] })
+      capability.resolve(true)
       await Promise.allSettled([delivery, drainManager(ctx)])
     }
   })
@@ -1015,23 +1015,23 @@ describe('continuable image Queue prompts', () => {
     const { ctx, parent } = await setup([textResponse('child work')])
     const started = await ctx.subagents.startContinuable(startSpec(parent))
     await waitNoActivation(ctx, started.childId)
-    const capability = Promise.withResolvers<{ inputModalities: string[] }>()
+    const capability = Promise.withResolvers<boolean>()
     const readingCapability = Promise.withResolvers<undefined>()
-    vi.spyOn(ctx.llm, 'resolveModelInfo').mockImplementation(() => {
+    vi.spyOn(ctx.llm, 'resolveImageInput').mockImplementation(() => {
       readingCapability.resolve(undefined)
-      return capability.promise as never
+      return capability.promise
     })
 
     const delivery = queuePrompt(ctx, parent, started.childId, [imageBlock])
     try {
       await Promise.race([readingCapability.promise, delivery])
       const draining = drainManager(ctx)
-      capability.resolve({ inputModalities: ['text', 'image'] })
+      capability.resolve(true)
 
       await expect(delivery).rejects.toMatchObject({ code: 'ACTIVATION_CLOSING' })
       await draining
     } finally {
-      capability.resolve({ inputModalities: ['text', 'image'] })
+      capability.resolve(true)
       await Promise.allSettled([delivery, drainManager(ctx)])
     }
     const loaded = await loadStoredSession(ctx.sessionPersistence, started.childId)
@@ -1044,7 +1044,7 @@ describe('continuable image Queue prompts', () => {
     const routeless = await ctx.agentLoop.create(SessionId('routeless-image'), {})
     const started = await ctx.subagents.startContinuable(startSpec(routeless))
     await waitNoActivation(ctx, started.childId)
-    const resolve = vi.spyOn(ctx.llm, 'resolveModelInfo')
+    const resolve = vi.spyOn(ctx.llm, 'resolveImageInput')
 
     // Acceptance is the success boundary: with no declared route there is no
     // model to refuse against, so the image message enters the child inbox.

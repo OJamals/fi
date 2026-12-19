@@ -16,6 +16,9 @@ import {
   type ProfileContext, type RuntimeResolution,
 } from '@deepseek-ai/dsh-app-boot'
 import PluginManager, { type Config, type PluginChange, type PluginInstallLogChunk, type PluginInstallProgress, type PluginInstallRequestId } from '../src/index.ts'
+import Preset from '@deepseek-ai/dsh-agent-preset'
+import Registry from '@deepseek-ai/dsh-agent-preset-registry'
+import Projection from '@deepseek-ai/dsh-session-projection'
 import Hmr from '@deepseek-ai/dsh-hmr'
 import Timer from '@deepseek-ai/cordis-plugin-timer'
 import type { PatchOptions } from '@deepseek-ai/cordis-plugin-include'
@@ -686,6 +689,7 @@ it('refuses management bundle disablement and permits repeated bundle selections
 })
 
 it.each([
+  '@deepseek-ai/dsh-agent-preset-registry',
   '@deepseek-ai/dsh-host-plugin-inventory',
   '@deepseek-ai/dsh-typert-registry',
   '@deepseek-ai/dsh-api-remotes',
@@ -1399,4 +1403,85 @@ it.each([false, true])('rechecks installed bundle peers before accepting a disab
     expect(readFileSync(join(dir, 'package.json'), 'utf8')).toBe(before)
   }
   expect(readProfileManifest('test', dir).dsh?.profile?.bundles).toEqual(['core', 'extra'])
+})
+
+it('keeps disabled profile MCP servers editable, rejects stale actions and removes only the reviewed insertion', async () => {
+  const { manager, profile } = await fixture('startup')
+  writeFileSync(profile.patchPath, `- insert:
+    - id: mcp-one
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: notes
+        transport: stdio
+        command: private-command
+        env: { KEY: private-secret }
+        toolLoading: on-demand
+    - id: unrelated
+      name: other
+      disabled: !!js 'true'
+- id: mcp-one
+  name: '@deepseek-ai/dsh-mcp-client'
+  disabled: false
+`)
+  const first = await manager.profileMcp()
+  expect(first.servers).toMatchObject([{ serverName: 'notes', transport: 'stdio', toolLoading: 'on-demand', enabled: true, removable: true }])
+  expect(JSON.stringify(first)).not.toContain('private-')
+  const key = first.servers[0]!.key
+  const off = await manager.profileMcp({ key, action: 'disable' })
+  expect(off.application).toBe('restart-required')
+  expect(off.servers[0]?.enabled).toBe(false)
+  expect((await manager.profileMcp()).servers).toEqual(off.servers)
+  expect((await manager.profileMcp({ key, action: 'remove' })).application).toBe('failed')
+  const on = await manager.profileMcp({ key: off.servers[0]!.key, action: 'enable' })
+  expect(on.servers[0]?.enabled).toBe(true)
+  expect(readFileSync(profile.patchPath, 'utf8')).toContain('private-secret')
+  const removed = await manager.profileMcp({ key: on.servers[0]!.key, action: 'remove' })
+  expect(removed.servers).toEqual([])
+  const text = readFileSync(profile.patchPath, 'utf8')
+  expect(text).toContain('unrelated')
+  expect(text).toContain('!!js')
+  expect(text).not.toMatch(/mcp-one|private-/u)
+})
+
+it('protects inherited MCP definitions and rolls back toggles blocked by an overlay', async () => {
+  const { manager, profile, bundle, overlays } = await fixture('startup')
+  bundle('extra', [{ id: 'remote', name: '@deepseek-ai/dsh-mcp-client', config: {
+    serverName: 'remote', transport: 'streamable-http', url: 'https://example.test/mcp',
+  } }])
+  const server = (await manager.profileMcp()).servers[0]!
+  expect(server).toMatchObject({ removable: false, enabled: true, transport: 'streamable-http' })
+  expect((await manager.profileMcp({ key: server.key, action: 'remove' })).application).toBe('failed')
+  const before = existsSync(profile.patchPath) ? readFileSync(profile.patchPath, 'utf8') : undefined
+  overlays.push({ id: 'remote', disabled: false })
+  expect((await manager.profileMcp({ key: server.key, action: 'disable' })).application).toBe('failed')
+  expect(existsSync(profile.patchPath) ? readFileSync(profile.patchPath, 'utf8') : undefined).toBe(before)
+  overlays.pop()
+  expect((await manager.profileMcp({ key: server.key, action: 'disable' })).servers[0]?.enabled).toBe(false)
+})
+
+it('protects the default declaration and restores its bundle after a nested activation failure', async () => {
+  const { manager, ctx, dir, bundle } = await fixture('live', false, (host) => {
+    host.loader.builtins.registry = Registry
+    host.loader.builtins.projections = Projection
+    host.loader.builtins.preset = Preset
+  }, {}, undefined, (home) => {
+    const path = join(home, 'node_modules/core/cordis.patch.yml')
+    const patches = JSON.parse(readFileSync(path, 'utf8')) as [{ insert: object[] }]
+    patches[0].insert.push(
+      { id: 'projections', name: 'cordis:projections' },
+      { id: 'agent-preset-registry', name: 'cordis:registry', config: { default: 'ptc' } },
+      { id: 'preset-ptc', name: 'cordis:preset', config: { id: 'ptc', plugins: [] } },
+    )
+    writeFileSync(path, JSON.stringify(patches))
+  })
+  const row = (await manager.listPlugins()).find(item => item.entryId.endsWith('preset-ptc'))!
+  expect(await manager.setPluginEnabled(row.entryId, false)).toMatchObject({ application: 'failed', changed: false })
+  bundle('custom', [])
+  writeFileSync(join(dir, 'node_modules/custom/cordis.patch.yml'), JSON.stringify([
+    { id: 'preset-ptc', config: { id: 'ptc', plugins: [{ name: 'missing-dependency' }] } },
+  ]))
+  expect(await manager.setBundleEnabled('custom', true)).toMatchObject({ application: 'failed', changed: false })
+  expect(await ctx.agentPresets.resolve()).toEqual({ id: 'ptc' })
+  await using active = await ctx.agentPresets.acquireScope()
+  expect(active.key).toBeDefined()
 })

@@ -51,8 +51,9 @@ interface Binding {
 export class AgentPresetRegistry extends TypertRemoteService {
   static inject = ['loader', 'sessionProjections']
   static Config = z.object({
-    default: z.string().required(),
-    allowSelectedDefault: z.boolean(),
+    default: z.string().required().volatile(),
+    allowSelectedDefault: z.boolean().volatile(),
+    legacyIds: z.array(z.string()).volatile(),
     selectedDefault: z.string().volatile(),
   })
   private readonly owner: Context
@@ -73,8 +74,8 @@ export class AgentPresetRegistry extends TypertRemoteService {
 
   /** Default preset for a subsequently created session. */
   get defaultId(): string {
-    if (this.config.allowSelectedDefault === false) return this.config.default
-    return this.config.selectedDefault.get() ?? this.config.default
+    if (this.config.allowSelectedDefault.get() === false) return this.config.default.get()
+    return this.config.selectedDefault.get() ?? this.config.default.get()
   }
 
   /** Register and eagerly load a definition; activation failure remains visible in the roster.
@@ -177,12 +178,16 @@ export class AgentPresetRegistry extends TypertRemoteService {
     return { presets: (await this.list()).map(row => ({ ...row, isDefault: row.id === defaultId })) }
   }
 
+  private canonical(id: string): string {
+    return !this.definitions.has(id) && this.config.legacyIds.get()?.includes(id) ? this.config.default.get() : id
+  }
+
   /** Resolve an identity without starting an Agent.
    * @param id Explicit preset or the current default.
    * @returns Current metadata, including failure when activation failed.
    */
   async resolve(id?: string): Promise<AgentPreset> {
-    const wanted = id ?? this.defaultId
+    const wanted = this.canonical(id ?? this.defaultId)
     const record = this.definitions.get(wanted)
     if (record === undefined) throw new RemoteError('agent-preset/not-found', `Unknown agent preset: ${wanted}`,
       { agentPreset: wanted, available: [...this.definitions.keys()] })
@@ -196,7 +201,7 @@ export class AgentPresetRegistry extends TypertRemoteService {
    */
   @Remote('read')
   readDocument(agentPreset: string): Promise<AgentPresetDocument> {
-    const record = this.definitions.get(agentPreset)
+    const record = this.definitions.get(this.canonical(agentPreset))
     if (record === undefined) {
       return Promise.reject(new RemoteError('agent-preset/not-found', `Unknown agent preset: ${agentPreset}`,
         { agentPreset, available: [...this.definitions.keys()] }))
@@ -210,7 +215,7 @@ export class AgentPresetRegistry extends TypertRemoteService {
   }
 
   private async retain(id?: string): Promise<Generation> {
-    const wanted = id ?? this.defaultId
+    const wanted = this.canonical(id ?? this.defaultId)
     while (true) {
       const record = this.definitions.get(wanted)
       if (record === undefined) throw new RemoteError('agent-preset/not-found', `Unknown agent preset: ${wanted}`,
@@ -227,7 +232,7 @@ export class AgentPresetRegistry extends TypertRemoteService {
     }
   }
 
-  private async bind(ctx: Context, generation: Generation): Promise<void> {
+  private bind(ctx: Context, generation: Generation): Generation | undefined {
     const key = scopeOf(ctx)
     if (key === undefined) throw new Error('Agent preset binding requires a scoped context')
     const binding = this.bindings.get(key)
@@ -238,8 +243,10 @@ export class AgentPresetRegistry extends TypertRemoteService {
       generation.users++
       binding.generation = generation
       old.users--
-      await this.collect(old)
-    } else this.join(ctx, key, generation)
+      return old
+    }
+    this.join(ctx, key, generation)
+    return undefined
   }
 
   private join(ctx: Context, key: ScopeKey, generation: Generation): void {
@@ -259,12 +266,27 @@ export class AgentPresetRegistry extends TypertRemoteService {
    * @returns Bound preset identity.
    */
   async mount(ctx: Context, id?: string): Promise<AgentPreset> {
+    return this.compose(ctx, id)
+  }
+
+  private async compose(ctx: Context, id?: string, selection?: Agent): Promise<AgentPreset> {
     const generation = await this.retain(id)
+    let previous: Generation | undefined
     try {
-      await this.bind(ctx, generation)
-      return { id: generation.mount.presetId }
+      const agentPreset = generation.mount.presetId
+      if (selection) {
+        const boundary = this.owner.sessionProjections.stateOf(selection.session, 'turnBoundary')
+        if (boundary !== undefined && (boundary.openTurnStartSeq !== null || boundary.lastTurn > 0)) {
+          throw new RemoteError('agent-preset/locked', 'This session has already started', { sessionId: selection.id, agentPreset })
+        }
+      }
+      // A first turn cannot interleave with the blank check, rebind and selection event.
+      previous = this.bind(ctx, generation)
+      selection?.session.append('agent-preset/selected', { agentPreset })
+      return { id: agentPreset }
     } finally {
       generation.users--
+      if (previous) await this.collect(previous)
       await this.collect(generation)
     }
   }
@@ -309,9 +331,13 @@ export class AgentPresetRegistry extends TypertRemoteService {
    */
   async recompose(ctx: Context, id: string): Promise<AgentPreset> {
     const preset = await this.mount(ctx, id)
+    this.notifyTools()
+    return preset
+  }
+
+  private notifyTools(): void {
     try { this.owner.emit('tools/change') }
     catch (error) { this.owner.logger.warn(`Preset tools observer: ${String(error)}`) }
-    return preset
   }
 
   /** Select a preset before a session starts its first turn.
@@ -322,12 +348,8 @@ export class AgentPresetRegistry extends TypertRemoteService {
   @Remote('select')
   async select(agent: Agent, agentPreset: string): Promise<string> {
     const turn = (this.switches.get(agent.id) ?? Promise.resolve()).then(async () => {
-      const boundary = this.owner.sessionProjections.stateOf(agent.session, 'turnBoundary')
-      if (boundary !== undefined && (boundary.openTurnStartSeq !== null || boundary.lastTurn > 0)) {
-        throw new RemoteError('agent-preset/locked', 'This session has already started', { sessionId: agent.id, agentPreset })
-      }
-      const preset = await this.recompose(agent.ctx, agentPreset)
-      agent.session.append('agent-preset/selected', { agentPreset: preset.id })
+      const preset = await this.compose(agent.ctx, agentPreset, agent)
+      this.notifyTools()
       return preset.id
     })
     const guard = turn.catch(() => undefined)

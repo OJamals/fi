@@ -85,14 +85,8 @@ export const DEFAULT_CONTEXT_WINDOW = 262_144
 export const DEFAULT_MAX_TOKENS = 32_768
 
 /**
- * Modalities assumed for a model neither configuration nor the catalog
- * declares. Text is the floor every supported protocol certainly carries, so
- * this is the absence of a declaration rather than a guess at the endpoint:
- * nothing can interrogate a gateway for its modalities, and the two wrong
- * answers do not cost the same. Under-claiming refuses the image before it is
- * attached, naming the model. Over-claiming admits one the provider then
- * rejects mid-turn, after the message is durable, leaving the session
- * repeating a request that cannot succeed.
+ * Inputs used until configuration, the installed catalog or a refreshed endpoint supplies a declaration.
+ * A provider can reject an unsupported image after it has become part of the durable conversation.
  */
 export const DEFAULT_INPUT: readonly PiAiModality[] = ['text']
 
@@ -126,7 +120,7 @@ export interface PiAiProviderProfile {
    * unset fields from the installed model of the same id.
    */
   models?: PiAiModelProfile[]
-  /** Supplement the configured models from the saved endpoint. Defaults on for unrestricted API-key routes. */
+  /** Allow new IDs from the saved endpoint. False also disables lookup of missing inputs and context windows on API-key routes. */
   autoDiscover?: boolean
   /**
    * Installed-catalog customizations by model id: each entry reshapes that
@@ -158,14 +152,8 @@ export interface PiAiProviderProfile {
    */
   defaultMaxTokens?: number
   /**
-   * Request modalities for a model this route lists that neither its entry's
-   * {@link PiAiModelProfile.input} nor the installed catalog declares (default
-   * `[text]`). A fallback like the capacities above, not an override: a
-   * catalog model keeps the modalities the catalog records for it, and this
-   * value never narrows one. A gateway serving vision models the catalog does
-   * not describe declares `[text, image]` once here instead of on every entry.
-   * Unlike an entry's list, this one may not be empty — nothing sits below it
-   * to answer instead.
+   * Fallback when both the entry and installed catalog omit input modalities.
+   * Omit this setting to check image input automatically. An explicit list must be nonempty.
    */
   defaultInput?: PiAiModality[]
   /** Provider request headers, validated against Fetch when the profile resolves; Harness attribution wins reserved names. */
@@ -254,6 +242,10 @@ export interface ResolvedPiAiProviderProfile
    * own, so a catalog capability must not appear here.
    */
   configuredMaxTokens: ReadonlyMap<string, number>
+  /** Models whose route defaults can be refined by a successful endpoint listing. */
+  fallbackInputs: ReadonlySet<string>
+  /** Models without an explicit or installed context window. */
+  fallbackContextWindows: ReadonlySet<string>
   /**
    * Whether this route serves the installed catalog (an absent or empty
    * `models` list; `modelOverrides` may still reshape individual entries).
@@ -352,7 +344,7 @@ const modelFields = {
   name: z.string(),
   contextWindow: z.number().step(1).min(1),
   maxTokens: z.number().step(1).min(1),
-  // No explicit default, unlike the route's `defaultInput`: schemastery
+  // As with the route's `defaultInput`, preserve omission. Schemastery
   // materializes `[]` for an absent array, and resolution reads that as "no
   // answer here" so the catalog entry below still applies.
   input: z.array(z.union(MODALITIES)),
@@ -382,7 +374,7 @@ const profile = z.object({
   compat: compatProfile,
   defaultContextWindow: z.number().step(1).min(1).default(DEFAULT_CONTEXT_WINDOW),
   defaultMaxTokens: z.number().step(1).min(1).default(DEFAULT_MAX_TOKENS),
-  defaultInput: z.array(z.union(MODALITIES)).default([...DEFAULT_INPUT]),
+  defaultInput: z.union([z.array(z.union(MODALITIES))]),
   headers: z.dict(z.string()),
   reasoning: z.union(THINKING_LEVELS),
   thinkingBudgets,
@@ -567,6 +559,8 @@ export function resolveProfiles(
       ...rest.headers === undefined ? {} : { headers: { ...rest.headers } },
       ...rest.thinkingBudgets === undefined ? {} : { thinkingBudgets: { ...rest.thinkingBudgets } },
       configuredMaxTokens: catalog?.configuredMaxTokens ?? new Map(),
+      fallbackInputs: catalog?.fallbackInputs ?? new Set(),
+      fallbackContextWindows: catalog?.fallbackContextWindows ?? new Set(),
       usesInstalledCatalog: source.models === undefined || source.models.length === 0,
       modelErrors: catalog?.modelErrors ?? new Map(),
       ...piProvider === undefined ? {} : { piProvider },

@@ -57,6 +57,7 @@ import {
   writesCurrentSessionFixtures,
   type NormalizeContext,
 } from '@deepseek-ai/dsh-session-snapshot'
+import { manualPresets } from './fixtures/manual-presets.ts'
 import type { Profile, ProfileContext } from '@deepseek-ai/dsh-app-boot'
 import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
 import { LlmAdapter } from '@deepseek-ai/dsh-llm'
@@ -689,7 +690,7 @@ export async function launchWebScaffold(options: LaunchOptions = {}): Promise<We
   const formEntries = new Set(['agent-default-model', 'agent-preset-registry', 'llm-deepseek', 'llm-pi-ai',
     'web-search-deepseek', 'agent-loop', 'subagent', 'bash-sandbox', 'pwsh-sandbox',
     'session-log-deepseek', 'ui-theme', 'locale', 'ui-chat', 'ui-conversation', 'ui-settings', 'ui-settings-general', 'permission'])
-  const formDefaults: PatchOptions[] = []
+  const formDefaults: PatchOptions[] = options.agentPresets === 'shipped' ? [] : manualPresets(surfacePatches, { composeEntries, loadOverlayPatches })
   const processOverlays = overlayPatches.map((patch) => {
     if (patch.id === undefined || !formEntries.has(patch.id) || patch.config === undefined) return patch
     const config: unknown = patch.config

@@ -7,7 +7,7 @@ const MEBIBYTE = 1024 * 1024
 /** Kiro ImageBlock formats; VS Code sends the same set to Copilot, and Cursor's selected_images carries it. */
 const EDITOR_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
 /** Providers whose transports forward inline images. */
-export type ImageProvider = Exclude<SubscriptionId, 'cline'>
+export type ImageProvider = SubscriptionId
 
 /** Upstream image rules for one provider. */
 interface ImageRules {
@@ -28,6 +28,7 @@ const RULES: Record<ImageProvider, ImageRules> = {
   cursor: { label: 'Cursor', mediaTypes: EDITOR_IMAGE_TYPES, maxImageBytes: 20 * MEBIBYTE, maxImages: 10, maxTotalImageBytes: 16 * MEBIBYTE },
   // Kiro's ImageBlock also names jpeg as image/jpg.
   kiro: { label: 'Kiro', mediaTypes: [...EDITOR_IMAGE_TYPES, 'image/jpg'], maxImageBytes: 20 * MEBIBYTE },
+  cline: { label: 'Cline', mediaTypes: EDITOR_IMAGE_TYPES, maxImageBytes: 20 * MEBIBYTE },
   copilot: { label: 'Copilot', mediaTypes: EDITOR_IMAGE_TYPES, maxImageBytes: 20 * MEBIBYTE },
 }
 
@@ -118,7 +119,7 @@ export function checkRequestImages(provider: ImageProvider, body: unknown): bool
  * @returns the count bound, or undefined when the provider bounds no count.
  */
 export function requestImageCount(provider: SubscriptionId): number | undefined {
-  return provider === 'cline' ? undefined : RULES[provider].maxImages
+  return RULES[provider].maxImages
 }
 
 /**
@@ -127,7 +128,6 @@ export function requestImageCount(provider: SubscriptionId): number | undefined 
  * @returns the bound, or undefined when the provider limits only single images.
  */
 export function requestImageBudget(provider: SubscriptionId): number | undefined {
-  if (provider === 'cline') return undefined
   const limit = RULES[provider].maxTotalImageBytes
   return limit === undefined ? undefined : Math.floor(limit / 3) * 4
 }
@@ -152,12 +152,11 @@ function acceptedBlocks(provider: ImageProvider, blocks: readonly (TextContent |
  * Replace each user or tool-result image whose request media type the provider does not accept with text.
  * Request versions derive from the logged attachment and the route's fixed image policy,
  * so the placeholder is reconstructable from the session log.
- * @param provider - native subscription route; Cline carries no images and keeps the context unchanged.
+ * @param provider - native subscription route.
  * @param context - pi-ai context with resolved request images.
  * @returns a context copy whose remaining images all have accepted media types.
  */
 export function omitUnsupportedImages(provider: SubscriptionId, context: PiContext): PiContext {
-  if (provider === 'cline') return context
   return {
     ...context,
     messages: context.messages.map((message) => {

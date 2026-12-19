@@ -30,14 +30,14 @@
   en: f7c2d7f87a4fc1ea
   zh: c112a1c8543e44bd
 /deepseek-ai-dsh-web-app/use-this-package/per-session-agent-setup:
-  en: 3bc0d3a60c57e345
-  zh: f869a122478f91a3
+  en: ce1615646e66ab8e
+  zh: ffab7dccca0f9fcc
 /deepseek-ai-dsh-web-app/understand-the-implementation:
-  en: 4eb00d95238e3b92
-  zh: 0d6ca9e1a3e7db84
+  en: 6abcf451a1714f62
+  zh: 8495000a3b04598e
 /deepseek-ai-dsh-web-app/understand-the-implementation/patch-semantics:
-  en: 71473d156286e21c
-  zh: 4b0aa5193a9feabb
+  en: 5739b7abb2ff073c
+  zh: 6736a348e0416500
 /deepseek-ai-dsh-web-app/understand-the-implementation/readiness:
   en: 973128fd346869df
   zh: 54e6792f9f82a192
@@ -45,8 +45,8 @@
   en: b5ed8ff0056ca9da
   zh: fdc1fa4f14cb00b3
 /deepseek-ai-dsh-web-app/understand-the-implementation/source-map:
-  en: 0d08e95f0a5543cb
-  zh: 5a3e8e4102678cb7
+  en: 1b3d1f9cfe35bd4c
+  zh: 8e99ce1f75aaccb9
 /deepseek-ai-dsh-web-app/understand-the-implementation/invariant-ownership:
   en: 34767bb4c0471622
   zh: e6d76e7c7a0b9ce8
@@ -60,8 +60,8 @@
   en: e6febc53efe0f51d
   zh: 9177816a8678d65d
 /deepseek-ai-dsh-web-app/model-experience/harness-source-and-web-surface-context/what-the-model-sees:
-  en: 359b949dd483477f
-  zh: 1476006614a82282
+  en: 15a8706cdfdf8fad
+  zh: 1d5a873623343435
 /deepseek-ai-dsh-web-app/model-experience/harness-source-and-web-surface-context/token-effect:
   en: 908fc84d6849a830
   zh: 56fe5e418bab60ba

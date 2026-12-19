@@ -580,9 +580,7 @@ const RECORDED_LISTINGS = [
     name: "Anthropic's documented GET /v1/models example",
     file: 'anthropic-reference-example.json',
     api: 'anthropic-messages',
-    // The reference example fills both capacities with 0, which is not a
-    // usable capacity, so the row carries the name alone.
-    models: [{ id: 'claude-opus-5', name: 'Claude Opus 5' }],
+    models: [{ id: 'claude-opus-5', name: 'Claude Opus 5', inputModalities: ['text', 'image'] }],
   },
 ]
 
@@ -677,7 +675,7 @@ it('refreshes unrestricted API routes by default and forgets only a changed keyâ
   } finally { await ctx.fiber.dispose() }
 })
 
-it('probes only listable routes with serviceable templates and uses text for unknown inputs', async () => {
+it('probes only listable routes with serviceable templates and preserves unknown inputs', async () => {
   const profiles = resolveProfiles({
     deepseek: { apiKeyEnv: 'FIXTURE_MODEL_KEY' },
     invalid: { autoDiscover: true, models: [{ id: 'missing-protocol' }] },
@@ -691,5 +689,96 @@ it('probes only listable routes with serviceable templates and uses text for unk
   adapter.forgetModels('FIXTURE_MODEL_KEY')
   await adapter.refreshModels(new AbortController().signal, vi.fn())
   expect(fetcher).toHaveBeenCalledOnce()
-  expect(await adapter.resolveModel('deepseek', 'unknown-input')).toMatchObject({ inputModalities: ['text'] })
+  expect((await adapter.resolveModel('deepseek', 'unknown-input')).inputModalities).toBeUndefined()
+})
+
+it.each(['openai-completions', 'openai-responses', 'anthropic-messages'])(
+  'fills missing windows on %s without replacing explicit limits or prepared calls', async (api) => {
+    const profiles = resolveProfiles({ route: {
+      api, apiKeyEnv: 'ROUTE_KEY', baseURL: 'https://api.test', defaultContextWindow: 16_384,
+      models: [{ id: 'dynamic', input: ['text'] }, { id: 'fixed', contextWindow: 8_192, input: ['text'] }],
+    } })
+    const adapter = new LlmPiAi.PiAiAdapter({
+      profiles: () => profiles, resolveApiKey: async () => 'fixture', auth: memoryAuth(),
+    })
+    vi.stubGlobal('fetch', async () => Response.json({ data: [
+      { id: 'dynamic', context_length: 128_000, max_output_tokens: 2_048, input_types: ['image'] },
+      { id: 'fixed', context_length: 256_000 },
+      { id: 'unselected', context_length: 64_000 },
+    ] }))
+    const before = await adapter.prepareCall('route', 'dynamic')
+    await adapter.refreshModels(new AbortController().signal, vi.fn())
+    expect(before.model.context?.contextWindow).toBe(16_384)
+    const current = await adapter.resolveModel('route', 'dynamic')
+    expect(current.context?.contextWindow).toBe(128_000)
+    expect(current.defaultMaxTokens).toBeUndefined()
+    expect(current.inputModalities).toEqual(['text'])
+    expect((await adapter.prepareCall('route', 'dynamic')).model).toEqual(current)
+    expect((await adapter.resolveModel('route', 'fixed')).context?.contextWindow).toBe(8_192)
+    expect((await adapter.listModels('route')).map(model => model.id)).toEqual(['dynamic', 'fixed'])
+  },
+)
+
+it('reads uRouter input types and distinguishes context and output limits', async () => {
+  vi.stubGlobal('fetch', async () => Response.json({ data: [{
+    id: 'deepseek-v4.1-flash', input_types: ['text', 'image'], context_length: 1_048_576, max_output_tokens: 384_000,
+  }] }))
+  expect(await discoverModels({ baseURL: 'https://api.urouter.net/v1' })).toMatchObject([{
+    id: 'deepseek-v4.1-flash', inputModalities: ['text', 'image'], contextWindow: 1_048_576, maxTokens: 384_000,
+  }])
+})
+
+it('reads image input from endpoint declarations independently of model and provider names', async () => {
+  vi.stubGlobal('fetch', () => Promise.resolve(Response.json({ data: [
+    { id: 'a', urouter: { input_modalities: ['image', 'text'], image_input: true } },
+    { id: 'b', urouter: { image_input: true } },
+    { id: 'c', capabilities: { image_input: { supported: false } } },
+    { id: 'd', supports_vision: true },
+    { id: 'e', inputModalities: ['text'], image_input: true },
+    { id: 'f', input: ['text', 'image'] },
+    { id: 'g', input_modalities: [], modalities: { input: ['text', 'image'] } },
+    { id: 'vision', output_modalities: ['image'], capabilities: { vision: 'true' }, image_input: 'false' },
+  ] })))
+  const models = await discoverModels({ baseURL: 'https://models.test' })
+  const vision = ['text', 'image']
+  expect(models.map(row => row.inputModalities)).toEqual([vision, vision, ['text'], vision, ['text'], vision, vision, undefined])
+})
+
+it('fills missing inputs on selected models while preserving pins, configured inputs and captured requests', async () => {
+  const listing = { data: [
+    { id: 'selected', name: 'Remote', urouter: { input_modalities: ['image', 'text'] } },
+    { id: 'selected', input_modalities: ['text'] },
+    { id: 'fixed', input_modalities: ['text', 'image'] }, { id: 'extra' },
+  ] }
+  const fetcher = vi.fn<typeof fetch>(() => Promise.resolve(Response.json(listing)))
+  vi.stubGlobal('fetch', fetcher)
+  const route = {
+    api: 'openai-completions', baseURL: 'https://example.test/v1', apiKeyEnv: 'MODEL_TEST_KEY',
+    models: [{ id: 'selected', name: 'Local' }, { id: 'fixed', input: ['text'] }],
+  } satisfies LlmPiAi.PiAiProviderProfile
+  const profiles = resolveProfiles({ enabled: route, off: { ...route, autoDiscover: false },
+    declared: { ...route, models: [{ id: 'fixed', input: ['text'], contextWindow: 32_768 }] } })
+  const adapter = new LlmPiAi.PiAiAdapter({
+    profiles: () => profiles, resolveApiKey: () => Promise.resolve('fixture'), auth: memoryAuth(),
+  })
+  const changed = vi.fn()
+  const refresh = () => adapter.refreshModels(new AbortController().signal, changed)
+  const before = await adapter.prepareCall('enabled', 'selected')
+  await refresh()
+  expect(fetcher).toHaveBeenCalledOnce()
+  expect(before.model.inputModalities).toBeUndefined()
+  expect((await adapter.prepareCall('enabled', 'selected')).model.inputModalities).toEqual(['text', 'image'])
+  expect(adapter.imageRequestPricing('enabled', 'selected')).toHaveProperty('target')
+  expect(await adapter.listModels('enabled')).toEqual([
+    { provider: 'enabled', id: 'selected', name: 'Local', inputModalities: ['text', 'image'] },
+    { provider: 'enabled', id: 'fixed', name: 'fixed', inputModalities: ['text'] },
+  ])
+  expect((await adapter.resolveModel('off', 'selected')).inputModalities).toBeUndefined()
+  await refresh()
+  fetcher.mockRejectedValueOnce(new Error('offline'))
+  await refresh()
+  expect(changed).toHaveBeenCalledOnce()
+  expect((await adapter.resolveModel('enabled', 'selected')).inputModalities).toEqual(['text', 'image'])
+  adapter.forgetModels(credentialRef('MODEL_TEST_KEY'))
+  expect((await adapter.resolveModel('enabled', 'selected')).inputModalities).toBeUndefined()
 })

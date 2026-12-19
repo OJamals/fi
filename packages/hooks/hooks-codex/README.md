@@ -84,7 +84,7 @@ Each supported event programs against one harness extension point: `SessionStart
 
 ### Payloads and environment
 
-Payloads are Codex-shaped: snake_case with `turn_id` on turn-scoped events, `model` and `permission_mode: "default"` on every event, and stdin written without a trailing newline. A tool call's payload carries the real `tool_name` and the `tool_input: { command }` shape (the `command` argument when present, else `''`), so non-shell tool arguments are not faithfully exposed. The base payload carries `session_id` and `transcript_path`; the latter keeps the Codex `string | null` shape but is always `null` — the persistence seam exposes no artifact paths, and the default-zstd session log is not readable by hook scripts. Codex performs no command substitution and injects no plugin environment.
+The bridge sends snake_case JSON on stdin without a trailing newline. Turn events include `turn_id`. Bash calls expose `tool_input.command`. Other tools pass their parsed arguments. [Managed plugins](../../extensions/plugin-compat/README.md) receive their paths through the environment and can match fi tool names such as `bash` or plugin names such as `Bash`.
 
 ### Matcher subjects and serial execution
 
@@ -92,7 +92,7 @@ The matcher subject is the tool name (`PreToolUse` / `PostToolUse`) or the sessi
 
 ### Detached runs and disposal
 
-`SessionStart` is the one emit point and runs detached — no extension point awaits it. Each run chain is tracked, and disposing the bridge aborts a still-running hook process, then drains the continuation before the dispose resolves (`createDetachedRuns` in `dsh-hook-protocol`).
+Session creation waits for `SessionStart`. Disposing the bridge cancels a running startup command and waits for it to finish.
 
 ### Design philosophy
 
@@ -168,12 +168,12 @@ A blocked prompt sends no request and invalidates nothing. Denial, feedback, and
 These limits describe what your Codex hooks cannot do through this bridge yet, and where behavior differs from the reference tool. They are current package constraints, not a task backlog.
 
 - **Unsupported hook events (5 of Codex's current 10)** — `PermissionRequest`, `PreCompact`, `PostCompact`, `SubagentStart`, and `SubagentStop`. Config for these events is silently dropped during parsing. The comparison baseline is Codex's [official hook reference](https://learn.chatgpt.com/docs/hooks).
-- **`SessionStart` is partial** — plain stdout and JSON `additionalContext` work, but the hook runs detached, so context can miss the first request.
+- **`SessionStart`** accepts plain stdout or JSON `additionalContext` before the first request.
 - **`UserPromptSubmit` is partial** — blocking plus plain-stdout or JSON context work, but the common `systemMessage` and `{"continue": false}` controls are not enforced.
-- **`PreToolUse` is partial** — blocking works, but `additionalContext`, `permissionDecision: "allow"`, and `updatedInput` are ignored. Every tool is represented as `tool_input: { command }`, so non-shell tool arguments are not faithfully exposed to the hook.
-- **`PostToolUse` is partial** — blocking feedback and JSON `additionalContext` work, but `{"continue": false}` is not enforced, non-shell tool arguments are reduced to `{ command }`, and structured tool output is flattened to text in `tool_response`.
-- **`Stop` is partial** — blocking forces another model turn, but `stop_hook_active` is always `false`, `last_assistant_message` is always `null`, and `{"continue": false}` is not enforced. An unconditionally blocking hook therefore force-continues every step unless it self-limits.
-- **Common payload and output fields are partial** — every mapped event reports the statically configured `model` and `permission_mode: "default"` instead of current Codex runtime values, and `transcript_path` is never populated: it is always `null`, because the persistence seam exposes no artifact paths and the default-zstd session log is not readable by hook scripts. `systemMessage` is logged + warned but not surfaced, and `{"continue": false}` is recorded but does not apply Codex's event-specific stop behavior.
+- **`PreToolUse`** supports blocking. The bridge ignores `additionalContext`, `permissionDecision: "allow"` and `updatedInput`.
+- **`PostToolUse`** supports blocking feedback and JSON `additionalContext`. The bridge converts structured tool output to text in `tool_response`.
+- **`Stop`** receives the latest visible assistant text in `last_assistant_message`. A block requests another step. Check `stop_hook_active` to avoid an endless loop. It becomes true after this bridge requests a continuation in the same turn.
+- **Shared fields.** Managed hooks use the agent’s model when available. Standalone hooks use the configured model. `permission_mode` stays `"default"` and `transcript_path` stays `null`. The bridge logs `systemMessage` without showing it.
 - **Config loading and execution are partial** — one process-level `configPath` is parsed at load; Codex's active user, project, session, system/managed, and plugin layers, trust controls, and inline `config.toml` hook form are not implemented. Only synchronous `command` handlers run, current metadata such as `statusMessage` and `commandWindows` is ignored, and matching handlers run serially rather than with Codex's concurrent launch semantics.
 
 <a id="dev-note"></a>
@@ -184,6 +184,6 @@ These limits describe what your Codex hooks cannot do through this bridge yet, a
 
 This Dev Note is working context for maintainers: open questions and directions that are not decided. It is explicitly non-authoritative — shipped behavior, limits, and accepted rationale live in the sections above, the package code, and the linked Agent Notes.
 
-The deferred gaps above are the working queue: per-session hook-config discovery, a session-start delivery gate, a stop loop-guard, and a run-level halt for `continue: false`. None has a design yet; the official Codex reference is the baseline for closing any of them.
+A command can request another step by blocking `Stop`. fi records `continue: false` without terminating the run.
 
 </details>

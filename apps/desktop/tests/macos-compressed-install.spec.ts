@@ -9,20 +9,22 @@ import { installMacOSApplication } from '../scripts/install-macos-application.mj
 it.skipIf(process.platform !== 'darwin')('installs and updates compressed signed bundles while retaining the old app on invalid input', async () => {
   const root = mkdtempSync(join(tmpdir(), 'fi-install-test-'))
   try {
-    const app = join(root, 'source.app'), target = join(root, 'installed.app')
+    const app = join(root, 'signed $source.app'), target = join(root, 'installed.app')
     mkdirSync(join(app, 'Contents/MacOS'), { recursive: true })
     mkdirSync(join(app, 'Contents/Resources'))
     writeFileSync(join(app, 'Contents/Info.plist'), '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.fi.install-test</string><key>CFBundleExecutable</key><string>fixture</string></dict></plist>')
     const source = join(root, 'fixture.c')
     writeFileSync(source, 'int main(void) { return 0; }\n')
     execFileSync('/usr/bin/clang', [source, '-o', join(app, 'Contents/MacOS/fixture')])
-    const data = 'offline fixture\n'.repeat(20000)
+    const data = Array.from({ length: 30_000 }, (_, index) => `offline fixture ${index}\n`).join('')
     writeFileSync(join(app, 'Contents/Resources/data'), data)
     symlinkSync('data', join(app, 'Contents/Resources/alias'))
     const sign = (): void => { execFileSync('/usr/bin/codesign', ['--force', '--sign', '-', app]) }
     sign()
     await expect(installMacOSApplication(app, join(app, 'nested.app'))).rejects.toThrow('outside the source')
+    execFileSync('/usr/bin/xattr', ['-w', 'com.fi.fixture', 'metadata', app])
     await installMacOSApplication(app, target)
+    expect(execFileSync('/usr/bin/xattr', ['-p', 'com.fi.fixture', target], { encoding: 'utf8' }).trim()).toBe('metadata')
     expect(readFileSync(join(target, 'Contents/Resources/alias'), 'utf8')).toBe(data)
     // The temporary volume may lack compression. Compare with a fresh copy on that same volume.
     const probe = join(root, 'compressed-data')

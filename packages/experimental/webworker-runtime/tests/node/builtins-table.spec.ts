@@ -43,6 +43,18 @@ describe('the replacement table', () => {
     expect(Object.keys(table)).toEqual(expect.arrayContaining(['fs', 'node:fs', 'fs/promises', 'node:fs/promises']))
   })
 
+  it('checks strict truth assertions in modules imported by the preview', () => {
+    const require = loaderRequire()
+    type Strict = typeof import('../../src/node/builtin_modules/implemented/assert/strict.ts')
+    const strict: Strict = require('node:assert/strict') as Strict
+    expect(require('assert/strict')).toBe(strict)
+    expect(() => { strict.default(true) }).not.toThrow()
+    expect(() => { strict.default(0, 'missing stream') }).toThrow('missing stream')
+    expect(() => { strict.default(undefined) }).toThrow('Assertion failed')
+    const failure = new Error('missing record')
+    expect(() => { strict.default(null, failure) }).toThrow(failure)
+  })
+
   it('leaves process out, because the host installs that global itself', () => {
     const table = createNodeBuiltins()
     expect([table['process'], table['node:process']]).toEqual([undefined, undefined])

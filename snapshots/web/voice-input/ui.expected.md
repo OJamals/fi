@@ -2,7 +2,7 @@
   - button "Open right sidebar"
 - button "Choose workspace": workspace
 - button "Standard mode"
-- textbox "Describe what you want to build, / commands, @ files or sessions":
+- textbox "What would you like to do?":
   - paragraph: "Use the bash tool to run exactly: echo WEB_E2E_OK. Then reply with the single word DONE and stop."
 - button "Add files or run commands"
 - 'button "Access mode, current: Workspace Write"': Workspace Write

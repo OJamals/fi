@@ -416,7 +416,7 @@ describe('web e2e: message IconActions and clocks on settled history', () => {
     await compareOrRefreshGolden(FORK_EXPECTED, tree, MODE)
   })
 
-  it.skipIf(MODE === 'record')('revisits an earlier input and deletes only the new branch', async () => {
+  it.skipIf(MODE === 'record')('edits an earlier input in place and deletes only the edited fork', async () => {
     const edit = page.getByRole('button', { name: 'Edit message' }).nth(1)
     await edit.click()
     const dialog = page.locator('[data-message-editor]')
@@ -433,6 +433,8 @@ describe('web e2e: message IconActions and clocks on settled history', () => {
     expect(await page.getByText(NEXT_PROMPT, { exact: true }).count()).toBe(0)
     expect(await page.getByText(MID_TURN_TEXT, { exact: true }).count()).toBe(1)
     const selected = page.locator('[role="treeitem"][aria-selected="true"]')
+    expect(await selected.textContent()).toContain('Use the read tool twice (1)')
+    expect(await page.getByRole('treeitem').count()).toBe(4)
     const remove = async () => {
       await selected.hover()
       await selected.locator('button[aria-label^="Session actions for "]').click()
@@ -444,11 +446,14 @@ describe('web e2e: message IconActions and clocks on settled history', () => {
     expect(await selected.count()).toBe(1)
     await remove()
     await confirmation.getByRole('button', { name: 'Delete chat' }).click()
-    await expect.poll(() => page.locator('[role="treeitem"]').count()).toBe(4)
+    const rows = page.getByRole('treeitem')
+    await expect.poll(() => rows.count()).toBe(3)
     await expect.poll(() => selected.count()).toBe(0)
     const warningStart = tripwire.warnings.length
     await page.reload()
-    await expect.poll(() => page.locator('[role="treeitem"]').count(), { timeout: 15_000 }).toBe(4)
+    await expect.poll(() => rows.count(), { timeout: 15_000 }).toBe(3)
+    expect(await rows.allTextContents()).toContainEqual(expect.stringContaining('Use the read tool twice (2)'))
+    expect(await rows.allTextContents()).not.toContainEqual(expect.stringContaining('Use the read tool twice (1)'))
     await page.getByText('Use the read tool twice', { exact: true }).first().click()
     await expect.poll(() => page.getByText(NEXT_PROMPT, { exact: true }).count()).toBe(1)
     acknowledgeReloadConnectionLoss(tripwire, warningStart)

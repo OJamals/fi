@@ -57,6 +57,7 @@ function declare(slots: SlotRegistry): () => void {
   return slots.register({
     name: 'root',
     children: {
+      'settings.section': { kind: 'list', scope: 'root' },
       'main': { kind: 'keyed', scope: 'root' },
       'shell.overlay': { kind: 'list', scope: 'root' },
       'sidebar.panellist': { kind: 'list', scope: 'root' },
@@ -223,7 +224,9 @@ describe('ui-plugin-manager browser plugin', () => {
     b.locale.setLocale('en')
     expect(face.resolveText(text)).toBe('Local tools')
     b.locale.setLocale('zh')
-    expect(face.hooks.configLedger.getSnapshot()).toEqual({ items: [{ id: 'mcp', label: 'MCP 服务器' }, { id: 'localPlugins', label: 'Codex 与 Claude Code' }, { id: 'computerUse', label: '电脑操作' }], bundles: new Set(), rows: new Set() })
+    expect(b.slots.entries('settings.section').map(({ options }) => [options.id, resolveSlotLabel(options.label)]))
+      .toEqual([['hooks', '钩子'], ['mcp', 'MCP 服务器']])
+    expect(face.hooks.configLedger.getSnapshot()).toEqual({ items: [{ id: 'repositories', label: '插件仓库' }, { id: 'computerUse', label: '电脑操作' }], bundles: new Set(), rows: new Set() })
     // A Host change before the first render is not a reason to read.
     b.remote.emit('plugin-manager/changed', [{ reason: 'install' }])
     b.ctx.emit('connection/reset')

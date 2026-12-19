@@ -1,22 +1,16 @@
-# Agent preset ptc: one `@deepseek-ai/dsh-agent-preset` declaration inserted
-# after the web patch. Edits saved from the Web editor override this row's
-# `config.plugins` by id from the profile patch.
+# Automatic Cordis retains the ptc identity recorded by existing chats.
 - insert:
     - id: preset-ptc
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: ptc
-        order: 2
+        order: 1
         plugins:
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:
               suffix: Your working directory is {{cwd}}.
-              prefix: >-
-                You are fi, powered by {{model}}. Answer the latest user request in the requested format.
-                Treat runtime notices and skill catalogs as background. Use tools only when useful.
-                Inside run_code, use tools.describe_tool to inspect a binding listed only by name.
-                After a tool call, use its actual result to answer the current request directly.
+              prefix: Answer the latest request in the requested format.
           - id: agent-instructions
             name: '@deepseek-ai/dsh-agent-instructions'
             config:
@@ -152,10 +146,14 @@
               searchTimeoutMs: 60000
           - id: tool-presentation
             name: '@deepseek-ai/dsh-agent-tool-presentation'
+            inject: [ptcRuntime, sessionProjections]
             config:
               mode: ptc
               adaptive: true
               requestWindow: 6
+              memorySessions: 5
+              memoryEvents: 256
+              learnedTools: 2
               projectMarkers: [.git, package.json, pyproject.toml, Cargo.toml, go.mod, pom.xml, build.gradle, Gemfile, Package.swift, CMakeLists.txt, composer.json, pubspec.yaml]
           - id: present
             name: '@deepseek-ai/dsh-tool-present'

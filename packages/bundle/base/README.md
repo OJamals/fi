@@ -25,6 +25,8 @@ Every base-backed `fi-cli --profile` surface runs on `dsh-base`, so those surfac
 <a id="use-this-package"></a>
 ## Use this package
 
+The [LLM service](../../llm/llm/README.md) stores verified image capabilities in `$DSH_HOME/image-probes` for reuse after restart.
+
 You get the fi core automatically: the shipped `web`, `headless`, `sdk`, and `acp` profiles already include it, and a custom profile names it as its first bundle. After that, everything works with no further configuration.
 
 ### A minimal custom profile

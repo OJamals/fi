@@ -22,7 +22,7 @@ interface AdmissionFixture {
   ctx: Context
   route: ModelSelection | undefined
   saveImages: ReturnType<typeof vi.fn<(inputs: readonly SaveImageAttachment[]) => Promise<readonly ImageAttachmentRef[]>>>
-  resolveModelInfo: ReturnType<typeof vi.fn>
+  resolveImageInput: ReturnType<typeof vi.fn>
 }
 
 function admissionFixture(options: {
@@ -37,14 +37,9 @@ function admissionFixture(options: {
     mediaType: input.mediaType,
     bytes: input.data.byteLength,
   })))
-  const resolveModelInfo = vi.fn(async (provider: string, model: string) => ({
-    provider,
-    id: model,
-    name: model,
-    inputModalities: ['text', 'image'] as const,
-  }))
+  const resolveImageInput = vi.fn(async () => true)
   const attachments = options.attachments === false ? undefined : { saveImages }
-  const llm = options.llm === false ? undefined : { resolveModelInfo }
+  const llm = options.llm === false ? undefined : { resolveImageInput }
   const ctx = {
     get(name: string) {
       if (name === 'attachments') return attachments
@@ -55,7 +50,7 @@ function admissionFixture(options: {
   const provider = 'provider' in options ? options.provider : 'mock'
   const model = 'model' in options ? options.model : 'vision'
   const route = provider === undefined || model === undefined ? undefined : { provider, model }
-  return { ctx, route, saveImages, resolveModelInfo }
+  return { ctx, route, saveImages, resolveImageInput }
 }
 
 describe('ACP rich content codec', () => {
@@ -69,10 +64,10 @@ describe('ACP rich content codec', () => {
     }) as unknown as Context
     const store = { imageLimits: { mediaTypes: ['image/png'] } }
     const noMediaStore = { imageLimits: { mediaTypes: [] } }
-    const imageLlm = { resolveModelInfo: vi.fn().mockResolvedValue({ inputModalities: ['text', 'image'] }) }
-    const textLlm = { resolveModelInfo: vi.fn().mockResolvedValue({ inputModalities: ['text'] }) }
-    const unknownLlm = { resolveModelInfo: vi.fn().mockResolvedValue({}) }
-    const brokenLlm = { resolveModelInfo: vi.fn().mockRejectedValue(new Error('catalog down')) }
+    const imageLlm = { resolveImageInput: vi.fn().mockResolvedValue(true) }
+    const textLlm = { resolveImageInput: vi.fn().mockResolvedValue(false) }
+    const unknownLlm = { resolveImageInput: vi.fn().mockResolvedValue(undefined) }
+    const brokenLlm = { resolveImageInput: vi.fn().mockRejectedValue(new Error('catalog down')) }
 
     await expect(supportsAcpImagePrompts(absent(undefined, imageLlm), 'p', 'm')).resolves.toBe(false)
     await expect(supportsAcpImagePrompts(absent(store, undefined), 'p', 'm')).resolves.toBe(false)
@@ -128,24 +123,22 @@ describe('ACP rich content codec', () => {
       .rejects.toThrow(/route could not be resolved/)
 
     const broken = admissionFixture()
-    broken.resolveModelInfo.mockRejectedValueOnce(new Error('catalog down'))
+    broken.resolveImageInput.mockRejectedValueOnce(new Error('catalog down'))
     const routeFailure = admitAcpPrompt(broken.ctx, broken.route, prompt, true, new AbortController().signal)
     await expect(routeFailure).rejects.toMatchObject({ kind: 'internal' })
     await expect(routeFailure).rejects.toThrow(/route could not be verified/)
     const unknown = admissionFixture()
-    unknown.resolveModelInfo.mockResolvedValueOnce({ provider: 'mock', id: 'vision', name: 'vision' })
+    unknown.resolveImageInput.mockResolvedValueOnce(undefined)
     await expect(admitAcpPrompt(unknown.ctx, unknown.route, prompt, true, new AbortController().signal))
       .rejects.toThrow(/does not declare image input/)
     const textOnly = admissionFixture()
-    textOnly.resolveModelInfo.mockResolvedValueOnce({
-      provider: 'mock', id: 'vision', name: 'vision', inputModalities: ['text'],
-    })
+    textOnly.resolveImageInput.mockResolvedValueOnce(false)
     await expect(admitAcpPrompt(textOnly.ctx, textOnly.route, prompt, true, new AbortController().signal))
       .rejects.toThrow(/does not declare image input/)
 
     const routed = admissionFixture({ provider: 'live', model: 'vision-2' })
     await expect(admitAcpPrompt(routed.ctx, routed.route, prompt, true, new AbortController().signal)).resolves.toHaveLength(1)
-    expect(routed.resolveModelInfo).toHaveBeenCalledWith('live', 'vision-2', expect.any(AbortSignal))
+    expect(routed.resolveImageInput).toHaveBeenCalledWith('live', 'vision-2', expect.any(AbortSignal))
   })
 
   it('classifies image-policy failures separately from durable write failures', async () => {

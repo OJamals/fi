@@ -41,6 +41,11 @@ private func hello(overrides: [String: JSONValue] = [:]) throws -> Data {
     #expect(configuration.screenshotTimeoutSeconds == 2)
     #expect(configuration.timeoutSeconds == 8)
     #expect(configuration.recentActivityWindowMs == 1001)
+    #expect(configuration.controlOverlayIdle == .seconds(12))
+    let active = try hello(overrides: ["controlOverlayIdleMs": .number(0)])
+    #expect(try HelperConfiguration(hello: active, runtimeKey: runtimeKey).controlOverlayIdle == .zero)
+    let idle = try hello(overrides: ["controlOverlayIdleMs": .number(15075)])
+    #expect(try HelperConfiguration(hello: idle, runtimeKey: runtimeKey).controlOverlayIdle == .milliseconds(15075))
     #expect(configuration.shutdownGraceSeconds == 0.5)
     #expect(throws: NativeFailure.self) {
         try HelperConfiguration(hello: hello(), runtimeKey: String(repeating: "b", count: 64))
@@ -68,6 +73,7 @@ private func hello(overrides: [String: JSONValue] = [:]) throws -> Data {
     ("maxRequestBytes", JSONValue.number(1023)), ("maxResponseBytes", .number(1.5)),
     ("axTimeoutMs", .number(0)), ("textEventIntervalMs", .number(-1)),
     ("screenshotTimeoutMs", .number(0)), ("timeoutMs", .string("8000")), ("graceMs", .number(-1)),
+    ("controlOverlayIdleMs", .bool(true)), ("controlOverlayIdleMs", .number(-1)), ("controlOverlayIdleMs", .number(1.5)),
     ("recentActivityWindowMs", .number(0)), ("recentActivityWindowMs", .bool(false)), ("recentActivityWindowMs", .string("disabled")),
     ("inputGap", .null), ("inputGap", .object(["other": .object([:])])),
     ("inputGap", .object(["show": .null])), ("inputGap", .object(["show": .object(["other": .number(1)])])),

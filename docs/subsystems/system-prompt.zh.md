@@ -43,6 +43,8 @@ interface ToolProviderResult {
 
 `PromptSection` 是一份只读的同进程注册约定。其文本可以是静态的，也可以从当前组装上下文动态解析。各段先按 order 升序排列，再按名称的代码单元顺序排列；仓库贡献方通过 `getSectionOrder()` 解析服务持有的具名分配。Runtime-context 贡献方通过 `getContextOrder()` 解析独立分配。协作式组装完成后，一个有效的 `complete` 段会成为唯一的提示词段落。agent loop（智能体循环）用 `renderPrompt` 渲染组装后的各段，并把文本作为 `system/message` surface 节点提交——首个步骤作为 surface 第 0 号节点追加，之后在渲染文本变化时原地替换，或者当已准备调用声明 `systemPromptUpdate: 'in-history'` 时，在序列延续期间把非空更新追加到已缓存历史之后——因此提示词作为派生历史中的消息而不是请求字段到达模型（[决策](../../.agents/notes/implemented/architecture/2026-09-02-system-prompt-as-surface-node.zh.md)；[决策规则](../../packages/core/agent-loop/README.zh.md#understand-the-implementation)）。
 
+组装在进入 waterfall 前等待所有片段提供方完成。将 `PromptAssembly.replaceSystemPrompt` 设为 `true` 可使所有路由在首个系统节点合并结果。
+
 ```ts type-equiv
 /** One contributed section of the system prompt (registry input). */
 interface PromptSection {
@@ -58,7 +60,7 @@ interface PromptSection {
    * {@link AssembleContext}. The text may reference `{{variable}}`s — they are
    * interpolated later, by {@link renderPrompt}, unless `interpolate` is false.
    */
-  readonly text: string | ((context: AssembleContext) => string)
+  readonly text: string | ((context: AssembleContext) => string | Promise<string>)
   /** Whether to interpolate prompt variables. Defaults to true; false preserves literal text. */
   readonly interpolate?: boolean
   /**

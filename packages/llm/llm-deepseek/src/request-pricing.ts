@@ -75,8 +75,8 @@ function textOnlyPrice(block: ImageBlock): LlmImageRequestPrice {
 
 /**
  * Build the request-image pricing for one DeepSeek route from a validated
- * connection snapshot. Uncatalogued and text-only models price every
- * occurrence as its deterministic text substitution; image-capable models
+ * connection snapshot. Explicitly text-only models price every
+ * occurrence as its deterministic text substitution. Undeclared and image-capable models
  * price an offloaded occurrence as its placeholder text and a retained one by
  * its projected request dimensions, with each occurrence's handle or
  * placeholder text built through the same access resolution the serializer
@@ -92,8 +92,8 @@ export function deepSeekImageRequestPricing(
   model: string,
   resolveAccess?: ImageAttachmentAccessResolver,
 ): LlmImageRequestPricing {
-  const catalogModel = connection.models.find(entry => entry.id === model)
-  if (catalogModel?.inputModalities?.includes('image') !== true) {
+  const catalogModel: DeepSeekCatalogModel = connection.models.find(entry => entry.id === model) ?? { id: model }
+  if (catalogModel.inputModalities && !catalogModel.inputModalities.includes('image')) {
     return { priceImages: images => images.map(textOnlyPrice) }
   }
   return {

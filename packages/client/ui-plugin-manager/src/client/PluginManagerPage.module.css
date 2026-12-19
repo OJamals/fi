@@ -285,6 +285,17 @@
   background: var(--dsw-alias-interactive-bg-hover);
 }
 
+.cardChevron {
+  flex: none;
+  align-self: center;
+  color: var(--dsw-alias-label-tertiary);
+  pointer-events: none;
+}
+
+.cardLink:is(:hover, :focus-within) .cardChevron {
+  color: var(--dsw-alias-label-primary);
+}
+
 .cardOpen {
   max-width: 100%;
   padding: 0;
@@ -319,7 +330,7 @@
 .cardDesc {
   font-size: 13px;
   line-height: 18px;
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--dsw-alias-label-secondary);
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 1;
@@ -426,7 +437,10 @@
   }
 
   .toolbar {
-    grid-area: 1 / 2;
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-content: flex-start;
+    flex-wrap: wrap;
     gap: 4px;
   }
 
@@ -458,7 +472,6 @@
   .cardDesc {
     -webkit-line-clamp: 3;
     overflow-wrap: anywhere;
-    color: var(--dsw-alias-label-secondary);
   }
 }
 

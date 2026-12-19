@@ -1,5 +1,5 @@
 ---
-description: "Read-only local Claude Code and Codex plugin scanning, a persistent global import registry, and per-item consent gating skill, MCP, and hook activation."
+description: "Install Claude and Codex plugins from GitHub marketplaces or local directories and manage skills, MCP tools and command hooks in fi."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-fi imports skills, MCP servers and command hooks from local Codex and Claude Code directories. The scanner reads files without executing them. Importing enables supported skills. Each server or hook requires separate consent. Users can also add standalone MCP servers.
+Install a Claude or Codex plugin from a GitHub marketplace or a local directory. fi scans the files without running the plugin and enables supported skills. Review each MCP server and command hook before enabling it. You can also add standalone MCP servers.
 
 ## Table of Contents
 
@@ -27,7 +27,9 @@ fi imports skills, MCP servers and command hooks from local Codex and Claude Cod
 
 ### When to choose it
 
-Mount this service to let a person import their own local Claude Code or Codex plugin directories into fi, reusing that plugin's skills, MCP server declarations, and command hooks without hand-authoring an equivalent `dsh-skill-filesystem` root, `dsh-mcp-client` row, or hook config. Skip it when a deployment already owns its skill, MCP, and hook composition directly through the native packages — this package only adds an import path from another tool's local plugin layout.
+Use this service to add compatible plugins to fi. In **Plugins → Plugin repositories**, choose a starter plugin from `anthropics/claude-plugins-official` or `openai/plugins`, refresh a catalog or add a trusted public GitHub marketplace. Removing a repository leaves installed plugins available. Removing a plugin drops its association and leaves its files on disk.
+
+Use **Settings → Hooks** to review each command, its matcher and timeout. Only enable commands you trust. They run in the session workspace and can read prompt and tool data. The registry stores custom commands alongside plugin approvals. Editing a custom command clears its approval. Pausing hooks preserves those approvals and leaves skills and MCP servers available. Removing an imported hook clears its registry entry and workspace overrides. Other components and plugin files stay intact. Updating a changed plugin can import the hook again with approval cleared.
 
 ### Enable the plugin and the commands
 
@@ -42,7 +44,7 @@ The Web profile enables the registry for [Plugins](../../client/ui-plugin-manage
   disabled: false
 ```
 
-`Config` accepts `home` (defaults to the fi home directory) and the scan bounds `maxFiles`, `maxFileBytes`, `maxTotalBytes`, and `maxEntries`, each a deployment-tunable safety limit on one scan.
+`home` selects the registry directory and defaults to the fi home directory. `maxFiles`, `maxFileBytes`, `maxTotalBytes` and `maxEntries` bound each scan. `maxArchiveBytes` limits both compressed and expanded downloads. `repositoryTimeoutMs` and `oauthTimeoutMs` limit downloads and interactive sign-in respectively.
 
 ### Import and enable a plugin
 
@@ -53,7 +55,7 @@ The optional command plugin manages local imports at global scope.
 - `/plugin-enable <plugin id> [skill|mcp|hook:<item id>]` / `/plugin-disable ...` — enables or disables a whole plugin or one component.
 - `/plugin-remove <plugin id>` — drops the association.
 
-Changes apply when a new agent is created. Workspace overrides for imports remain available through the service. The Plugins page manages global settings.
+Changes apply to new sessions. The Plugins page manages global settings. Removing a plugin server preserves its sibling components. The host keeps environment values, HTTP headers and OAuth access tokens in its private registry. A server can request OAuth through its declaration or a Bearer challenge during a connection test. Sign in again when the token expires.
 
 The registry loads the scanner when a local plugin needs inspection. **Update from disk** checks the plugin’s original path, format and identity. If the files changed, fi retains the plugin ID and data directory, disables every component and clears all workspace component overrides. The plugin switch and workspace-level plugin switches retain their values. An unchanged scan preserves the revision and all approvals.
 
@@ -124,10 +126,10 @@ No effect until a plugin is imported and a component enabled. Once mounted, an e
 These limits define what this package does not do. They are current package constraints, not a task backlog.
 
 - **Manual MCP servers are global.** Enabled servers start for each new agent. Concurrent tests of the same server and settings revision share a connection. Saving a new revision cancels pending tests. Use the native MCP client configuration for deployment-specific overrides.
-- **Local roots only.** Marketplace download and installation stay outside this package; import a plugin that is already present on disk.
+- **GitHub marketplaces.** fi reads the default branch and installs plugin directories inside the same repository. External sources, links in archives and unsupported components cannot be installed through the catalog.
 - **The fingerprint covers discovered files, not their behavior.** It hashes every manifest, skill, resource, MCP, and hook configuration file the scan discovers, but a hook command's own script, and any dependency it loads at run time, are outside the fingerprint and outside this package's execution-integrity guarantee.
 - **Unsupported components stay visible, never active.** A skill field, hook event, hook type, or manifest key the scanner does not recognize is recorded as a diagnostic and cannot be enabled; there is no override.
-- **Session-start hook timing follows the native bridge.** An imported `SessionStart` hook can miss the very first request, matching the [Claude](../../hooks/hooks-claude-code/README.md) and [Codex](../../hooks/hooks-codex/README.md) hook bridge contracts.
+- **Hook support.** fi waits for enabled `SessionStart` commands before the first request. The [Claude Code](../../hooks/hooks-claude-code/README.md) and [Codex](../../hooks/hooks-codex/README.md) bridges run synchronous command hooks. Plugin commands receive `PLUGIN_ROOT`, `PLUGIN_DATA`, `CLAUDE_PLUGIN_ROOT` and `CLAUDE_PLUGIN_DATA` as environment variables. Quote paths in shell commands.
 
 <a id="dev-note"></a>
 ### Dev Note

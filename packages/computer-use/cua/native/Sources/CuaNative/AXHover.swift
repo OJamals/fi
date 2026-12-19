@@ -21,23 +21,15 @@ final class AXHover {
         return result
     }
 
-    /// A hover that `resolve` found possible: keep the revealed UI that the target lies in, or leave the revealed UI
-    /// and reveal the alternate UI of `alternate` in window `windowID`.
+    /// A window move also dismisses any alternate UI left by the previous target.
     enum Change {
         case keep
-        case move(alternate: AXUIElement?, windowID: UInt32)
+        case reveal(AXUIElement, UInt32)
+        case window
     }
 
-    /// Entering revealed descendants preserves their parent UI; leaving restores it once.
-    func move(to target: AXUIElement?, in windowID: UInt32, access: AXAccess) throws -> Bool {
-        guard let change = try resolve(to: target, in: windowID, access: access) else { return false }
-        try apply(change, access: access)
-        return true
-    }
-
-    /// Finds what a hover over `target` changes without changing it; nil when the target and its ancestors offer no
-    /// alternate UI and none is revealed.
-    func resolve(to target: AXUIElement?, in windowID: UInt32, access: AXAccess) throws -> Change? {
+    /// Prefer an enabled ancestor with reversible alternate UI. Resolve without sending input.
+    func resolve(to target: AXUIElement?, in windowID: UInt32, access: AXAccess) throws -> Change {
         var current = target
         var visited: [AXUIElement] = []
         var alternate: AXUIElement?
@@ -54,17 +46,16 @@ final class AXHover {
             if role == "AXWindow" || role == "AXSheet" || role == "AXApplication" { break }
             current = try access.element(node, "AXParent")
         }
-        guard alternate != nil || revealed != nil else { return nil }
-        return .move(alternate: alternate, windowID: windowID)
+        return alternate.map { .reveal($0, windowID) } ?? .window
     }
 
     func apply(_ change: Change, access: AXAccess) throws {
-        guard case .move(let alternate, let windowID) = change else { return }
+        if case .keep = change { return }
         if let revealed {
             try access.perform(revealed.element, "AXShowDefaultUI")
             self.revealed = nil
         }
-        if let alternate {
+        if case .reveal(let alternate, let windowID) = change {
             try access.perform(alternate, "AXShowAlternateUI")
             revealed = (alternate, windowID)
         }

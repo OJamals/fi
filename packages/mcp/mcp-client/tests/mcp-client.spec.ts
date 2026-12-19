@@ -118,12 +118,13 @@ class ImageCatalogAdapter extends LlmAdapter {
 
 async function mountRichRegistry(
   limits: Partial<ImageAttachmentLimits> = {},
-): Promise<{ ctx: Context; attachments: RecordingAttachmentStore }> {
+): Promise<{ ctx: Context; attachments: RecordingAttachmentStore; adapter: ImageCatalogAdapter }> {
   const ctx = await mountRegistry()
   await ctx.plugin(RecordingAttachmentStore, limits)
   await ctx.plugin(LlmRuntime)
-  ctx.llm.registerAdapter(['visual'], new ImageCatalogAdapter())
-  return { ctx, attachments: ctx.attachments as RecordingAttachmentStore }
+  const adapter = new ImageCatalogAdapter()
+  ctx.llm.registerAdapter(['visual'], adapter)
+  return { ctx, attachments: ctx.attachments as RecordingAttachmentStore, adapter }
 }
 
 /** Calling-agent stand-in with no durable request header yet. */
@@ -596,6 +597,23 @@ describe('tool execution', () => {
     },
   )
 
+  it('respects an account that disables images for an otherwise visual model', async () => {
+    const rich = await mountRichRegistry()
+    const prepared = await rich.adapter.prepareCall('visual', 'vision')
+    prepared.model.inputModalities = ['text']
+    vi.spyOn(rich.adapter, 'prepareCall').mockResolvedValueOnce(prepared)
+    const client = createMockClient(
+      [{ name: 'img', inputSchema: { type: 'object' } }],
+      { content: [{ type: 'image', mimeType: 'image/png', data: 'AQ==' }] },
+    )
+    await syncTools(client as never, rich.ctx, defaultOpts, new Map())
+    const result = await rich.ctx.tools.execute({
+      signal: testToolSignal, callId: ToolCallId('account-text'), name: 'mcp__srv__img', arguments: {}, agent: agentOn() as never,
+    })
+    expect(rich.attachments.saved).toEqual([])
+    expect(textAt(result.content)).toContain('does not declare image input')
+  })
+
   it('does not admit images for a route without declared image input', async () => {
     const rich = await mountRichRegistry()
     const client = createMockClient(
@@ -654,7 +672,7 @@ describe('tool execution', () => {
     })
     expect(textAt(noLlm.content)).toContain('route could not be resolved')
 
-    vi.spyOn(rich.ctx.llm, 'resolveModelInfo').mockRejectedValueOnce(new Error('catalog down'))
+    vi.spyOn(rich.adapter, 'resolveModel').mockRejectedValueOnce(new Error('catalog down'))
     const unverified = await rich.ctx.tools.execute({
       signal: testToolSignal,
       callId: ToolCallId('unverified'),
@@ -664,7 +682,7 @@ describe('tool execution', () => {
     })
     expect(textAt(unverified.content)).toContain('route could not be verified')
 
-    vi.spyOn(rich.ctx.llm, 'resolveModelInfo').mockResolvedValueOnce({
+    vi.spyOn(rich.adapter, 'resolveModel').mockResolvedValueOnce({
       provider: 'visual', id: 'vision', name: 'vision',
     })
     const unknown = await rich.ctx.tools.execute({
@@ -677,7 +695,7 @@ describe('tool execution', () => {
     expect(textAt(unknown.content)).toContain('does not declare image input')
 
     const controller = new AbortController()
-    vi.spyOn(rich.ctx.llm, 'resolveModelInfo').mockImplementationOnce(async (provider, model) => {
+    vi.spyOn(rich.adapter, 'resolveModel').mockImplementationOnce(async (provider, model) => {
       controller.abort(new Error('stop'))
       return { provider, id: model, name: model, inputModalities: ['text', 'image'] }
     })
@@ -690,7 +708,8 @@ describe('tool execution', () => {
     })
     expect(canceled.isError).toBe(true)
     expect(canceled.content[0]).toEqual({ type: 'text', text: 'Error: tool call aborted' })
-    expect(rich.attachments.saved).toEqual([])
+    expect(rich.attachments.saved).toHaveLength(1)
+    expect([...rich.attachments.saved[0]!.data.slice(0, 4)]).toEqual([137, 80, 78, 71])
   })
 
   it('refuses images when attachment storage rejects the admitted batch', async () => {

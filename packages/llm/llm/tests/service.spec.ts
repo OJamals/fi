@@ -492,6 +492,35 @@ describe('LlmRuntime', () => {
     })
   })
 
+  it.each(['throw', 'finish'])('replaces HTML provider error pages and retains retry facts for %s', async (mode) => {
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    const error = new LlmError('404 <!DOCTYPE html><html>private page</html>', 'GATEWAY', {
+      status: 404, requestId: ProviderRequestId('req-8'), providerRetryAfterMs: 1_500,
+    })
+    ctx.llm.registerAdapter(['custom'], mode === 'throw' ? new ThrowingAdapter(error) : new ScriptedAdapter([
+      { type: 'finish', reason: { kind: 'error', failure: error.failure } },
+    ]))
+    const call = await ctx.llm.prepareCall({ provider: 'custom', model: 'dynamic' })
+    expect(await collect(call.stream({ ...call.config, messages: [] }))).toEqual([{
+      type: 'finish', reason: { kind: 'error', failure: {
+        ...error.failure, message: 'HTTP 404. The provider returned an HTML page. Check the API base URL and protocol.',
+      } },
+    }])
+  })
+
+  it('recognizes HTML without a status and keeps other errors intact', async () => {
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    ctx.llm.registerAdapter(['page'], new ThrowingAdapter(new Error('  <HTML lang="en">private page')))
+    ctx.llm.registerAdapter(['json'], new ThrowingAdapter(new Error('invalid tool argument: <html>')))
+    const failure = async (provider: string) => (await collect(ctx.llm.stream({ provider, model: 'x', messages: [] })))[0]
+    expect(await failure('page')).toMatchObject({ reason: { failure: {
+      message: 'The provider returned an HTML page. Check the API base URL and protocol.',
+    } } })
+    expect(await failure('json')).toMatchObject({ reason: { failure: { message: 'invalid tool argument: <html>' } } })
+  })
+
   it('preserves structured LlmError facts in the terminal failure', async () => {
     const failure = new LlmError('provider busy', 'RATE_LIMIT', {
       status: 429,

@@ -13,7 +13,7 @@ import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { UserMessage } from '@deepseek-ai/dsh-session'
 import { assertNever, deepFreeze, snapshotJsonValue, type JsonValue } from '@deepseek-ai/dsh-util-values'
-import type { PromptSection, ToolProviderResult } from '@deepseek-ai/dsh-system-prompt'
+import type { AssembleContext, PromptSection, ToolProviderResult } from '@deepseek-ai/dsh-system-prompt'
 import type { PtcRuntime } from '@deepseek-ai/dsh-ptc-runtime'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 // Type-only: makes `ctx.get('approval')` resolve to the ApprovalService
@@ -673,7 +673,9 @@ function errorInfo(error: unknown): ToolErrorInfo | undefined {
 export type ToolPresentationMode = 'native' | 'ptc' | 'both'
 
 /** Select full SDK declarations from the caller's visible bindings without changing dispatch authority. */
-export type SdkSelection = (agent: Agent | undefined, names: readonly string[]) => ReadonlySet<string>
+export type SdkSelection = (
+  agent: Agent | undefined, names: readonly string[], context: AssembleContext,
+) => ReadonlySet<string> | Promise<ReadonlySet<string>>
 
 /** Plugin config: how the registered tools are presented to the model. */
 export interface Config {
@@ -907,7 +909,7 @@ export class ToolRuntime extends Service {
       order: this.ctx.systemPrompt.getSectionOrder('TOOLS_SDK'),
       interpolate: false,
       // Regenerate from the calling scope's visible tools in stable order.
-      text: (context) => {
+      text: async (context) => {
         const mode = this.modeFor(context.scope)
         if (mode === 'native') return ''
         const runtime = this.requirePtcRuntime(mode)
@@ -917,7 +919,7 @@ export class ToolRuntime extends Service {
         /* v8 ignore next -- requirePtcRuntime rejects an unknown language before this runs. */
         if (render === undefined) throw new Error(`dsh-tools: no SDK renderer for ${runtime.language}`)
         const visible = this.view(context.scope).visible
-        const selected = select?.(context.agent, [...visible.keys()].filter(name => name !== RUN_CODE_NAME))
+        const selected = select && await select(context.agent, [...visible.keys()].filter(name => name !== RUN_CODE_NAME), context)
         const expanded: ToolSdkSchema[] = []
         const deferred: string[] = []
         for (const [name, definition] of visible) {
@@ -925,7 +927,7 @@ export class ToolRuntime extends Service {
           if (selected && !selected.has(name)) deferred.push(name)
           else expanded.push(this.sdkSchema(definition))
         }
-        const sdk = render(expanded)
+        const sdk = selected && runtime.language === 'typescript' ? renderToolsSdk(expanded, true) : render(expanded)
         return deferred.length === 0 ? sdk : sdk + '\n\nAdditional SDK bindings available by name: ' + JSON.stringify(deferred.sort())
       },
     }
@@ -1985,4 +1987,5 @@ function toolAbortedBeforeDispatchResult(prior?: ToolExecutionResult): ToolExecu
   }
 }
 
+export { resolveToolImageInput } from './image-input.ts'
 export default ToolRuntime

@@ -74,6 +74,7 @@ function plainNoticeText(
   t: RowToastProps['t'],
 ): string {
   switch (toast.kind) {
+    case 'revisionDeleteFailed': return t('toast.revisionDeleteFailed')
     case 'pinFailed': return t('toast.pinFailed')
     case 'unpinFailed': return t('toast.unpinFailed')
     case 'defaultWorkspaceFailed': return t('defaultWorkspace.failed')

@@ -435,9 +435,9 @@
   gap: 0;
   height: 38px;
   padding: 8px 12px;
-  margin: 0 2px 12px;
+  margin: 0 0 8px;
   box-sizing: border-box;
-  border: 0.5px solid var(--dsw-alias-border-l3);
+  border: 0.5px solid var(--dsw-alias-border-l4);
   border-radius: var(--dsw-radius-md);
   background: var(--dsw-alias-button-elevated-fill);
   color: var(--dsw-alias-label-primary);
@@ -516,7 +516,7 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  margin-bottom: 8px;
+  margin-bottom: 12px;
 }
 
 /* Panel entries share the New Session bar's 12px radius and 2px inset, the
@@ -525,7 +525,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 0 2px;
+  margin: 0;
   min-height: 36px;
   padding: 7px 8px;
   box-sizing: border-box;
@@ -544,7 +544,8 @@
 }
 
 .panelRow.panelActive {
-  background: var(--dsw-alias-interactive-bg-hover);
+  background: var(--dsw-specific-sidebar-nav-item-active);
+  font-weight: 500;
   color: var(--dsw-alias-label-primary);
 }
 

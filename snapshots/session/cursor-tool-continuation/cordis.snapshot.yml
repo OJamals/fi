@@ -13,6 +13,7 @@
 - id: fi-subscriptions
   name: '@fi/llm-subscriptions'
   config:
-    defaultContextWindow: 128000
+    # The SDK reserves 4096 tokens, leaving one estimated output token for this entire tool round.
+    defaultContextWindow: 4096
     providers:
       cursor: {}

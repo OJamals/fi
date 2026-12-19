@@ -180,6 +180,7 @@ export class ConversationLocationIndex {
   private locations = new Map<number, ConversationLocation>()
   private seqsByTurn = new Map<number, Set<number>>()
   private timeline: ConversationTimelineSnapshot = { turnOrder: [], turns: new Map() }
+  private readonly stepIndexes = new WeakMap<readonly StepLocation[], Map<number, number>>()
   private readonly turnDataStores = new Map<number, MutableLocationDataStore>()
   private readonly stepDataStores = new Map<string, MutableLocationDataStore>()
   private readonly dirtyDataStores = new Set<MutableLocationDataStore>()
@@ -424,7 +425,7 @@ export class ConversationLocationIndex {
   }
 
   /**
-   * Append one Turn/Step boundary while revisiting only the owning Turn.
+   * Append one boundary and resolve only the owning Turn's events against its Step index.
    * @param event - contiguous tail boundary event.
    * @returns seqs whose immutable Location reference changed.
    */
@@ -462,7 +463,8 @@ export class ConversationLocationIndex {
     let steps = previousTurn?.steps ?? []
     if (event.type === 'step/start' || event.type === 'step/end') {
       const number = event.data.step
-      const previousStep = steps.find(candidate => candidate.step === number)
+      const index = this.stepIndex(steps, number)
+      const previousStep = index === undefined ? undefined : steps[index]
       const candidate: StepLocation = {
         turn: turnNumber,
         step: number,
@@ -472,8 +474,7 @@ export class ConversationLocationIndex {
         data: this.stepData(turnNumber, number),
       }
       const nextStep = sameStep(previousStep, candidate) ? previousStep as StepLocation : candidate
-      const index = steps.findIndex(step => step.step === number)
-      steps = index < 0
+      steps = index === undefined
         ? [...steps, nextStep]
         : steps.map((step, at) => at === index ? nextStep : step)
     }
@@ -611,13 +612,28 @@ export class ConversationLocationIndex {
       : this.mutableStepData(stepDataKey(data.turn, requireStep(data)))
   }
 
+  // Step order follows first appearance, not numeric order. The immutable array
+  // owns the lookup's lifetime, so a boundary cannot expose a stale position.
+  private stepIndex(steps: readonly StepLocation[], stepNumber: number): number | undefined {
+    if (steps.at(-1)?.step === stepNumber) return steps.length - 1
+    if (steps.length < 2) return undefined
+    let byNumber = this.stepIndexes.get(steps)
+    if (byNumber === undefined) {
+      byNumber = new Map()
+      for (const [i, step] of steps.entries()) byNumber.set(step.step, i)
+      this.stepIndexes.set(steps, byNumber)
+    }
+    return byNumber.get(stepNumber)
+  }
+
   private resolve(seq: number): ConversationLocation {
     const coordinates = this.coordinates.get(seq)
     if (coordinates?.turn === undefined) return SESSION_LOCATION
     const turn = this.timeline.turns.get(coordinates.turn)
     if (turn === undefined) return UNRESOLVED_LOCATION
     if (coordinates.step === undefined) return { kind: 'turn', turn }
-    const step = turn.steps.find(candidate => candidate.step === coordinates.step)
+    const index = this.stepIndex(turn.steps, coordinates.step)
+    const step = index === undefined ? undefined : turn.steps[index]
     return step === undefined ? { kind: 'turn', turn } : { kind: 'step', turn, step }
   }
 }

@@ -1,7 +1,7 @@
 /**
  * Models settings and product-onboarding plugin, browser half. It registers
- * the Models page plus the ordered preview notice and the
- * model-universal setup step, whose UI shares this package's modal wrapper.
+ * the Models page and the first-run dialog. Web combines the versioned
+ * notice with setup when a model is missing.
  * The setup step shows itself automatically whenever the page-bootstrap
  * `credentialOnboarding` option (the Host half's `apply`) is not overridden
  * false — including inside fi's Desktop shell (`dshDesktop`), which owns no
@@ -98,18 +98,20 @@ export function apply(ctx: ClientContext): void {
     schema,
     t,
   })
-  const modelSetupInjected = (): ModelSetupDialogInjected => ({
-    automatic: automaticModelSetup,
-    controller,
-    hooks: { models: controller.store },
-    t,
-  })
+  const web = !('dshDesktop' in globalThis)
   // The scope's own memory mode is what keeps a remote browser process-local,
   // so the store needs no isLoopback branch of its own.
   const welcomeController = new WelcomeNoticeStore(ctx.configForms.get<Record<string, unknown>>(WELCOME_NOTICE_SETTINGS_NAMESPACE))
   const welcomeInjected = (): WelcomeNoticeInjected => ({
     controller: welcomeController,
     hooks: { welcome: welcomeController.store },
+    t,
+  })
+  const modelSetupInjected = (): ModelSetupDialogInjected => ({
+    automatic: automaticModelSetup,
+    controller,
+    welcome: web ? welcomeController : undefined,
+    hooks: { models: controller.store, welcome: welcomeController.store },
     t,
   })
 
@@ -139,7 +141,8 @@ export function apply(ctx: ClientContext): void {
       id: 'models',
       order: 10,
       label: () => t('nav'),
-      inject: () => injected(scope.modelSettingsSubscriptions.store),
+      inject: () => ({ ...injected(scope.modelSettingsSubscriptions.store),
+        subscriptionLabel: (id: string, name: string) => scope.modelSettingsSubscriptions.label(id, name) }),
       children: {
         'settings.models.provider-editor': { kind: 'keyed', scope: 'root' },
         'settings.models.provider-card': { kind: 'keyed', scope: 'root' },
@@ -147,7 +150,7 @@ export function apply(ctx: ClientContext): void {
       },
     }, ModelsSection))
   })
-  if (!('dshDesktop' in globalThis)) ctx.slots.inject('settings.onboarding', () => ctx.slots.register({
+  if (web && !automaticModelSetup) ctx.slots.inject('settings.onboarding', () => ctx.slots.register({
     name: 'settings.onboarding',
     id: 'welcome-notice',
     order: -100,

@@ -36,7 +36,7 @@ describe('selectOfferedRows', () => {
   })
   it('offers OpenCode Console from its native authorization scope', () => {
     expect(selectOfferedRows([entry({ key: 'fi-opencode/opencode-console', label: 'OpenCode Console' })]))
-      .toEqual([expect.objectContaining({ provider: 'opencode-console', key: 'fi-opencode/opencode-console', label: 'opencode console' })])
+      .toEqual([expect.objectContaining({ provider: 'opencode-console', key: 'fi-opencode/opencode-console', label: 'opencode' })])
   })
   it('keeps only the offered providers, in the offered order', () => {
     const rows = selectOfferedRows([
@@ -47,7 +47,7 @@ describe('selectOfferedRows', () => {
     ])
 
     expect(rows.map(row => row.provider)).toEqual(['anthropic', 'openai-codex', 'xai'])
-    expect(rows.map(row => row.label)).toEqual(['anthropic', 'openai codex', 'xai'])
+    expect(rows.map(row => row.label)).toEqual(['claude', 'codex', 'grok'])
   })
 
   it('skips an offered provider the Host did not register', () => {

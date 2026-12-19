@@ -1,0 +1,9 @@
+version: 1
+scenario: cua-scroll
+profile: headless
+composition: cua-browser-tab
+recording: authored
+header:
+  class: cua-browser-tab
+replay:
+  override: true

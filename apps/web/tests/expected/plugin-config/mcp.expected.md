@@ -1,25 +1,34 @@
-- button "返回插件": 插件
-- heading "MCP 服务器" [level=3]
-- paragraph: 连接本地命令或远程 HTTP 服务器，并选择加载工具的时机。
-- text: 更改适用于所有工作区的新会话。 请仅启用可信来源。命令会在此计算机运行，服务器将收到工具输入。
-- strong: 编辑服务器
-- group:
-  - group "连接类型":
-    - button "本地 · 标准输入输出"
-    - button "远程 · HTTP" [pressed]
-  - text: 服务器名称
-  - textbox "服务器名称":
-    - /placeholder: 例如 notes
-    - text: notes
-  - text: 工具超时（秒）
-  - spinbutton "工具超时（秒）": "60"
-  - text: 流式 HTTP 网址
-  - textbox "流式 HTTP 网址": http://localhost:8080/mcp
-  - text: 按需加载工具 先显示简短目录，仅在需要时加载完整的工具定义。
-  - switch "按需加载工具" [checked]
-  - strong: 请求头
-  - text: 值保存在主机私有设置文件中。请勿在参数或网址中填写密钥。 已保存的键 · Authorization
-  - button "替换已保存的值"
-  - text: 保存后服务器保持关闭。请检查设置后启用。
-  - button "取消"
-  - button "保存服务器"
+- dialog "设置":
+  - navigation "设置":
+    - text: 设置
+    - button "通用设置"
+    - button "模型"
+    - button "内置插件"
+    - button "钩子"
+    - button "MCP 服务器"
+    - button "Agent 预设"
+  - button "打开配置文件"
+  - button "关闭"
+  - heading "MCP 服务器" [level=2]
+  - text: 连接本地命令或远程 HTTP 服务器，并选择加载工具的时机。 更改适用于所有工作区的新会话。 请仅启用可信来源。命令会在此计算机运行，服务器将收到工具输入。
+  - strong: 编辑服务器
+  - group:
+    - group "连接类型":
+      - button "本地 · 标准输入输出"
+      - button "远程 · HTTP" [pressed]
+    - text: 服务器名称
+    - textbox "服务器名称":
+      - /placeholder: 例如 notes
+      - text: notes
+    - text: 工具超时（秒）
+    - spinbutton "工具超时（秒）": "60"
+    - text: 流式 HTTP 网址
+    - textbox "流式 HTTP 网址": http://localhost:8080/mcp
+    - text: 按需加载工具 先显示简短目录，仅在需要时加载完整的工具定义。
+    - switch "按需加载工具" [checked]
+    - strong: 请求头
+    - text: 值保存在主机私有设置文件中。请勿在参数或网址中填写密钥。 已保存的键 · Authorization
+    - button "替换已保存的值"
+    - text: 保存后服务器保持关闭。请检查设置后启用。
+    - button "取消"
+    - button "保存服务器"

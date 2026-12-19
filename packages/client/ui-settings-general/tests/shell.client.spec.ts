@@ -47,10 +47,9 @@ const CHILD_SPECS = {
 const CHILD_NAMES = Object.keys(CHILD_SPECS) as Array<keyof typeof CHILD_SPECS>
 
 /** Settings sections registered by the shipped Web bundle in navigation order. */
-const PRODUCT_SECTIONS: readonly string[] = ['general', 'models', 'plugins']
-/** Onboarding steps the web-app roster registers, in coordinator order; both come from ui-settings-models. */
+const PRODUCT_SECTIONS: readonly string[] = ['general', 'models', 'plugins', 'hooks', 'mcp']
+/** Onboarding steps the web-app roster registers, in coordinator order. */
 const PRODUCT_ONBOARDING: readonly { id: string; order: number }[] = [
-  { id: 'welcome-notice', order: -100 },
   { id: 'model-setup', order: 0 },
 ]
 

@@ -966,6 +966,19 @@ describe('fork', () => {
     })
   })
 
+  it('keeps the current title when editing an earlier message', async ({ bench }) => {
+    const b = bench()
+    b.svc.handleControlFrame({
+      type: 'projection', sessionId: sid('source'), key: 'title', value: 'Roadmap (2)', seq: 2,
+    })
+    await feedList(b, [{ id: 'source', cwd: '/work' }])
+    b.mock.remote.session.fork.mockResolvedValue(ok({ sessionId: sid('edited') }))
+    b.mock.remote.session.rename.mockResolvedValue(ok({ title: 'Roadmap (2)', seq: 3 }))
+    const revision = { messageSeq: 1, text: 'updated' }
+    await b.svc.fork({ sessionId: sid('source'), revision })
+    expect(b.mock.remote.session.rename).toHaveBeenCalledExactlyOnceWith({ sessionId: 'edited', title: 'Roadmap (2)' })
+  })
+
   it('sends the exact boundary seq verbatim: callers pass real event seqs', async ({ bench }) => {
     const b = bench()
     await feedList(b, [{ id: 'source', cwd: '/work' }])

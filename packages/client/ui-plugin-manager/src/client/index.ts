@@ -22,7 +22,7 @@ import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-plugin-manager/types'
 import { ComputerUseCard, type ComputerUseProps } from './ComputerUseCard.tsx'
 import { createMcpMonitor } from './mcp-monitor.ts'
-import { IntegrationCard, type IntegrationProps } from './IntegrationCard.tsx'
+import { IntegrationSection, IntegrationCard, type IntegrationProps } from './IntegrationCard.tsx'
 import { PluginManagerPage } from './PluginManagerPage.tsx'
 import { PluginRefreshToast, type PluginRefreshToastFace } from './PluginRefreshToast.tsx'
 import { PluginsPanelIcon } from './PluginsPanelIcon.tsx'
@@ -154,12 +154,16 @@ export function apply(ctx: ClientContext): void {
     inject: () => ({ request: computerUse, language: () => ctx.locale.getSnapshot().active }),
   }, ComputerUseCard))
   const monitor = createMcpMonitor(ctx)
-  for (const kind of ['mcp', 'localPlugins'] as const) {
-    ctx.slots.inject('plugins.item', () => ctx.slots.register({
-      name: 'plugins.item', id: kind, order: -10, label: () => t(kind), locale: NS,
+  for (const [kind, order] of [['hooks', 16], ['mcp', 17]] as const) {
+    ctx.slots.inject('settings.section', () => ctx.slots.register({
+      name: 'settings.section', id: kind, order, label: () => t(kind), locale: NS,
       inject: () => ({ kind, request, ...monitor }),
-    }, IntegrationCard))
+    }, IntegrationSection))
   }
+  ctx.slots.inject('plugins.item', () => ctx.slots.register({
+    name: 'plugins.item', id: 'repositories', order: -10, label: () => t('repositories'), locale: NS,
+    inject: () => ({ request, ...monitor }),
+  }, IntegrationCard))
   ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
     name: 'sidebar.panellist',
     id: PANEL_ID,

@@ -57,12 +57,12 @@
   justify-content: flex-end;
   gap: 4px;
   height: 36px;
-  padding-left: 4px;
+  padding-left: 8px;
   margin-bottom: 4px;
   box-sizing: border-box;
   border-radius: var(--dsw-radius-md);
   overflow: hidden;
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--dsw-alias-label-secondary);
 }
 
 .root:not(.rail) .sectionHeader {
@@ -72,6 +72,8 @@
 
 .sectionLabel {
   flex: none;
+  font-size: 13px;
+  font-weight: 500;
   max-width: 45%;
   min-width: 0;
   overflow: hidden;

@@ -21,7 +21,7 @@ import { isImageAdmissionError } from '@deepseek-ai/dsh-attachment'
 import type { AttachmentStore, ImageAttachmentRef, ImageMediaType, SaveImageAttachment } from '@deepseek-ai/dsh-attachment'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { ToolDefinition, ToolExecution, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
-import { assertSupportedJsonSchema } from '@deepseek-ai/dsh-tools'
+import { assertSupportedJsonSchema, resolveToolImageInput } from '@deepseek-ai/dsh-tools'
 import type { JsonSchemaNode } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 
@@ -39,6 +39,7 @@ export interface ToolBridgeOptions {
   registrationFailure: 'contain' | 'throw'
   serverName: string
   toolCallTimeoutMs: number
+  disabledTools?: ReadonlySet<string>
   loader?: McpToolLoader
   publish?: (tools: Map<string, AdvertisedTool>) => void
   recover?: (client: Client, error: unknown, signal: AbortSignal) => Promise<ReadonlyMap<string, AdvertisedTool>>
@@ -132,6 +133,7 @@ export async function syncTools(
     ? { tools: [] }
     : await client.listTools(undefined, { cacheMode: 'refresh' })
   for (const tool of response.tools) {
+    if (opts.disabledTools?.has(tool.name)) continue
     const publicName = publicToolName(opts.serverName, tool.name)
     if (definitions.has(publicName)) {
       throw new Error(
@@ -387,22 +389,14 @@ function decodeImage(block: ImageContent): SaveImageAttachment {
 async function resolveImageAdmission(ctx: Context, exec: ToolExecution): Promise<AttachmentStore> {
   const attachments = ctx.get('attachments')
   if (attachments === undefined) throw new Error('no attachment store is mounted')
-  const routed = exec.agent?.session.requestHeader()?.config
-  const provider = routed?.provider ?? exec.agent?.options.provider
-  const model = routed?.model ?? exec.agent?.options.model
-  const llm = ctx.get('llm')
-  if (provider === undefined || model === undefined || llm === undefined) {
-    throw new Error('the current model route could not be resolved')
-  }
-  let info: Awaited<ReturnType<typeof llm.resolveModelInfo>>
+  let route: Awaited<ReturnType<typeof resolveToolImageInput>>
   try {
-    info = await llm.resolveModelInfo(provider, model, exec.signal)
+    route = await resolveToolImageInput(ctx, exec)
   } catch {
     throw new Error('the current model route could not be verified')
   }
-  if (info.inputModalities === undefined || !info.inputModalities.includes('image')) {
-    throw new Error(`model "${model}" does not declare image input`)
-  }
+  if (!route) throw new Error('the current model route could not be resolved')
+  if (!route.supportsImages) throw new Error(`model "${route.model}" does not declare image input`)
   if (exec.signal.aborted) throw new Error('the tool call was canceled before image storage')
   return attachments
 }

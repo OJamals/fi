@@ -4,7 +4,7 @@ import {
   ANTIGRAVITY_API_BASE_URL,
   ANTIGRAVITY_USER_AGENT,
 } from './auth/compat.ts'
-import { cloudCodeFailureHeaders } from './failure-hints.ts'
+import { chatFailureMessage, cloudCodeFailureHeaders } from './failure-hints.ts'
 
 /** The token shape read from an Antigravity grant record. */
 export interface AntigravityTransportToken {
@@ -501,9 +501,14 @@ const FALLBACK_IMAGE_MODELS = ['gemini-3.1-flash-image'] as const
 export function staticAntigravityModelIds(): readonly string[] {
   return [...new Set([...FALLBACK_TEXT_MODELS, ...FALLBACK_IMAGE_MODELS])]
 }
+interface ModelCapabilities {
+  contextWindow?: number
+  supportsImages?: boolean
+}
 type AvailableModels = {
   textModelIds: string[]
   imageModelIds: string[]
+  capabilities: ReadonlyMap<string, ModelCapabilities>
 }
 const modelsCache = createAsyncCache<AvailableModels>(5 * 60 * 1000)
 
@@ -664,18 +669,6 @@ function parseToolResult(value: unknown): unknown {
   }
 }
 
-function toolNameByCallId(messages: readonly OpenAIMessage[]): Map<string, string> {
-  const names = new Map<string, string>()
-  for (const message of messages) {
-    for (const call of message.tool_calls) {
-      if (typeof call.id === 'string' && typeof call.function?.name === 'string') {
-        names.set(call.id, call.function.name)
-      }
-    }
-  }
-  return names
-}
-
 class AntigravityRequestValidationError extends Error {
   readonly status = 400
   constructor(message: string) {
@@ -684,7 +677,7 @@ class AntigravityRequestValidationError extends Error {
   }
 }
 
-function exactNativeAssistantParts(value: unknown): WireRecord[] {
+function exactNativeAssistantParts(value: unknown, callNames: Map<string, string>): WireRecord[] {
   if (!Array.isArray(value) || value.length === 0) {
     throw new AntigravityRequestValidationError('Antigravity native replay parts must be a non-empty array')
   }
@@ -719,6 +712,7 @@ function exactNativeAssistantParts(value: unknown): WireRecord[] {
           `Antigravity native replay part ${index} has an invalid function call`,
         )
       }
+      callNames.set(part.id, part.name)
       return {
         functionCall: { id: part.id, name: part.name, args: part.args },
         ...signature === undefined ? {} : { thoughtSignature: signature },
@@ -830,7 +824,7 @@ function openAIToGeminiRequest(openaiBody: OpenAIRequest): WireRecord {
         .filter((text): text is string => typeof text === 'string' && text.length > 0),
     )
     .join('\n\n')
-  const callNames = toolNameByCallId(messages)
+  const callNames = new Map<string, string>()
 
   const contents = messages
     .filter(
@@ -859,12 +853,13 @@ function openAIToGeminiRequest(openaiBody: OpenAIRequest): WireRecord {
         })
       } else {
         if (message.antigravity_native_parts !== undefined) {
-          parts.push(...exactNativeAssistantParts(message.antigravity_native_parts))
+          parts.push(...exactNativeAssistantParts(message.antigravity_native_parts, callNames))
         } else {
           parts.push(...textParts(message.content))
           for (const call of message.tool_calls) {
             if (call.function === undefined) continue
             if (typeof call.id !== 'string' || typeof call.function.name !== 'string') continue
+            callNames.set(call.id, call.function.name)
             const extra = wireRecord(call.extra_content)
             const google = wireRecord(extra?.google)
             const signature = google?.thought_signature
@@ -1464,7 +1459,17 @@ async function fetchAvailableModels(
     const models = parsed.models as WireRecord
     const imageGenerationModelIds = wireArray(parsed.imageGenerationModelIds) ?? []
 
+    const capabilities = new Map<string, ModelCapabilities>()
+    for (const [id, entry] of Object.entries(models)) {
+      const { maxTokens, supportsImages } = wireRecord(entry) ?? {}
+      const info: ModelCapabilities = {}
+      if (typeof maxTokens === 'number' && Number.isSafeInteger(maxTokens) && maxTokens > 0) info.contextWindow = maxTokens
+      if (typeof supportsImages === 'boolean') info.supportsImages = supportsImages
+      capabilities.set(id, info)
+    }
+
     return {
+      capabilities,
       textModelIds: selectableTextModelIds(
         models,
         parsed.defaultAgentModelId,
@@ -1497,25 +1502,42 @@ async function fetchAvailableModels(
   }
 }
 
+async function accountCatalog(account: AntigravityAccount): Promise<AvailableModels | undefined> {
+  const projectId = account.token.antigravityProjectId || account.token.accountUuid
+  if (!projectId) return undefined
+  const cacheKey = `${projectId}\u0000${account.token.email}`
+  return modelsCache.get(cacheKey, () => fetchAvailableModels(account, projectId))
+}
+
+/**
+ * Resolve the account's input support and context window independently of picker visibility.
+ * @param account - grant used for the shared catalog lookup.
+ * @param model - requested id or alias, resolved as for chat dispatch.
+ * @returns the reported capabilities, or undefined for an unavailable model or catalog.
+ */
+export async function antigravityModelCapabilities(account: AntigravityAccount, model: string): Promise<ModelCapabilities | undefined> {
+  return (await accountCatalog(account))?.capabilities.get(normalizeModel(model))
+}
+
+/**
+ * Cloud Code reports the context window in maxTokens and the output limit separately.
+ * @param account - grant used for the shared catalog lookup.
+ * @param model - requested id or alias, resolved as for chat dispatch.
+ * @returns the upstream model's context window, or undefined without a usable limit.
+ */
+export async function antigravityContextWindow(account: AntigravityAccount, model: string): Promise<number | undefined> {
+  return (await antigravityModelCapabilities(account, model))?.contextWindow
+}
+
 /**
  * List static and live Antigravity models available to one account.
  * @param account - selected account and its Cloud Code project grant.
- * @returns public model records accepted by the adapter.
+ * @returns public model records with image input support when the account reports it.
  */
 export async function listAntigravityModels(
   account: UpstreamCallContext['account'],
-): Promise<Array<{ id: string; owned_by: string }>> {
-  const projectId =
-    account.token.antigravityProjectId || account.token.accountUuid
-  const cacheKey = projectId
-    ? `${projectId}\u0000${account.token.email}`
-    : undefined
-  const availableModels =
-    cacheKey && projectId
-      ? await modelsCache.get(cacheKey, () =>
-        fetchAvailableModels(account, projectId),
-      )
-      : undefined
+): Promise<Array<{ id: string; owned_by: string; supportsImages?: boolean }>> {
+  const availableModels = await accountCatalog(account)
 
   // Only what the account's live catalog returns; the static list is the
   // fallback for an unreachable catalog, never an addition to a live one.
@@ -1525,10 +1547,10 @@ export async function listAntigravityModels(
   const imageModelIds = availableModels?.imageModelIds ?? [
     ...FALLBACK_IMAGE_MODELS,
   ]
-  return [...new Set([...textModelIds, ...imageModelIds])].map(id => ({
-    id,
-    owned_by: 'google-antigravity',
-  }))
+  return [...new Set([...textModelIds, ...imageModelIds])].map((id) => {
+    const supportsImages = availableModels?.capabilities.get(normalizeModel(id))?.supportsImages
+    return { id, owned_by: 'google-antigravity', ...supportsImages === undefined ? {} : { supportsImages } }
+  })
 }
 
 /**
@@ -2429,9 +2451,10 @@ export async function callAntigravityChat(
   })
 
   if (!upstream.ok) {
+    const headers = await cloudCodeFailureHeaders(upstream)
     return Response.json(
-      { error: { message: `Antigravity upstream answered ${upstream.status}`, type: 'upstream_error' } },
-      { status: upstream.status, headers: await cloudCodeFailureHeaders(upstream) },
+      { error: { message: chatFailureMessage(upstream.status, headers), type: 'upstream_error' } },
+      { status: upstream.status, headers },
     )
   }
   if (!upstream.body) {

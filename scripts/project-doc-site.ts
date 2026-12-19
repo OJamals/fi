@@ -23,7 +23,11 @@ import {
   splitMarkdownUrlTarget,
 } from './markdown.ts'
 
-const REPOSITORY_URL = 'https://github.com/deepseek-ai/deepseek-harness'
+const repository = 'OJamals/fi'
+const defaultRef = 'main'
+
+/** GitHub project linked from the documentation navigation and projected pages. */
+export const repositoryUrl = `https://github.com/${repository}`
 const root = resolve(import.meta.dirname, '..')
 const generatedRoot = resolve(root, 'website/.generated')
 
@@ -31,10 +35,10 @@ const generatedRoot = resolve(root, 'website/.generated')
  * Resolve the public repository ref used by projected source links.
  *
  * @param environment Build environment containing an optional explicit public ref.
- * @returns The configured public ref, or `master`.
+ * @returns The configured public ref, or the default branch.
  */
 export function resolveRepositoryRef(environment: NodeJS.ProcessEnv): string {
-  return environment.DOCS_REPOSITORY_REF ?? 'master'
+  return environment.DOCS_REPOSITORY_REF ?? defaultRef
 }
 
 interface Replacement {
@@ -140,10 +144,10 @@ function githubTarget(
   image: boolean,
 ): string {
   const path = repoPath(absPath, repoRoot)
-  if (image) return `https://raw.githubusercontent.com/deepseek-ai/deepseek-harness/${repositoryRef}/${path}${suffix}`
+  if (image) return `https://raw.githubusercontent.com/${repository}/${repositoryRef}/${path}${suffix}`
   const kind = lstatSync(absPath).isDirectory() ? 'tree' : 'blob'
   const lineSuffix = line === undefined ? suffix : `#L${line}`
-  return `${REPOSITORY_URL}/${kind}/${repositoryRef}/${path}${lineSuffix}`
+  return `${repositoryUrl}/${kind}/${repositoryRef}/${path}${lineSuffix}`
 }
 
 /**
@@ -210,7 +214,7 @@ export function rewriteMarkdown(source: string, options: RewriteMarkdownOptions)
  */
 export function addProjectionFrontmatter(markdown: string, page: Pick<DocsPage, 'source' | 'outline' | 'route' | 'sidebar'>): string {
   const fields = [
-    `editSource: ${JSON.stringify(page.source)}`,
+    `editUrl: ${JSON.stringify(`${repositoryUrl}/edit/${defaultRef}/${page.source}`)}`,
     ...(page.sidebar === null ? [] : [`rawMarkdownPath: ${JSON.stringify(page.route)}`]),
     ...(page.outline === undefined ? [] : [`outline: ${JSON.stringify(page.outline)}`]),
   ].join('\n')
@@ -300,7 +304,7 @@ function referencedImages(): string[] {
       route: page.route,
       pages: docsPages,
       repoRoot: root,
-      repositoryRef: 'master',
+      repositoryRef: defaultRef,
       placeImage: (absPath) => {
         const real = publishableImage(absPath, root)
         if (real !== undefined) found.add(real)

@@ -28,6 +28,26 @@ const snapshot = { ...app, windowId: windowId.optional(), snapshotId: z.string()
 const coordinate = { ...window, snapshotId: z.string().min(1).optional(), x: point, y: point }
 const absoluteCoordinate = { ...coordinate, relative: z.literal(false).optional().describe('Omitted or false uses pixels in the latest screenshot returned by this tool.') }
 const relativeCoordinate = { ...coordinate, relative: z.literal(true).describe('Use integer thousandths of the window width and height, from 0 to 999.'), x: relativePoint, y: relativePoint }
+const scrollRange = 'Use direction and 1–10 lines. Positive deltas scroll up or left, negative down or right.'
+const lineDelta = z.number().int().min(-10, scrollRange).max(10, scrollRange)
+const scrollLocation = z.union([
+  z.object(absoluteCoordinate).strict(),
+  z.object(relativeCoordinate).strict(),
+  z.object({ ...window, snapshotId: coordinate.snapshotId }).strict()
+    .transform(target => ({ ...target, x: 500, y: 500, relative: true as const })),
+])
+const scrollDirection = z.enum(['up', 'down', 'left', 'right'])
+const scrollParams = z.union([
+  z.looseObject({ direction: scrollDirection, lines: z.number().int().min(1).max(10).default(1) })
+    .transform(({ direction, lines, ...location }) => ({
+      location, deltaLinesX: direction === 'left' ? lines : direction === 'right' ? -lines : 0,
+      deltaLinesY: direction === 'up' ? lines : direction === 'down' ? -lines : 0,
+    })),
+  z.looseObject({ deltaLinesX: lineDelta.default(0), deltaLinesY: lineDelta.default(0) })
+    .refine(({ deltaLinesX, deltaLinesY }) => deltaLinesX !== 0 || deltaLinesY !== 0, 'Provide a nonzero scroll delta')
+    .transform(({ deltaLinesX, deltaLinesY, ...location }) => ({ location, deltaLinesX, deltaLinesY })),
+]).pipe(z.object({ location: scrollLocation, deltaLinesX: lineDelta, deltaLinesY: lineDelta }))
+  .transform(({ location, deltaLinesX, deltaLinesY }) => ({ ...location, deltaLinesX, deltaLinesY }))
 const bounds = z.object({
   x: z.number(), y: z.number(), width: z.number().nonnegative(), height: z.number().nonnegative(),
 })
@@ -96,12 +116,7 @@ function requestSchema<I extends z.ZodRawShape>(input: I) {
     operation('paste', { ...app, windowId: windowId.optional(), text: z.string(), format: z.enum(['text', 'html']).optional() }),
     operation('pressKey', { ...app, ...input, windowId: windowId.optional(), key: z.string().min(1), modifiers: z.array(z.string()).optional() }),
     operation('sendKeyEvent', { ...app, ...input, windowId: windowId.optional(), key: z.string().min(1), direction: z.enum(['down', 'up']) }),
-    z.object({ method: z.literal('scroll'), params: z.union([
-      z.object({ ...absoluteCoordinate,
-        deltaLinesX: z.number().int().min(-10).max(10), deltaLinesY: z.number().int().min(-10).max(10) }).strict(),
-      z.object({ ...relativeCoordinate,
-        deltaLinesX: z.number().int().min(-10).max(10), deltaLinesY: z.number().int().min(-10).max(10) }).strict(),
-    ]) }).strict(),
+    z.object({ method: z.literal('scroll'), params: scrollParams }).strict(),
     z.object({ method: z.literal('drag'), params: z.union(dragTargets.map(target => target.extend(input))) }).strict(),
     operation('screenshot', window),
   ])

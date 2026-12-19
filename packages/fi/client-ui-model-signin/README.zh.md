@@ -11,7 +11,7 @@ kind: "package-reference"
 
 打开已有订阅时会自动加载可用模型。刷新失败后仍可编辑已保存的选择。
 
-`@fi/client-ui-model-signin` 为模型设置页面添加一个订阅登录区块，服务于那些价值在于用户已持有订阅的提供方——Claude Pro/Max、ChatGPT Plus/Pro、SuperGrok/X Premium 、Antigravity、OpenCode Console 与 Ollama Cloud。它通过模型区块的页脚扩展槽位渲染。紧凑选择器只列出 Host 已注册受支持订阅登录流程的提供方，因此缺少适配器的 composition 会直接省略该提供方。当提供方以密钥认证时，请使用 API 密钥字段。
+在模型页面选择**使用您的订阅登录**可连接已有账户。选择器列出此主机上可用的服务。需要密钥的提供方使用 API 密钥字段。当分区宽度不足时，所选提供方的状态和操作会移到选择器下方。
 
 ## 目录
 
@@ -31,7 +31,7 @@ kind: "package-reference"
 
 ### 用户看到什么
 
-模型页面 API 密钥提供方列表下方有一个“使用您的订阅登录”区块，为 Anthropic (Claude Pro/Max)、OpenAI Codex (ChatGPT Plus/Pro)、xAI (SuperGrok/X Premium) 、Antigravity、OpenCode Console 与 Ollama Cloud 提供紧凑且可访问的提供方选择器。已配置且未带密钥的可用订阅路由显示在登录控件下方，保留编辑与删除操作；带 `apiKeyEnv` 的 profile 留在 Models 主列表。选择器宽度受限，与未登录提供方的状态和操作并列；已登录提供方的管理操作占据下方整行。窄屏时控件上下排列，不产生水平滚动。选中的提供方显示其状态点、无障碍状态标签和仅属于它的可用操作。未登录的提供方提供“添加提供方”；单击即运行实时登录对话，再调用 Host 的 `adopt(key)`，以 upsert 该提供方的 settings 条目并回读其模型。已存储授权提供“设置提供方”，因此提供方可完成或重试设置而无需再次进行 OAuth。采用结果报告条目结果，并将模型列表放在折叠控件后面。
+Claude、ChatGPT、xAI 和 OpenCode Console 订阅分别选择 **claude**、**codex**、**grok** 和 **opencode**。**添加提供方**会启动登录并创建提供方条目。**设置提供方**使用现有授权。操作结果显示此条目提供的模型数量，展开数量即可查看模型。无需密钥的 opencode 条目会显示在这些控件下方。使用 Zen API 密钥的配置保留在模型主列表。
 
 已登录的提供方显示“重新登录”，以替换过期 refresh token，并显示“移除登录”，以撤销已存储的授权而不触碰其 settings 条目。选择器只改变可见提供方；它不会启动认证或改变推理选择。未完成的本地认证或采用会禁用选择器。实时登录对话会显示其提供方名称，而完成的采用会选中其提供方并显示该结果。区块监听 `credentials/record-updated` 与 `credentials/reference-updated`，因此任何地方删除授权都会重新提供登录。它为列表显示加载和失败状态以及重试，检查每个一元 Remote 回复，并保留被拒操作的诊断。开始操作会清除先前的采用横幅，而操作标识会阻止已关闭或被替代的登录发布迟到的采用结果。
 
@@ -41,9 +41,9 @@ Antigravity、OpenCode Console 与 Ollama Cloud 的「添加提供方」编辑�
 
 ### 增加另一个提供方
 
-订阅提供方名称在登录选择器和 Models 订阅列表中以小写显示；存储的配置名称和提供方 ID 保持不变。
+登录选择器、订阅设置和输入框使用小写服务名。凭据键和已保存的配置名称保持不变。
 
-`src/client/store.ts` 中的 `SUBSCRIPTION_PROVIDER_IDS` 负责路由 id 与顺序；`OFFERED` 由此生成凭据键。Host 未注册的提供方会被跳过。连接后的可用行通过 `ctx.modelSettingsSubscriptions` 注册，因此 Models 页面只分组可用订阅路由；流程消失时，其行会回到主列表。挂载通用模型选择器时，本插件向其 `ctx.modelSubscriptions` 服务注册静态 id，把可用订阅模型分组放在带标签的底部分区，而不更改选择或认证。此区块提供 `oauth` 方式及 Ollama Cloud 的原生 `device` 方式；Cline 还提供账户密钥方式；其他 API 密钥由 Models 页面另行收集。
+`src/client/store.ts` 中的 `SUBSCRIPTION_PROVIDER_IDS` 定义路由 ID 和顺序。`OFFERED` 由此生成凭据键。插件向 `ctx.modelSettingsSubscriptions` 提供可用路由，向 `ctx.modelSubscriptions` 提供静态 ID。选择器支持 OAuth、opencode 和 ollama cloud 的设备批准，以及 cline 的账户密钥。
 
 选择器还提供 GitHub Copilot、Cursor、Kiro 和 Cline Free/Pass。Cline 专属账户密钥流程与 OAuth、设备批准并列提供；通用 API 密钥提供方仍由 Models 页面管理。四个原生路由使用 `fi-subscriptions` 编辑器及仅 ID 的模型选择。
 

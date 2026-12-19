@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button, StateDot, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ComputerUseRequest, ComputerUseSettings } from '@deepseek-ai/dsh-cua/access-types'
 import type { ComputerUseProps } from './ComputerUseCard.tsx'
+import { ChromeExtension } from './ChromeExtension.tsx'
 import css from './IntegrationPage.module.css'
 
 /**
@@ -33,14 +34,13 @@ export function ComputerUsePage({ request, t, language }: ComputerUseProps): Rea
     refresh()
     return () => { serial.current++ }
   }, [request])
-  if (state === null) return t('computerUnavailable')
   const { permissions, applications } = state ?? {}
   const failure = error || state?.failure
   return <div className={css.stack} aria-busy={busy}>
-    <div className={css.row}>
+    {state === null ? <div className={css.hint}>{t('computerUnavailable')}</div> : <div className={css.row}>
       <div className={css.grow}>{t('computerInfo')}</div>
       <Button size="sm" variant="outline" disabled={busy} onClick={refresh}>{t('refresh')}</Button>
-    </div>
+    </div>}
     {busy && <div className={css.status} role="status"><StateDot state="ongoing" />{t('computerBusy')}</div>}
     {failure && <div role="alert" className={css.error}>{failure}</div>}
     {state && <section className={css.box}>
@@ -69,11 +69,7 @@ export function ComputerUsePage({ request, t, language }: ComputerUseProps): Rea
         </div>
       </>}
     </section>}
-    {state?.enabled && <details className={css.box}>
-      <summary>{t('chromeTabs')}</summary>
-      <p className={css.hint}>{t('chromeSetup')}</p>
-      <p className={css.hint}>{t('chromeUse')}</p>
-    </details>}
+    <ChromeExtension t={t} />
     {applications && <section className={css.box}>
       <strong>{t('savedDecisions')}</strong>
       <div className={css.hint}>{t(applications.persistentAvailable ? 'decisionNote' : 'sessionOnly')}</div>

@@ -7,7 +7,7 @@ import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
 import * as McpClient from '../src/index.ts'
 import { McpToolLoader } from '../src/tool-loading.ts'
-import { syncTools, type ToolBridgeOptions, type ToolDisposers } from '../src/tools.ts'
+import { publicToolName, syncTools, type ToolBridgeOptions, type ToolDisposers } from '../src/tools.ts'
 import { startHttpMcpFixture } from './http-fixture.ts'
 
 const roots: Context[] = []
@@ -281,4 +281,31 @@ it('loads and calls an on-demand server\'s tool through the plugin and withdraws
   await fiber.dispose()
   expect(ctx.tools.get('mcp__demo__load_tools')).toBeUndefined()
   expect(ctx.tools.get('mcp__demo__ping', agent)).toBeUndefined()
+})
+
+it.each(['eager', 'on-demand'])('excludes disabled raw tools from %s registrations and direct calls', async (mode) => {
+  const ctx = await host()
+  const { agent, dispose } = await createAgent(ctx)
+  onTestFinished(dispose)
+  let owner!: Context
+  await ctx.plugin({ inject: ['tools'], apply(inner: Context) { owner = inner } })
+  const loader = mode === 'on-demand' ? new McpToolLoader(owner, 'srv', 160) : undefined
+  const client = createMockClient([{ name: 'list', inputSchema: object }, { name: 'admin.reset', inputSchema: object }])
+  const config = McpClient.Config({ transport: 'stdio', command: 'node', serverName: 'srv', disabledTools: ['admin.reset'] })
+  const options: ToolBridgeOptions = {
+    serverName: 'srv', registrationFailure: 'throw', toolCallTimeoutMs: 1000,
+    ...loader && { loader }, disabledTools: new Set(config.disabledTools),
+  }
+  const generation = await syncTools(client as never, owner, options, new Map())
+  await syncTools(client as never, owner, options, generation)
+  if (loader) {
+    expect(loader.catalog(agent)).not.toContain('admin.reset')
+    expect((await load(ctx, agent, ['admin.reset'])).isError).toBe(true)
+    expect(await load(ctx, agent, ['list'])).toMatchObject({ isError: false })
+  }
+  expect(ctx.tools.get('mcp__srv__list', agent)).toBeDefined()
+  const name = publicToolName('srv', 'admin.reset')
+  expect(ctx.tools.get(name, agent)).toBeUndefined()
+  expect((await ctx.tools.execute({ name, arguments: {}, agent, callId: ToolCallId('denied'), signal: new AbortController().signal })).isError).toBe(true)
+  expect(client.callTool).not.toHaveBeenCalled()
 })

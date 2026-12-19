@@ -22,6 +22,7 @@ export const DESKTOP_IPC = {
   browserOpenRequested: 'dsh-desktop:browser-open-requested',
   directoryPick: 'dsh-desktop:directory-pick',
   deviceInfo: 'dsh-desktop:device-info',
+  chromeExtension: 'dsh-desktop:chrome-extension',
   localeBootstrap: 'dsh-desktop:locale-bootstrap',
   localeChanged: 'dsh-desktop:locale-changed',
   updatesStatus: 'dsh-desktop:updates-status',
@@ -79,6 +80,12 @@ export interface DshDesktopProductApi {
    * @returns `name=value` fields separated by `; `, with no hostname, user name, or serial number.
    */
   deviceInfo(): Promise<string>
+  /**
+   * Use only the bundled extension, fixed browser targets and native pairing dialog.
+   * @param action Probe automatic loading, guide setup, launch an isolated browser or open pairing.
+   * @returns Whether the requested browser is available or the dialog was handled.
+   */
+  chromeExtension(action: 'available' | 'setup' | 'launch' | 'connect'): Promise<boolean>
   readonly updates: {
     status(): Promise<DesktopUpdatePresentation>
     open(): Promise<void>

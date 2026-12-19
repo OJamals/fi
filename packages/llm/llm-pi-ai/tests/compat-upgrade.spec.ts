@@ -13,9 +13,11 @@ function resolved(compat: Record<string, unknown>, api = 'openai-completions') {
 }
 
 describe('pi-ai gateway compatibility declarations', () => {
-  it('defaults only uRouter Chat Completions to omitting store, regardless of route name', () => {
-    const baseURL = 'https://urouter.net/gateway/v1'
-    const gateway = { baseURL, api: 'openai-completions', models: [{ id: 'deepseek-v4.1-flash-1214' }] }
+  it.each([
+    'https://api.urouter.net/v1',
+    'https://urouter.net/gateway/v1',
+  ])('defaults only uRouter Chat Completions at %s to omitting store', (baseURL) => {
+    const gateway = { baseURL, api: 'openai-completions', models: [{ id: 'deepseek-v4.1-flash' }] }
     const routes = resolveProfiles({
       relay: { ...gateway, baseURL: baseURL + '/', compat: { supportsDeveloperRole: false } },
       urouter: { ...gateway, baseURL: 'https://urouter.net.example/gateway/v1' },

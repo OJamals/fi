@@ -642,14 +642,6 @@ describe('workspace browser rows', () => {
     fireEvent.contextMenu(screen.getByRole('treeitem'), { clientX: 10, clientY: 10 })
     expect(screen.queryByRole('menu')).toBeNull()
     unmount()
-    // Blank New Session row: no row verbs yet.
-    const node: SessionNode = {
-      id: sid('s-blank'), title: 'ignored', blank: true, running: false,
-      runningSubagentCount: 0, completed: false, updatedAt: 0, pinned: false, archived: false,
-    }
-    render(<SessionNodeItem node={node} currentId={undefined} now={0} onOpen={vi.fn()} t={t} />)
-    fireEvent.contextMenu(screen.getByRole('treeitem'), { clientX: 10, clientY: 10 })
-    expect(screen.queryByRole('menu')).toBeNull()
   })
 
   it('ungrouped bucket renders no workspace menu', () => {
@@ -661,7 +653,7 @@ describe('workspace browser rows', () => {
     expect(screen.queryByRole('button', { name: /工作区/ })).toBeNull()
   })
 
-  it('blank New Session rows carry no menu, no time label, and no hover-card time', () => {
+  it('blank rows offer only chat settings and omit timestamps', () => {
     vi.useFakeTimers()
     try {
       const node: SessionNode = {
@@ -669,12 +661,11 @@ describe('workspace browser rows', () => {
         runningSubagentCount: 0, completed: false, updatedAt: 0, pinned: false, archived: false,
       }
       const rendered = vi.fn()
-      const renderSlot: RowRenderSlot = (name: RowSlotName) => { rendered(name); return null }
+      const renderSlot: RowRenderSlot = (name: RowSlotName, _props: object, options?: object) => { rendered(name, options); return null }
       render(<SessionNodeItem node={node} currentId={node.id} now={0} onOpen={vi.fn()} renderSlot={renderSlot} t={t} />)
-      // The placeholder has no content yet: no row verbs (neither list is
-      // asked for anything), no "now" stamp.
-      expect(screen.queryByRole('button', { name: /会话.*的操作/ })).toBeNull()
-      expect(rendered).not.toHaveBeenCalled()
+      expect(screen.getByRole('button', { name: '新会话设置菜单' })).toBeTruthy()
+      expect(rendered).toHaveBeenCalledWith('sidebar.workspaces.session.menu.item', expect.objectContaining({ only: 'chat-settings' }))
+      expect(rendered).not.toHaveBeenCalledWith('sidebar.workspaces.session.row.action', expect.anything())
       expect(screen.queryByText('刚刚')).toBeNull()
       // The hover card keeps title + status but drops the timestamp line.
       const wrapper = screen.getByRole('treeitem').parentElement as HTMLElement

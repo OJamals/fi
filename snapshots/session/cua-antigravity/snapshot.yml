@@ -1,0 +1,8 @@
+version: 1
+scenario: cua-antigravity
+profile: headless
+composition: cua-antigravity
+recording: authored
+header:
+  class: cua-antigravity
+  pin: true

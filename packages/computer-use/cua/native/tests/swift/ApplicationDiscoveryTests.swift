@@ -5,6 +5,23 @@ import Foundation
 import Testing
 @testable import CuaNative
 
+@Test(arguments: ["click", "typeText", "pressKey", "sendKeyEvent"])
+@MainActor func inputLooksUpOnlyRunningFilePanelServices(method: String) {
+    func panels() -> Set<Int32> {
+        Set(ApplicationCatalog.snapshot(for: "listApps").applications.compactMap {
+            $0.bundleID == "com.apple.appkit.xpc.openAndSavePanelService" ? $0.pid : nil
+        })
+    }
+    let before = panels()
+    let input = ApplicationCatalog.snapshot(for: method)
+    // Services can start or exit between observations.
+    let stable = before.intersection(panels())
+    let onlyPanels = input.applications.allSatisfy { $0.bundleID == "com.apple.appkit.xpc.openAndSavePanelService" }
+    #expect(onlyPanels)
+    #expect(stable.isSubset(of: Set(input.applications.map(\.pid))))
+    #expect(input.frontPID == nil)
+}
+
 private func fixtureApplication(_ directory: URL, name: String, identifier: String?,
                                 executableTarget: URL? = nil) throws -> InstalledApplication {
     let app = directory.appendingPathComponent(name + ".app")

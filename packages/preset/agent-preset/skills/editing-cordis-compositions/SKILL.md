@@ -9,7 +9,7 @@ Agent presets are ordinary `@deepseek-ai/dsh-agent-preset` declarations carried 
 
 ## Where declarations live
 
-The shipped Web presets are `presets/<id>.patch.yml` files of the `@deepseek-ai/dsh-web-app` bundle, ids `standard`, `ptc`, `minimal` and `cordis`. Installed, the bundle resolves from the dsh installation, not the profile; querying `Config.listConfigs` with the `entry` id of any `preset-<id>` row it declares returns that `packageDir`. In a source checkout of DSH it is `packages/bundle/web-app/`. Read one file with the file-read tool when you need a template; `minimal.patch.yml` is the shortest. In Desktop the bundle sits inside `app.asar`, which shell commands cannot open. Load `cordis-composition-reference` for the patch dialect and the list of plugin packages a preset can mount.
+Web and Desktop ship one Automatic declaration in `@deepseek-ai/dsh-web-app` at `presets/ptc.patch.yml`. Inspect `preset-ptc` through `Config.listConfigs` or read `packages/bundle/web-app/presets/ptc.patch.yml` in a checkout. Keep project-specific observations out of the declaration. Automatic derives them from project markers and chat history on each user request. Load `cordis-composition-reference` for the patch dialect and available packages.
 
 A declaration row has these `config` fields: `id` (required, lowercase letters, digits and hyphens), `plugins` (required Cordis entry list), and optional `name`, `description` and `order` (roster position). The Loader row `id` is `preset-<id>` by convention.
 
@@ -56,10 +56,10 @@ Install with `plugin_manager`, `action: install_bundle`, `target` set to the abs
 Override the declaration by its Loader row id instead of inserting. The override replaces the complete `config`, so restate `id`, `plugins` and every other field the shipped file carries:
 
 ```yaml
-- id: preset-standard
+- id: preset-ptc
   name: '@deepseek-ai/dsh-agent-preset'
   config:
-    id: standard
+    id: ptc
     order: 1
     plugins:
       # the shipped list with your changes

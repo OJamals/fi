@@ -59,3 +59,25 @@ func hoverHitTestReturnsTheFirstDefinitiveResult(_ responses: [AXError]) async t
     } catch { Issue.record("Unexpected error: \(error)") }
     #expect(reads == 1)
 }
+
+@Test func aTargetWithoutAlternateUIUsesWindowTracking() throws {
+    let hover = AXHover()
+    let access = AXAccess(timeout: 1, cancellation: CancellationLatch())
+    let change = try hover.resolve(to: nil, in: 7, access: access)
+    guard case .window = change else { Issue.record("Expected a window move"); return }
+    try hover.apply(change, access: access)
+}
+
+@Test func aWindowHoverHasNoClickAndUsesTheSelectedWindowOrigin() throws {
+    let route = WindowRoute(owner: ProcessIdentity(pid: 42, startedSeconds: 1, startedMicroseconds: 0), windowID: 7,
+                            bounds: WindowBounds(x: -800, y: 33, width: 600, height: 480))
+    let pointer = WindowPointerInput(poster: PIDEventPoster())
+    let source = try CGEventSource.agentInput()
+    let event = try pointer.hoverEvent(in: route, at: WindowPoint(x: 131, y: 407), source: source)
+    #expect(event.type == .mouseMoved)
+    #expect(event.getIntegerValueField(.mouseEventClickState) == 0)
+    #expect(event.location == CGPoint(x: -669, y: 440))
+    #expect(throws: NativeFailure.self) {
+        try pointer.hoverEvent(in: route, at: WindowPoint(x: 600, y: 30), source: source)
+    }
+}

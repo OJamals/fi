@@ -131,6 +131,7 @@ function transientChunk(
   turn: number,
   step: number,
   chunk: StreamChunk,
+  attemptId = 'test-attempt',
 ): SessionEventLikeEntry {
   return {
     type: 'transient',
@@ -138,7 +139,7 @@ function transientChunk(
       type: 'assistant/live-chunk',
       seq,
       time: 1_700_000_000_000 + seq,
-      data: { attemptId: LlmAttemptId('test-attempt'), turn, step, chunk },
+      data: { attemptId: LlmAttemptId(attemptId), turn, step, chunk },
     },
   }
 }
@@ -188,6 +189,34 @@ describe('ConversationNodeAssembler', () => {
       expect(index.snapshot().turns.get(1)).toBe(turn)
       expect(index.takeChangedTurns()).toEqual([])
     }
+  })
+
+  it('indexes nonconsecutive steps once per immutable timeline, not once per event', () => {
+    const index = new ConversationLocationIndex()
+    const steps = [9, 7, 3].map((step, i) => input(at(SessionSeq(i + 1), 'step/start', { turn: 1, step })))
+    index.rebuild(steps)
+    const [first, middle] = index.snapshot().turns.get(1)?.steps ?? []
+    if (first === undefined || middle === undefined) throw new Error('missing step fixtures')
+    const readFirstStep = vi.fn(() => 9)
+    Object.defineProperty(first, 'step', { get: readFirstStep })
+
+    const updates = Array.from({ length: 20 }, (_, i) => at(SessionSeq(i + 4), 'llm/retry', { turn: 1, step: 7 }))
+    for (const event of updates) {
+      index.appendNonBoundary(event)
+      const location = index.locationOf(event)
+      expect(location.kind === 'step' && location.step).toBe(middle)
+    }
+    expect(readFirstStep.mock.calls.length).toBeLessThanOrEqual(1)
+
+    index.appendBoundary(at(SessionSeq(24), 'step/end', { turn: 1, step: 7 }))
+    expect(middle.status).toBe('open')
+    for (const event of updates) {
+      const location = index.locationOf(event)
+      expect(location.kind === 'step' && location.step.status).toBe('closed')
+    }
+    const missing = at(SessionSeq(25), 'llm/retry', { turn: 1, step: 42 })
+    index.appendNonBoundary(missing)
+    expect(index.locationOf(missing).kind).toBe('turn')
   })
 
   it('publishes Location data through stable per-key sources', () => {
@@ -529,6 +558,40 @@ describe('ConversationNodeAssembler', () => {
     expect(updates.mock.calls.filter(([, match]) => (
       match.event.type === 'assistant/live-chunk'
     ))).toHaveLength(1)
+  })
+
+  it('retires only the requested attempt without rereading unrelated durable inputs', () => {
+    const assembler = new ConversationNodeAssembler(
+      new TestEventDefinitions([]),
+      new TestViewDefinitions([]),
+    )
+    const history = input(at(SessionSeq(1), 'turn/start', { turn: 1 }))
+    const readType = vi.fn(() => 'event')
+    Object.defineProperty(history, 'type', { get: readType })
+    const first = transientChunk(1.5, 1, 1, { type: 'text-delta', index: 0, text: 'a' })
+    const second = transientChunk(2.5, 1, 2, { type: 'text-delta', index: 0, text: 'b' }, 'second')
+    assembler.replaceWindow([second], true)
+    assembler.prepend([history, first], false)
+    assembler.append(transientChunk(2.75, 1, 2, { type: 'text-delta', index: 0, text: 'c' }, 'second'))
+    readType.mockClear()
+
+    expect(assembler.settleAssistant(LlmAttemptId('test-attempt'))).toBe('immediate')
+    expect(assembler.settleAssistant(LlmAttemptId('test-attempt'))).toBe('none')
+    expect(assembler.settleAssistant(LlmAttemptId('second'))).toBe('immediate')
+    expect(assembler.settleAssistant(LlmAttemptId('second'))).toBe('none')
+    expect(readType).not.toHaveBeenCalled()
+  })
+
+  it('forgets old attempts when a resync reuses a transient position', () => {
+    const assembler = new ConversationNodeAssembler(
+      new TestEventDefinitions([]),
+      new TestViewDefinitions([]),
+    )
+    const chunk = { type: 'text-delta' as const, index: 0, text: 'text' }
+    assembler.replaceWindow([transientChunk(1.5, 1, 1, chunk)], false)
+    assembler.replaceWindow([transientChunk(1.5, 1, 1, chunk, 'retry')], false)
+    expect(assembler.settleAssistant(LlmAttemptId('test-attempt'))).toBe('none')
+    expect(assembler.settleAssistant(LlmAttemptId('retry'))).toBe('immediate')
   })
 
   it('settles one Assistant attempt without replacing unrelated Contexts', () => {

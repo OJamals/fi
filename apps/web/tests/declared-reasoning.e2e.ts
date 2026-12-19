@@ -108,7 +108,7 @@ describe.skipIf(MODE === 'record').each([
         await assertComposerTargets(targetPage, minimum)
         await targetPage.getByRole('button', { name: /^选择模型/ }).click()
         const heights = await targetPage.getByRole('menuitem').evaluateAll(rows => rows.map(row => row.getBoundingClientRect().height))
-        expect(heights).toHaveLength(3)
+        expect(heights).toHaveLength(2)
         expect(await targetPage.getByRole('menuitemradio').count()).toBe(0)
         await targetPage.getByRole('menuitem', { name: /^推理等级/ }).click()
         const group = targetPage.getByRole('group', { name: '推理等级' })

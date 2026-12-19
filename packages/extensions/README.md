@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The extensions group provides read-only runtime API discovery for agents, process-local runners for programmatic and browser consumers, historical generated-plugin cards, and a bounded, consent-gated importer for local Claude Code and Codex plugins. Creator mode installs persistent plugins through [Plugin Manager](../boot/plugin-manager/README.md). Choose a child package for inspection, Host execution, Client execution, browser controls, or Claude/Codex plugin compatibility.
+The extensions group provides read-only runtime API discovery for agents, process-local runners for programmatic and browser consumers, historical generated-plugin cards, and a bounded, consent-gated importer for local Claude Code and Codex plugins. Automatic installs persistent plugins through [Plugin Manager](../boot/plugin-manager/README.md). Choose a child package for inspection, Host execution, Client execution, browser controls, or Claude/Codex plugin compatibility.
 
 ## Table of Contents
 

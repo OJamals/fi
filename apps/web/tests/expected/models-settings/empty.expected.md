@@ -1,15 +1,16 @@
 - dialog "设置":
-  - navigation:
+  - navigation "设置":
     - text: 设置
     - button "通用设置"
     - button "模型"
     - button "内置插件"
+    - button "钩子"
+    - button "MCP 服务器"
     - button "Agent 预设"
   - button "打开配置文件"
   - button "关闭"
   - heading "模型" [level=2]
-  - paragraph: 填入各提供商的 API 密钥即可使用其模型。
-  - list
+  - paragraph: 填写 API 密钥或连接自定义接口。
   - tablist "添加方式":
     - tab "第三方模型提供商" [selected]
     - tab "自定义模型 API"

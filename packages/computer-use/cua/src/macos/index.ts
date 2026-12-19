@@ -51,6 +51,10 @@ export interface Config extends CuaConfig {
   }
   /** Interval in milliseconds between permission and position checks while the native guide is open. */
   permissionPollIntervalMs: number
+  /** Idle milliseconds before hiding the control indicator. Zero keeps it visible until turn cleanup. */
+  controlOverlayIdleMs: number
+  /** Maximum matching accessibility controls returned for a filtered observation. */
+  maxControlMatches: number
   /**
    * Source-build signing: `ad-hoc` (default) binds grants to the code hash;
    * an object selects an existing certificate in an explicitly configured keychain.
@@ -64,6 +68,8 @@ export const Config = Schema.object({
   inputGap: InputGapConfig,
   maxElements: CuaConfigFields.maxElements.max(AX_TRAVERSAL_MAX.maxElements).default(5000),
   maxDepth: CuaConfigFields.maxDepth.max(AX_TRAVERSAL_MAX.maxDepth).default(50),
+  maxControlMatches: Schema.number().step(1).min(1).max(1000).default(20),
+  controlOverlayIdleMs: Schema.number().step(1).min(0).max(2 ** 31 - 1).default(0),
   permissionPollIntervalMs: Schema.number().step(1).min(100).max(2 ** 31 - 1).default(1000),
   sourceSigning: Schema.union([
     Schema.const('ad-hoc'),
@@ -83,8 +89,13 @@ export const Config = Schema.object({
  * @returns Completion after native preparation and tool registration.
  */
 export async function apply(ctx: Context, config: Config, packageRoot: string): Promise<void> {
-  const createChannel: NativeChannelFactory = (owner, native) => createSharedNativeChannel(owner, native, { inputGap: config.inputGap, recentActivityWindowMs: 'off' })
-  const backend = { createChannel,
+  // Custom executables may implement only the original protocol 1 handshake.
+  const controlOverlay = config.helperPath === undefined
+  const createChannel: NativeChannelFactory = (owner, native) => createSharedNativeChannel(owner, native, {
+    inputGap: config.inputGap, recentActivityWindowMs: 'off',
+    ...(controlOverlay ? { controlOverlayIdleMs: config.controlOverlayIdleMs } : {}),
+  })
+  const backend = { createChannel, controlOverlay, viewport: config.helperPath === undefined, maxControlMatches: config.maxControlMatches,
     heldInputState: true,
     capabilities: CAPABILITIES,
     acceptsPidSelector: true, permissionParameters: createPermissionParameters(config.permissionPollIntervalMs) }

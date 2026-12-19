@@ -24,7 +24,7 @@ The runtime bundle registers the sign-in flow and provider directory entry. Succ
 
 `deviceName` labels the public-key approval request. `authTimeoutMs`, `pollIntervalMs`, and `requestTimeoutMs` bound approval and polling; cancellation or failure preserves any previous credential. Removing sign-in deletes FI's local credential. Revoke the corresponding device in your Ollama account to invalidate it remotely. No private key reaches browser state or inference bodies.
 
-Requests sign the method and timestamped request URI, using Ollama's SSH public-key encoding and Node's Ed25519 implementation. Only the fixed HTTPS cloud account, catalog, model-info, and chat-completions endpoints can be signed; redirects are rejected. Discovery reads `/api/tags`; preparation reads `/api/show` for context capacity and tool support. `defaultContextWindow` applies only when metadata omits capacity. `defaultMaxTokens` bounds generated output, and `streamIdleTimeoutMs` bounds stalled streams. Prepared calls retain one credential and configuration generation.
+Requests sign the method and timestamped request URI, using Ollama's SSH public-key encoding and Node's Ed25519 implementation. Only the fixed HTTPS cloud account, catalog, model-info, and chat-completions endpoints can be signed; redirects are rejected. Discovery reads `/api/tags`. Each request checks `/api/show` for context capacity, tool support and the `vision` capability. If model details omit capabilities and the catalog omits `vision`, fi checks a synthetic image. Models that pass or declare `vision` receive user and tool images from the durable attachment store. `defaultContextWindow` applies only when metadata omits capacity. `defaultMaxTokens` bounds generated output, and `streamIdleTimeoutMs` bounds stalled streams. Prepared calls retain one credential and configuration generation.
 
 ## Protocol sources
 
@@ -51,7 +51,7 @@ Ordered conversation replay uses existing pi-ai replay metadata. Device signatur
 
 ## Known Limitations and Deferred Work
 
-- Only text input is offered. Image input, native search, reasoning-effort overrides, and stop-sequence overrides are not exposed. Cloud availability and subscription limits remain Ollama-owned; successful sign-in or catalog discovery does not guarantee model access. Local credential removal does not remotely revoke the device. Live approval and inference require an Ollama account.
+- Native search, reasoning-effort overrides and stop-sequence overrides are unavailable. Cloud availability and subscription limits remain Ollama-owned; successful sign-in or catalog discovery does not guarantee model access. Local credential removal does not remotely revoke the device. Live approval and inference require an Ollama account.
 
 **Runtime invariant:** No companion is published. The credential store owns mutation; prepared calls capture their own immutable identity and model metadata without an independent registration mirror.
 

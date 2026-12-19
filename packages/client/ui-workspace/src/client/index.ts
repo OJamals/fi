@@ -46,6 +46,7 @@ import { UiWorkspaceService } from './navigation.ts'
 import { createWorkspaceViewStore } from './stores.ts'
 import { WorkspaceBrowser } from './rows/WorkspaceBrowser.tsx'
 import { ArchiveSessionMenuItem, ArchiveSessionRowButton, SessionArchiveConfirmDialog } from './session-actions/ArchiveSession.tsx'
+import { ChatSettingsDialog, ChatSettingsMenuItem, type ChatSettingsInjected } from './session-actions/ChatSettings.tsx'
 import { DeleteSessionDialog, DeleteSessionMenuItem, type DeleteInjected, type DeleteTarget } from './session-actions/DeleteSession.tsx'
 import { derive } from './session-actions/derived.ts'
 import { ForkSessionMenuItem } from './session-actions/ForkSession.tsx'
@@ -95,7 +96,7 @@ const NS = 'workspace'
  * declaration through `slots.inject()` instead of assuming order.
  */
 export const inject = [
-  'slots', 'sessions', 'workspaces', 'locale', 'remote', 'remote.directoryPicker', 'layout', 'shortcuts',
+  'slots', 'sessions', 'workspaces', 'locale', 'remote', 'remote.directoryPicker', 'remote.session', 'layout', 'shortcuts',
 ]
 
 /**
@@ -153,6 +154,17 @@ export function apply(ctx: Context): void {
   // writes through its own injected callback and the surface reads through
   // its bound hook.
   const renameRequest = derive(shortcutControls.state, state => state.renameTarget)
+  const settingsTarget = createSnapshotStore<SessionId | null>(null)
+  const settingsInjected = (): ChatSettingsInjected => ({
+    hooks: { settingsTarget },
+    dismiss: () => { settingsTarget.set(null) },
+    load: async (sessionId, signal) => {
+      const result = await ctx.remote.session.projections({ sessionId }, signal)
+      if (!result.ok) throw new Error(result.error.message)
+      return result.value?.values.modelSelection?.options ?? {}
+    },
+    save: (sessionId, options) => ctx.remote.session.setChatOptions({ sessionId, options }),
+  })
   const deletion = createSnapshotStore<DeleteTarget | null>(null)
   const deleteInjected = (): DeleteInjected => ({
     hooks: { deletion },
@@ -299,6 +311,10 @@ export function apply(ctx: Context): void {
   ctx.slots.inject('sidebar.workspaces.session.menu.item', function* () {
     yield ctx.slots.register({ name: 'sidebar.workspaces.session.menu.item', id: 'pin', order: 100, locale: NS, inject: pinInjected }, PinSessionMenuItem)
     yield ctx.slots.register({ name: 'sidebar.workspaces.session.menu.item', id: 'rename', order: 200, locale: NS, inject: renameInjected }, RenameSessionMenuItem)
+    yield ctx.slots.register({
+      name: 'sidebar.workspaces.session.menu.item', id: 'chat-settings', order: 250, locale: NS,
+      inject: () => ({ requestSettings: (id: SessionId) => { settingsTarget.set(id) } }),
+    }, ChatSettingsMenuItem)
     yield ctx.slots.register({ name: 'sidebar.workspaces.session.menu.item', id: 'fork', order: 300, locale: NS, inject: forkInjected }, ForkSessionMenuItem)
     yield ctx.slots.register({ name: 'sidebar.workspaces.session.menu.item', id: 'archive', order: 400, locale: NS, inject: archiveInjected }, ArchiveSessionMenuItem)
     yield ctx.slots.register({
@@ -319,6 +335,9 @@ export function apply(ctx: Context): void {
     yield ctx.slots.register({
       name: 'shell.overlay', id: 'workspace.session-archive', locale: NS, inject: archiveConfirmInjected,
     }, SessionArchiveConfirmDialog)
+    yield ctx.slots.register({
+      name: 'shell.overlay', id: 'workspace.chat-settings', locale: NS, inject: settingsInjected,
+    }, ChatSettingsDialog)
     yield ctx.slots.register({
       name: 'shell.overlay', id: 'workspace.session-delete', locale: NS, inject: deleteInjected,
     }, DeleteSessionDialog)

@@ -27,6 +27,10 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+需要判断图片能力时，调用 `ctx.llm.resolveImageInput(provider, model, signal)`。已准备路由的显式输入列表优先。如果缺少该列表，fi 会请所选模型识别小型 PNG 中五条随机色带的顺序。独立请求不含截图、聊天历史、系统提示词或工具，可能消耗配额。只有顺序匹配才启用图片。明确拒绝或返回 `NO_IMAGE` 时禁用图片。超时、限流或意外回答使支持情况保持未知，暂时阻止新图片。
+
+并发检查共用一次请求。LLM 插件将确定的结果缓存 24 小时（`imageProbeTtlMs`），结果不确定时等待一分钟再重试（`imageProbeRetryMs`）。请求默认限时 30 秒（`imageProbeTimeoutMs`），最多输出 512 个 token（`imageProbeMaxTokens`）。配置 `imageProbeCacheDirectory` 后，文件名取自提供方、模型和适配器账户及端点范围的摘要，文件只记录结果和时间戳。未提供范围的适配器仅使用内存。PNG 使用附件存储，检查不会产生聊天消息。
+
 支持图片输入的路由可以通过 `imageRequestPricing().target` 提供请求图片尺寸，使电脑操作的点击坐标与提供方收到的图片一致。
 
 `listModels` 描述目录驱动界面提供的模型。核心解析与流式调用仍可接受未列出的 ID。GUI 的模型选择与提交要求模型出现在目录中；供 GUI 使用的适配器必须实现 `listModels`，公布其可用模型。基类实现返回空列表，因此不向 GUI 提供模型。
@@ -94,7 +98,7 @@ const configure = (maxTokens: number): ConfigureCall =>
 
 ### 失败与恢复
 
-每个流都恰好以一个终止 `finish` 分片结束：失败为 `{ kind: 'error', failure }`，取消为 `{ kind: 'aborted', failure }`。失败携带稳定 code，如 `NO_ADAPTER`、`MISSING_CREDENTIAL`、`AUTH`、`RATE_LIMIT` 与 `CONTEXT_WINDOW_EXCEEDED`；消费方依据 code 路由，绝不解析消息文本。`QUOTA` 表示提供方中立的额度耗尽，`ACCOUNT_QUOTA` 专用于当前产品能够充值的第一方账号余额不足。点名未注册提供方的请求会以 `NO_ADAPTER` 失败，格式错误的凭据会以 `INVALID_CREDENTIAL` 失败，而不是表现为不透明的 fetch 错误。本服务从不自行重跑请求：重试是 `dsh-llm-retry` 在 agent 失败步骤扩展点上的职责。`INVALID_TOOL_ARGUMENTS` 表示已完成的调用参数无法解析为 JSON 对象。默认重试发生在工具执行之前。
+每个流都恰好以一个终止 `finish` 分片结束：失败为 `{ kind: 'error', failure }`，取消为 `{ kind: 'aborted', failure }`。失败携带稳定 code，如 `NO_ADAPTER`、`MISSING_CREDENTIAL`、`AUTH`、`RATE_LIMIT` 与 `CONTEXT_WINDOW_EXCEEDED`；消费方依据 code 路由，绝不解析消息文本。`QUOTA` 表示提供方中立的额度耗尽，`ACCOUNT_QUOTA` 专用于当前产品能够充值的第一方账号余额不足。点名未注册提供方的请求会以 `NO_ADAPTER` 失败，格式错误的凭据会以 `INVALID_CREDENTIAL` 失败，而不是表现为不透明的 fetch 错误。本服务从不自行重跑请求：重试是 `dsh-llm-retry` 在 agent 失败步骤扩展点上的职责。`INVALID_TOOL_ARGUMENTS` 表示已完成的调用参数无法解析为 JSON 对象。默认重试发生在工具执行之前。如果适配器抛出或返回 HTML 错误页，fi 会将页面替换为检查 API 基础 URL 和协议的提示，并保留错误代码、HTTP 状态、请求 ID 和重试延迟。
 
 -----
 
@@ -164,7 +168,7 @@ const configure = (maxTokens: number): ConfigureCall =>
 <a id="model-experience"></a>
 ## 模型体验
 
-没有直接影响，因为 LLM 服务不添加内容；适配器决定何时添加本包导出的共享图片描述符与逐图片占位符。
+没有直接影响，因为视觉检查独立于对话运行，聊天请求中的图片描述符和占位符由适配器添加。
 
 #### KV Cache 影响
 

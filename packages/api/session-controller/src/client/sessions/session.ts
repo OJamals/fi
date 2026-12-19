@@ -41,6 +41,16 @@ import {
   type ClientAssistantStreamResult,
 } from './assistant-stream.ts'
 
+/**
+ * A restored first prompt needs a visible row even before the first turn.
+ * @param projections - current Session projection store, if available.
+ * @returns whether the next-turn queue contains a non-empty user prompt.
+ */
+export function hasQueuedUserPrompt(projections: ProjectionValueStore | undefined): boolean {
+  const inbox = projections?.get('inbox') as InboxState | undefined
+  return inbox?.['next-turn'].some(message => message.source.kind === 'user' && message.content.length > 0) ?? false
+}
+
 function projectionsBaseline(value: SessionProjectionBaseline): ProjectionsBaseline {
   return {
     ...value,
@@ -195,6 +205,7 @@ export class Session implements SessionFace {
     this.snapshotCache = this.buildSnapshot()
     this.stopObservingInbox = this.projections.faceOf('inbox').subscribe(() => {
       this.observeSubmissionInbox()
+      if (this.blankBit) this.notifier.markDirty()
     })
   }
 
@@ -906,7 +917,7 @@ export class Session implements SessionFace {
       hasMore: this.hasMore,
       loadingOlder: this.loadingOlder,
       promptError: this.promptError,
-      blank: this.blankBit,
+      blank: this.blankBit && !hasQueuedUserPrompt(this.projections),
       lastAgentError: this.lastAgentError,
       promptAttempted: this.promptAttempted,
       awaitingFirstTurn: this.firstPromptPendingTurn,

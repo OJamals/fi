@@ -1,12 +1,15 @@
 - dialog "Settings":
-  - navigation:
+  - navigation "Settings":
     - text: Settings
     - button "General"
     - button "Models"
     - button "Built-in plugins"
+    - button "Hooks"
+    - button "MCP servers"
     - button "Agent presets"
   - button "Open configuration file"
   - button "Close"
+  - heading "Preferences" [level=2]
   - text: Permission Choose the default permission mode for new sessions
   - button "Workspace Write"
   - text: Language
@@ -20,9 +23,10 @@
   - button "Decrease font size"
   - text: px
   - button "More font settings"
+  - heading "Conversation" [level=2]
   - text: Work details Choose how much detail to show for tool calls
   - button "Detailed"
-  - text: When to Collapse Work Details Choose when to automatically collapse work details
+  - text: Collapse work details Choose when to automatically collapse work details
   - button "On completion"
   - text: Show coding view Shows trajectory and code diffs
   - switch "Show coding view"
@@ -33,6 +37,7 @@
   - button "Queue"
   - text: Performance & usage Choose how much performance and usage information to show
   - button "Detailed"
+  - heading "App & privacy" [level=2]
   - text: Upload Session Log when using the official model API Help improve DeepSeek models and products.
   - switch "Upload Session Log when using the official model API"
   - text: "Current version: {{version}}"

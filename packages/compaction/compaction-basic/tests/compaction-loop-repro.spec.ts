@@ -509,11 +509,52 @@ describe('context-overflow recovery across the real loop and compaction-basic', 
 
 describe('accepted model selection before step/start', () => {
   it.each([
+    { provider: 'other', model: 'shared' },
+    { provider: 'initial', model: 'new' },
+  ])('switches to $provider/$model without a context window and retains the conversation', async (destination) => {
+    const ctx = new Context()
+    try {
+      await mountAgentLoopTestDependencies(ctx)
+      await ctx.plugin(AgentLoop, { agents: [] })
+      await ctx.plugin(TokenMeter)
+      await ctx.plugin(BasicCompactionEngine)
+      const initial = { provider: 'initial', model: 'shared' }
+      const adapter = new class extends StepwiseToolAdapter {
+        override async resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
+          const info = { provider, id: model, name: model }
+          return provider === initial.provider && model === initial.model
+            ? { ...info, context: { contextWindow: 128_000 } }
+            : info
+        }
+      }(0)
+      ctx.llm.registerAdapter(['initial', 'other'], adapter)
+      const instance = await ctx.agentLoop.create(SessionId('unknown-window'), initial)
+      const selection: ModelSelectionRef = { current: initial, assembled: undefined }
+      installModelSelection(instance.ctx, selection)
+      for (const text of ['first', 'second', 'third']) {
+        instance.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }))
+        await instance.whenIdle()
+        selection.current = destination
+      }
+      expect(instance.inbox.nextTurn).toEqual([])
+      expect(instance.session.requestHeader()?.config).toMatchObject(destination)
+      const events = instance.session.snapshotEvents()
+      expect(events.filter(event => event.type === 'assistant/message')).toHaveLength(3)
+      expect(events.some(event => event.type === 'compaction/summary')).toBe(false)
+      expect(events.filter(event => event.type === 'request/context').at(-1)?.data).toEqual(destination)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+
+  it.each([
     { destination: 'small', requestOptions: undefined },
     { destination: 'small', requestOptions: {} },
     { destination: 'small', requestOptions: { maxTokens: 2_048 } },
     { destination: 'large', requestOptions: { maxTokens: 224_000 } },
     { destination: 'disconnected', requestOptions: undefined },
+    { destination: 'small', requestOptions: { maxTokens: 32_768 } },
   ])('checks $destination pressure for $requestOptions with the original prompt still recoverable', async ({ destination, requestOptions }) => {
     const ctx = new Context()
     try {
@@ -553,7 +594,7 @@ describe('accepted model selection before step/start', () => {
       const next = createUserMessage({ content: [{ type: 'text', text: 'next' }], source: { kind: 'user' } })
       agent.followup(next)
       await agent.whenIdle()
-      if (destination !== 'disconnected') {
+      if (destination !== 'disconnected' && requestOptions?.maxTokens !== 32_768) {
         expect(requests.slice(4).map(request => request.provider)).toEqual(['large', destination])
         expect(requests[4]?.purpose).toBe('compaction')
         expect(requests[5]?.maxTokens).toBe(requestOptions?.maxTokens ?? 8_192)

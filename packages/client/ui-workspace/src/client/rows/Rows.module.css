@@ -17,7 +17,8 @@
 }
 
 .sessionRow.selected {
-  background: var(--dsw-alias-interactive-bg-hover);
+  background: var(--dsw-specific-sidebar-nav-item-active);
+  font-weight: 500;
 }
 
 .searchResultRow {
@@ -103,6 +104,7 @@
 
 /* Compact one-line Workspace row after removing the session-count subtitle. */
 .projectRow {
+  font-weight: 500;
   height: 34px;
   align-items: center;
   box-sizing: border-box;
@@ -227,7 +229,7 @@
 
 .time {
   flex: none;
-  font-size: 10px;
+  font-size: 11px;
   line-height: 16px;
   color: var(--dsw-alias-label-tertiary);
 }

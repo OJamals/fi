@@ -1,0 +1,9 @@
+version: 1
+scenario: antigravity-rate-limit
+profile: headless
+composition: antigravity-rate-limit
+recording: authored
+header:
+  class: antigravity-rate-limit
+  pin: true
+  toolSchemasSource: text-turn

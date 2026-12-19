@@ -1,0 +1,66 @@
+[
+  {
+    "kind": "chunks",
+    "chunks": [
+      {
+        "type": "block-start",
+        "index": 0,
+        "blockType": "tool-call"
+      },
+      {
+        "type": "block-end",
+        "index": 0,
+        "block": {
+          "type": "tool-call",
+          "id": "cua-0",
+          "name": "run_code",
+          "arguments": "{\"code\":\"const opened=await tools.cua({method:\\\"getApp\\\",params:{selector:\\\"History\\\"},observe:\\\"viewport\\\"})\\nconst {appHandle}=opened.result\\nconst {windowId}=opened.observation\\nreturn await tools.cua({method:\\\"scroll\\\",params:{appHandle,windowId,direction:\\\"up\\\",lines:8,relative:true,x:750,y:500},observe:\\\"viewport\\\"})\",\"description\":\"Scroll up in the message pane and check the newly visible text\"}"
+        }
+      },
+      {
+        "type": "usage",
+        "usage": {
+          "inputTokens": 3,
+          "outputTokens": 3
+        }
+      },
+      {
+        "type": "finish",
+        "reason": {
+          "kind": "tool-calls"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "chunks",
+    "chunks": [
+      {
+        "type": "block-start",
+        "index": 0,
+        "blockType": "text"
+      },
+      {
+        "type": "block-end",
+        "index": 0,
+        "block": {
+          "type": "text",
+          "text": "The first message says “Meet at noon.”"
+        }
+      },
+      {
+        "type": "usage",
+        "usage": {
+          "inputTokens": 3,
+          "outputTokens": 3
+        }
+      },
+      {
+        "type": "finish",
+        "reason": {
+          "kind": "stop"
+        }
+      }
+    ]
+  }
+]

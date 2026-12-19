@@ -2,8 +2,8 @@
 import { expect, it } from 'vitest'
 import { catalogModelInfo } from '../src/model-info.ts'
 
-it('advertises a minimal model declaration as text input with its ID as the label', () => {
+it('keeps the ID label and leaves undeclared inputs unknown', () => {
   expect(catalogModelInfo('deepseek-official', { id: 'embedded-model' })).toEqual({
-    provider: 'deepseek-official', id: 'embedded-model', name: 'embedded-model', inputModalities: ['text'],
+    provider: 'deepseek-official', id: 'embedded-model', name: 'embedded-model',
   })
 })

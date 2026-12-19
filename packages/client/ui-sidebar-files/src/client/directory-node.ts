@@ -95,7 +95,7 @@ export class DirectoryNode {
     for (const child of this.children.values()) child.setAutomatic(enabled)
   }
 
-  /** Queue a reread, coalescing with active work. @returns completion of the active read and its coalesced rereads. */
+  /** Coalesce changes during a read even if that read fails. @returns completion of the read and its queued rereads. */
   refresh(): Promise<void> {
     this.dirty = true
     this.reading ??= this.read()
@@ -122,11 +122,10 @@ export class DirectoryNode {
         if (!this.initialized || this.automatic) void this.refresh()
       }
     } catch (error) {
-      if (!this.signal.aborted) {
-        if (!this.initialized) await this.refresh()
-        if (!(typeof error === 'object' && error !== null && 'code' in error && error.code === 'workspace-file/watch-unsupported')) {
-          this.failed(this.path, error)
-        }
+      if (!this.initialized && !this.signal.aborted) await this.refresh()
+      if (this.signal.aborted) return
+      if (!(typeof error === 'object' && error !== null && 'code' in error && error.code === 'workspace-file/watch-unsupported')) {
+        this.failed(this.path, error)
       }
     }
   }
@@ -137,13 +136,19 @@ export class DirectoryNode {
       do {
         this.dirty = false
         const level = await this.load(this.path, this.signal)
-        if (this.signal.aborted || level === undefined) return
+        if (this.signal.aborted) return
+        if (level === undefined) continue
         this.initialized = true
         const directories = new Set(level.entries.filter(entry => entry.type === 'directory')
           .map(entry => `${this.path.replace(/[/\\]+$/, '')}/${entry.name}`))
-        for (const path of this.children.keys()) {
-          if (!directories.has(path)) await this.collapse(path)
+        // Abort all removed subtrees before awaiting any watch teardown.
+        const closing: Promise<void>[] = []
+        for (const [path, child] of this.children) {
+          if (directories.has(path)) continue
+          this.children.delete(path)
+          closing.push(child.close())
         }
+        if (closing.length > 0) await Promise.all(closing)
         for (const path of directories) {
           if (this.restore.includes(path)) this.expand(path, this.restore)
         }

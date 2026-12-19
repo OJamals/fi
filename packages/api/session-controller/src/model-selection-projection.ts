@@ -13,6 +13,8 @@ import type {
 /** Validate chat overrides for both the Remote command and the stored projection. */
 export const chatOptionsSchema = z.strictObject({
   instructions: z.string().trim().min(1).max(16384).optional(),
+  outputFormat: z.enum(['text', 'markdown', 'json', 'csv']).optional(),
+  detail: z.enum(['concise', 'detailed']).optional(),
   temperature: z.number().min(0).max(2).optional(),
   maxTokens: z.number().int().positive().max(2147483647).optional(),
 })

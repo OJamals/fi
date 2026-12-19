@@ -25,6 +25,8 @@ kind: "package-bundle"
 <a id="use-this-package"></a>
 ## 使用本包
 
+[LLM 服务](../../llm/llm/README.zh.md)将已确认的图片能力保存在 `$DSH_HOME/image-probes` 中，重启后可复用。
+
 直接启动该 profile，或从 Python SDK 选择它。提供显式 `FI_HOME`、使用一次性 workspace，并通过 `DEEPSEEK_API_KEY` 提供模型凭据。
 
 ```sh

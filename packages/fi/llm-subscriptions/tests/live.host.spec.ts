@@ -172,7 +172,7 @@ function redPng(): Buffer {
   ])
 }
 
-it.skipIf(!directory).each(['copilot', 'cursor', 'kiro'] as const)('live %s image round trip', async (provider) => {
+it.skipIf(!directory).each(['copilot', 'cursor', 'kiro', 'cline'] as const)('live %s image round trip', async (provider) => {
   const grant = await account(provider)
   const vision = (await catalogModels(grant, config)).filter(model => model.vision).map(model => model.id)
   const model = vision.find(id => /gpt-4\.1|sonnet|composer|flash/.test(id)) ?? vision[0]

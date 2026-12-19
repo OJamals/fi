@@ -76,7 +76,7 @@ const sse = (...events: unknown[]) => new Response(`${events.map(event => `data:
 const chat = (content: string) => sse({ choices: [{ index: 0, delta: { content }, finish_reason: null }] }, { choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })
 const copilotModels = { data: [
   { id: 'gpt-4.1', capabilities: { type: 'chat', supports: { vision: true } } },
-  { id: 'o3', capabilities: { type: 'chat', supports: {} } },
+  { id: 'o3', capabilities: { type: 'chat', supports: { vision: false } } },
   { id: 'gpt-4.1', capabilities: { type: 'chat' } },
   { id: 'unstated', capabilities: { type: 'chat' } },
 ] }
@@ -205,21 +205,93 @@ it('reads image support from the Copilot and Kiro catalogs', async () => {
   ])
   // An unexpected capability value on one row reads as unstated or unsupported instead of failing the catalog.
   script(() => Response.json({ data: [{ id: 'odd', capabilities: { type: 'chat', supports: null } }, { id: 'flag', capabilities: { type: 'chat', supports: { vision: 'yes' } } }] }))
-  expect(await catalogModels(grantOf('copilot'), options)).toEqual([{ id: 'odd' }, { id: 'flag', vision: false }])
+  expect(await catalogModels(grantOf('copilot'), options)).toEqual([{ id: 'odd' }, { id: 'flag' }])
 })
 
 it('advertises image input per model and leaves catalog-dependent routes unknown without a catalog', async () => {
   script(() => Response.json(copilotModels))
   const copilot = adapterFor(grantOf('copilot'))
   expect((await copilot.discoverModels('copilot')).map(model => [model.id, model.inputModalities]))
-    .toEqual([['gpt-4.1', ['text', 'image']], ['o3', ['text']], ['unstated', ['text', 'image']]])
+    .toEqual([['gpt-4.1', ['text', 'image']], ['o3', ['text']], ['unstated', undefined]])
   expect((await copilot.prepareCall('copilot', 'gpt-4.1')).model.inputModalities).toEqual(['text', 'image'])
   expect((await copilot.prepareCall('copilot', 'o3')).model.inputModalities).toEqual(['text'])
-  expect((await copilot.prepareCall('copilot', 'unstated')).model.inputModalities).toEqual(['text', 'image'])
+  expect((await copilot.prepareCall('copilot', 'unstated')).model.inputModalities).toBeUndefined()
   expect((await copilot.resolveModel('copilot', 'gpt-4.1')).inputModalities).toBeUndefined()
   expect((await copilot.resolveModel('kiro', 'auto')).inputModalities).toBeUndefined()
-  expect((await copilot.resolveModel('cursor', 'composer')).inputModalities).toEqual(['text', 'image'])
-  expect((await copilot.resolveModel('cline', 'cline-free/a')).inputModalities).toEqual(['text'])
+  expect((await copilot.resolveModel('cursor', 'composer')).inputModalities).toBeUndefined()
+  expect((await copilot.resolveModel('cline', 'cline-free/a')).inputModalities).toBeUndefined()
+})
+
+it('matches Cline Pass and Free routes to unambiguous image inputs and sends the PNG with the original route id', async () => {
+  const model = 'cline-pass/deepseek-v4.1-flash-1214'
+  const rows = ['deepseek-v4.1-flash-1214', 'deepseek-v4-pro', 'ambiguous', 'missing', 'malformed']
+  const seen = script((request) => {
+    if (request.url.endsWith('recommended-models')) return Response.json({
+      free: [{ id: 'cline-free/exact' }], clinePass: rows.map(id => ({ id: 'cline-pass/' + id })),
+    })
+    if (request.url.endsWith('/models')) return Response.json({ data: [
+      { id: 'deepseek/deepseek-v4.1-flash-1214', architecture: { input_modalities: ['text', 'image'] } },
+      { id: 'deepseek/deepseek-v4-pro', architecture: { input_modalities: ['text'] } },
+      { id: 'one/ambiguous', architecture: { input_modalities: ['text', 'image'] } },
+      { id: 'two/ambiguous', architecture: { input_modalities: ['text'] } },
+      { id: 'one/malformed', architecture: { input_modalities: 'image' } },
+      { id: 'cline-free/exact', architecture: { input_modalities: ['text', 'image'] } },
+      { id: 'other/exact', architecture: { input_modalities: ['text'] } },
+    ] })
+    return chat('SEEN')
+  })
+  const adapter = adapterFor(grantOf('cline'), access(store()))
+  const listed = await adapter.listModels('cline')
+  expect(listed.filter(row => row.inputModalities?.includes('image')).map(row => row.id)).toEqual(['cline-free/exact', model])
+  const prepared = await adapter.prepareCall('cline', model)
+  expect(prepared.model.inputModalities).toEqual(['text', 'image'])
+  const chunks = await collect(prepared.stream({ provider: 'cline', model, messages: imageMessages }))
+  expect(chunks).toContainEqual(expect.objectContaining({ type: 'text-delta', text: 'SEEN' }))
+  const completion = seen.find(request => request.url.endsWith('/chat/completions'))
+  const body: unknown = await completion?.json()
+  expect(body).toMatchObject({ model })
+  expect(JSON.stringify(body)).toContain(`data:image/png;base64,${PIXEL}`)
+  expect(seen.find(request => request.url.endsWith('/models'))?.headers.has('authorization')).toBe(false)
+  await expect(collect(adapter.stream({ provider: 'cline', model: 'cline-pass/deepseek-v4-pro', messages: imageMessages })))
+    .rejects.toMatchObject({ code: 'UNSUPPORTED_CONTENT' })
+  expect(seen.filter(request => request.url.endsWith('/chat/completions'))).toHaveLength(1)
+})
+
+it('refreshes public Cline inputs on expiry and checks account declarations on every preparation', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  onTestFinished(() => { vi.useRealTimers() })
+  const model = 'cline-pass/new-model-2027'
+  let announced: boolean | undefined
+  let requests = 0
+  script((request) => {
+    if (request.url.endsWith('recommended-models')) return Response.json({ free: [], clinePass: [{ id: model, supportsImages: announced }] })
+    const input = ++requests === 1 ? ['text', 'image'] : ['text']
+    return Response.json({ data: [{ id: 'vendor/new-model-2027', architecture: { input_modalities: input } }] },
+      { headers: { 'cache-control': requests === 1 ? 'public, max-age=30' : 'no-store' } })
+  })
+  const adapter = adapterFor(grantOf('cline'))
+  const inputs = async () => (await adapter.prepareCall('cline', model)).model.inputModalities
+  expect(await inputs()).toEqual(['text', 'image'])
+  announced = false
+  expect(await inputs()).toEqual(['text'])
+  expect(requests).toBe(1)
+  announced = undefined
+  vi.setSystemTime(Date.now() + 31_000)
+  expect(await inputs()).toEqual(['text'])
+  expect(requests).toBe(2)
+  announced = true
+  expect(await inputs()).toEqual(['text', 'image'])
+})
+
+it('keeps Cline text calls available when its public image metadata cannot be read', async () => {
+  const model = 'cline-free/text'
+  script(request => request.url.endsWith('/models') ? new Response(null, { status: 503 })
+    : request.url.endsWith('recommended-models') ? Response.json({ free: [{ id: model }], clinePass: [] }) : chat('ok'))
+  const adapter = adapterFor(grantOf('cline'))
+  expect((await adapter.prepareCall('cline', model)).model.inputModalities).toBeUndefined()
+  await expect(collect(adapter.stream({ provider: 'cline', model, messages: imageMessages }))).rejects.toThrow('could not be verified')
+  expect(await collect(adapter.stream({ provider: 'cline', model, messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] })))
+    .toContainEqual(expect.objectContaining({ type: 'text-delta', text: 'ok' }))
 })
 
 it('streams a Copilot image with its handle text and refuses images the route cannot carry', async () => {
@@ -233,7 +305,7 @@ it('streams a Copilot image with its handle text and refuses images the route ca
   expect(body).toContain(`data:image/png;base64,${PIXEL}`)
   expect(body).toContain('/sandbox/pixel.png')
   const run = (adapter: SubscriptionAdapter, model: string) => collect(adapter.stream({ provider: 'copilot', model, messages: imageMessages }))
-  expect(await run(adapterFor(grant, access(store())), 'unstated')).toContainEqual(expect.objectContaining({ type: 'text-delta', text: 'SEEN' }))
+  await expect(run(adapterFor(grant, access(store())), 'unstated')).rejects.toThrow('could not be verified')
   await expect(run(adapterFor(grant, access(store())), 'o3')).rejects.toMatchObject({ code: 'UNSUPPORTED_CONTENT', message: 'Subscription model "o3" does not accept image input' })
   await expect(run(adapterFor(grant), 'gpt-4.1')).rejects.toMatchObject({ code: 'UNSUPPORTED_CONTENT', message: 'Subscription image input requires the durable attachment service' })
   await expect(run(adapterFor(grant, access(undefined)), 'gpt-4.1')).rejects.toMatchObject({ code: 'UNSUPPORTED_CONTENT' })
@@ -247,7 +319,9 @@ it('replaces only unsupported request images with text', () => {
     { role: 'user' as const, content: [{ type: 'text' as const, text: 'a' }, image('image/HEIC'), image('image/png')], timestamp: 0 },
     { role: 'toolResult' as const, toolCallId: 'call_1', toolName: 'shot', isError: false, content: [image('image/heic')], timestamp: 0 },
   ] }
-  expect(omitUnsupportedImages('cline', context as never)).toBe(context)
+  expect(omitUnsupportedImages('cline', context as never).messages[2]?.content).toEqual([
+    { type: 'text', text: '[image omitted: image/heic is not supported by Cline]' },
+  ])
   expect(omitUnsupportedImages('cursor', context as never).messages.map(message => message.content)).toEqual([
     'plain',
     [{ type: 'text', text: 'a' }, { type: 'text', text: '[image omitted: image/HEIC is not supported by Cursor]' }, image('image/png')],
@@ -313,7 +387,9 @@ it('replays a Cursor tool result with images on a new Run, closes the abandoned 
   const call = assistant.content.find(block => block.type === 'tool-call')
   if (call?.type !== 'tool-call') throw new Error('Cursor returned no tool call')
   const result = createToolResultMessage({ callId: call.id, isError: false, content: [{ type: 'image', attachment: ref }] })
-  const second = await collect(adapter.stream({ provider: 'cursor', model: 'default', messages: [...go, assistant, result], tools, maxTokens: 256 }))
+  const prepared = await adapter.prepareCall('cursor', 'default')
+  if (!prepared.streamWithImages) throw new Error('Expected an image transport for the undeclared model')
+  const second = await collect(prepared.streamWithImages({ provider: 'cursor', model: 'default', messages: [...go, assistant, result], tools, maxTokens: 256 }))
   expect(second).toContainEqual(expect.objectContaining({ type: 'text-delta', text: 'SEEN' }))
   expect(h.runs()).toBe(2)
   const user = nested(nested(nested(nested(decodeProto((runs[1] as Buffer).subarray(5)), 1), 2), 1), 1)
@@ -321,6 +397,6 @@ it('replays a Cursor tool result with images on a new Run, closes the abandoned 
   expect(nested(user, 3).get(1)).toHaveLength(1)
   await vi.waitFor(() => { expect(h.open()).toBe(0) })
   const eleven: GenerateOptions['messages'] = [{ role: 'user', content: Array.from({ length: 11 }, () => ({ type: 'image' as const, attachment: ref })) }]
-  await expect(collect(adapter.stream({ provider: 'cursor', model: 'default', messages: eleven, maxTokens: 256 })))
+  await expect(collect(prepared.streamWithImages({ provider: 'cursor', model: 'default', messages: eleven, maxTokens: 256 })))
     .rejects.toMatchObject({ code: 'IMAGE_OFFLOAD_REQUIRED', failure: { offloadImages: 1 } })
 })

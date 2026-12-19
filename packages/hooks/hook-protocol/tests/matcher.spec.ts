@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { matcherDiagnostic, matchesMatcher } from '@deepseek-ai/dsh-hook-protocol'
+import { matcherDiagnostic, matchesMatcher, matchHookTool } from '@deepseek-ai/dsh-hook-protocol'
 
 describe('matchesMatcher — match-all sentinels (both dialects)', () => {
   for (const mode of ['claude-code', 'codex'] as const) {
@@ -70,5 +70,18 @@ describe('matcherDiagnostic — parse-time diagnostics', () => {
   it('returns a stable diagnostic for invalid regexes in either dialect', () => {
     expect(matcherDiagnostic('(', 'claude-code')).toBe('invalid claude-code regex matcher "("')
     expect(matcherDiagnostic('[', 'codex')).toBe('invalid codex regex matcher "["')
+  })
+})
+
+describe('managed tool names', () => {
+  it.each(['claude-code', 'codex'] as const)('matches native IDs and plugin tool names once in %s', (mode) => {
+    expect(matchHookTool('^Bash$', 'bash', mode)).toBe('Bash')
+    expect(matchHookTool('^bash$', 'bash', mode)).toBe('bash')
+    expect(matchHookTool('Read|Write', 'read', mode)).toBe('Read')
+    expect(matchHookTool('Edit|Write', 'apply_patch', mode)).toBe('apply_patch')
+    expect(matchHookTool('^Write$', 'apply_patch', mode)).toBe('apply_patch')
+    expect(matchHookTool('Read', 'apply_patch', mode)).toBeUndefined()
+    expect(matchHookTool('^Read$', 'write', mode)).toBeUndefined()
+    expect(matchHookTool(undefined, 'mcp__demo__test', mode)).toBe('mcp__demo__test')
   })
 })

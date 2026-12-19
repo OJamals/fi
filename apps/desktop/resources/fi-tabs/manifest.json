@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "fi for Chrome",
-  "version": "2.0.0",
+  "version": "2.4.1",
   "description": "__MSG_description__",
   "default_locale": "en",
   "minimum_chrome_version": "116",
@@ -9,7 +9,6 @@
     "tabGroups",
     "storage",
     "sidePanel",
-    "activeTab",
     "scripting",
     "tabs"
   ],
@@ -21,6 +20,11 @@
     "service_worker": "worker.js"
   },
   "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+F"
+      }
+    },
     "new-fi-tab": {
       "suggested_key": {
         "default": "Ctrl+Shift+Y"
@@ -37,10 +41,7 @@
   "icons": {
     "128": "fi.png"
   },
-  "side_panel": {
-    "default_path": "popup.html"
-  },
-  "optional_host_permissions": [
+  "host_permissions": [
     "https://*/*",
     "http://*/*"
   ],

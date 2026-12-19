@@ -5,10 +5,9 @@
  * statically at module scope, so the row cannot mount without it.
  *
  * Every symbol `llm-pi-ai` imports by name is present: a missing CommonJS symbol
- * would surface as `undefined` at call time instead of a link error. The three catalog readers
- * return empty collections rather than throwing — the row reads them while it
- * activates, and "this deployment ships no pi-ai provider" is the truth here.
- * Everything on a request path is loud.
+ * would surface as `undefined` at call time instead of a link error. The preview
+ * lists provider names with an empty model catalog. Authentication, provider
+ * changes and inference require a Node Host.
  */
 import { notImplementedFail } from '../notImplementedFail.ts'
 
@@ -17,8 +16,22 @@ const MODULE = '@earendil-works/pi-ai'
 /** Provider factory (unavailable). */
 export const createProvider = notImplementedFail(MODULE, 'createProvider')
 
-/** Model-list factory (unavailable). */
-export const createModels = notImplementedFail(MODULE, 'createModels')
+const previewCatalog = Object.freeze({
+  getModels: getBuiltinModels,
+  getModel: (): unknown => undefined,
+  getProvider: (): unknown => undefined,
+  setProvider: notImplementedFail(MODULE, 'setProvider'),
+  getAuth: notImplementedFail(MODULE, 'getAuth'),
+  streamSimple: notImplementedFail(MODULE, 'streamSimple'),
+})
+
+/**
+ * Let the session picker refresh the worker's empty catalog at startup.
+ * @returns Read-only catalog methods and explicit refusals for Node operations.
+ */
+export function createModels(): typeof previewCatalog {
+  return previewCatalog
+}
 
 /** Thinking-level catalog (unavailable). */
 export const getSupportedThinkingLevels = notImplementedFail(MODULE, 'getSupportedThinkingLevels')

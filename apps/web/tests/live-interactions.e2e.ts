@@ -100,6 +100,7 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
       await writeFile(overridePath, JSON.stringify(buildOverride(sidecarDir)))
     }
     scaffold = await launchWebScaffold({
+      extraOverlayPath: fileURLToPath(new URL('./pin-browse-picker.overlay.yml', import.meta.url)),
       replayFixture: FIXTURE,
       // Throughput snapshots need a nonzero interval between replayed chunks.
       paceMs: 1,
@@ -241,27 +242,33 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
     expect(tripwire.warnings).toEqual([])
   }, 120_000)
 
-  it.skipIf(MODE === 'record').each(['QUOTA', 'ACCOUNT_QUOTA'])(
-    'retains a %s failure after its Web notice expires and history reloads', async (code) => {
+  it.skipIf(MODE === 'record').each([
+    { name: 'quota', code: 'QUOTA', message: 'Provider quota exhausted', copy: 'Request quota exhausted.' },
+    { name: 'account_quota', code: 'ACCOUNT_QUOTA', message: 'Provider quota exhausted', copy: 'Request quota exhausted.' },
+    { name: 'free-limit', code: 'QUOTA', message: '429: {"type":"FreeUsageLimitError","message":"private diagnostics"}',
+      copy: 'Free model usage limit reached. You can choose a model included in your subscription.' },
+  ])(
+    'retains a $name failure after its Web notice expires and history reloads', async ({ name, code, message, copy }) => {
       await launch(() => ({
-        patches: [{ at: 0, entry: { kind: 'throw', chunks: [], message: 'Provider quota exhausted', code } }],
+        patches: [{ at: 0, entry: { kind: 'throw', chunks: [], message, code } }],
       }))
       onTestFailed(() => saveFailureShot(page, `web-e2e-quota-${code}`))
       const { settled } = await sendPrompt()
       await settled
-      const notice = page.getByRole('alert').filter({ hasText: 'Request quota exhausted.' })
+      const notice = page.getByRole('alert').filter({ hasText: copy })
       await notice.waitFor({ timeout: 10_000 })
       expect(await page.getByRole('dialog').count()).toBe(0)
       const failure = page.getByRole('status').filter({ hasText: code })
       await failure.waitFor({ timeout: 10_000 })
-      expect(await failure.textContent()).toContain('Request quota exhausted.')
+      expect(await failure.textContent()).toContain(copy)
       await notice.waitFor({ state: 'hidden', timeout: 10_000 })
       expect(await failure.isVisible()).toBe(true)
-      const expected = fileURLToPath(new URL(`./expected/quota-notice/${code.toLowerCase()}.expected.md`, import.meta.url))
+      const expected = fileURLToPath(new URL(`./expected/quota-notice/${name}.expected.md`, import.meta.url))
       await compareOrRefreshGolden(expected, await failure.ariaSnapshot(), MODE)
 
       await page.reload({ waitUntil: 'load' })
       await failure.waitFor({ timeout: 15_000 })
+      expect(await failure.textContent()).toContain(copy)
       expect(await notice.count()).toBe(0)
       expect(tripwire.pageErrors).toEqual([])
     }, 120_000,

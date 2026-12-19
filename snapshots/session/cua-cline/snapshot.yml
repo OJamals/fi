@@ -1,0 +1,9 @@
+version: 1
+scenario: cua-cline
+profile: headless
+composition: cua-cline
+recording: authored
+header:
+  class: cua-cline
+  pin: true
+  toolSchemasSource: cua-antigravity

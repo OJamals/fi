@@ -653,3 +653,119 @@ describe('global integration settings', () => {
     expect((await service.integrations({ action: 'list' })).revision).toBe(0)
   })
 })
+
+it('installs a catalog plugin without executing its servers and keeps the rest of the plugin after removing one', async () => {
+  const { service, home } = await fixture()
+  const { create } = await import('tar')
+  const source = join(home, 'repo-HEAD', 'plugins', 'notes')
+  await mkdir(join(source, '.codex-plugin'), { recursive: true })
+  await mkdir(join(source, 'skills', 'notes'), { recursive: true })
+  await writeFile(join(source, '.codex-plugin', 'plugin.json'), JSON.stringify({ name: 'notes', apps: './.app.json' }))
+  await writeFile(join(source, '.app.json'), '{}')
+  await writeFile(join(source, 'skills', 'notes', 'SKILL.md'), '---\nname: notes\ndescription: Read notes.\n---\nRead a note.')
+  await writeFile(join(source, '.mcp.json'), JSON.stringify({ mcpServers: {
+    notes: { type: 'http', url: 'https://notes.example/mcp?client=private-client', oauth_resource: 'https://notes.example/mcp?client=private-client' },
+  } }))
+  const file = join(home, 'fixture.tgz')
+  await create({ cwd: home, gzip: true, file }, ['repo-HEAD'])
+  const archive = await readFile(file)
+  const network = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+    const address = url instanceof Request ? url.url : url.toString()
+    if (address.includes('codeload.github.com')) return new Response(new Uint8Array(archive))
+    if (address.includes('.claude-plugin')) return new Response(null, { status: 404 })
+    return Response.json({ plugins: [
+      { name: 'notes', source: { source: 'local', path: './plugins/notes' } },
+      { name: 'bad', source: '../other' }, { name: 'remote', source: { source: 'url', url: 'https://example.invalid' } },
+    ] })
+  })
+  try {
+    const baseline = await service.integrations({ action: 'list' })
+    expect(baseline.repositories?.map(item => item.origin)).toEqual(['claude', 'codex'])
+    const repo = 'team/catalog'
+    const add = { action: 'repository', operation: 'add', repo, revision: 0 } as const
+    await expect(service.integrations({ ...add, repo: 'http://localhost/x' })).rejects.toThrow('owner/name')
+    expect(network).not.toHaveBeenCalled()
+    const added = await service.integrations({ ...add, repo: 'https://github.com/Team/Catalog.git' })
+    expect(added.repositories?.at(-1)?.plugins).toEqual([{ name: 'notes', path: 'plugins/notes' }])
+    const installed = await service.integrations({ action: 'install', repo, name: 'notes', revision: 1 })
+    expect(installed.plugins[0]?.items.map(item => [item.kind, item.enabled])).toEqual([['skill', true], ['mcp', false]])
+    expect(installed.servers[0]?.oauth).toBe('available')
+    expect(JSON.stringify(installed)).not.toContain('private-client')
+    expect(await service.integrations({ action: 'list' })).toEqual(installed)
+    const serverName = installed.servers[0]!.server.serverName
+    const changed = await service.integrations({ action: 'server', revision: 2, change: { action: 'tool', serverName, tool: 'admin.reset', enabled: false } })
+    expect(changed.servers[0]?.server.disabledTools).toEqual(['admin.reset'])
+    const enabled = await service.integrations({ action: 'server', revision: 3, change: { action: 'toggle', serverName, enabled: true } })
+    expect(enabled.plugins[0]?.items[1]?.enabled).toBe(true)
+    const removed = await service.integrations({ action: 'server', revision: 4, change: { action: 'delete', serverName } })
+    expect(removed.servers).toEqual([])
+    expect(removed.plugins[0]?.items.map(item => item.kind)).toEqual(['skill'])
+    const final = await service.integrations({ ...add, operation: 'remove', revision: 5 })
+    expect(final.repositories).toEqual(baseline.repositories)
+    expect(await service.integrations({ action: 'list' })).toEqual(final)
+  } finally {
+    network.mockRestore()
+  }
+})
+
+it('detects OAuth, exchanges a matching callback and forgets the private bearer token on disconnect', async () => {
+  const { service, home } = await fixture()
+  let origin = ''
+  let endpoint = ''
+  let verifier = ''
+  const auth = createServer((req, res) => {
+    res.setHeader('content-type', 'application/json')
+    if (req.url === '/mcp') {
+      res.writeHead(401, { 'WWW-Authenticate': 'Bearer resource_metadata="' + origin + '/.well-known/oauth-protected-resource/mcp"' }).end('{}')
+    } else if (req.url?.startsWith('/.well-known/oauth-protected-resource')) {
+      res.end(JSON.stringify({ resource: endpoint, authorization_servers: [origin] }))
+    } else if (req.url?.startsWith('/.well-known/oauth-authorization-server')) {
+      res.end(JSON.stringify({
+        issuer: origin, authorization_endpoint: origin + '/authorize', token_endpoint: origin + '/token',
+        response_types_supported: ['code'], code_challenge_methods_supported: ['S256'],
+        grant_types_supported: ['authorization_code'], token_endpoint_auth_methods_supported: ['none'],
+      }))
+    } else if (req.url === '/token') {
+      let body = ''
+      req.setEncoding('utf8')
+      req.on('data', (chunk: string) => { body += chunk })
+      req.on('end', () => {
+        verifier = new URLSearchParams(body).get('code_verifier') ?? ''
+        res.end(JSON.stringify({ access_token: 'fixture-private-token', token_type: 'Bearer' }))
+      })
+    } else res.writeHead(404).end('{}')
+  })
+  await new Promise<void>((resolve) => { auth.listen(0, '127.0.0.1', resolve) })
+  try {
+    const address = auth.address()
+    if (!address || typeof address === 'string') throw new Error('no address')
+    origin = 'http://127.0.0.1:' + String(address.port)
+    endpoint = origin + '/mcp'
+    const serverName = 'notes'
+    const server = { serverName, url: endpoint, toolLoading: 'eager', transport: 'streamable-http', toolCallTimeoutMs: 1000 } as const
+    await service.integrations({ action: 'server', revision: 0, change: { action: 'save', replace: false, server } })
+    const tested = await service.integrations({ action: 'test', revision: 1, serverName })
+    expect(tested.test?.oauth).toBe(true)
+    const login = await service.integrations({ action: 'authorize', clientId: 'fixture', revision: 1, serverName })
+    const link = new URL(login.authorizationUrl!)
+    expect(link.searchParams.get('code_challenge_method')).toBe('S256')
+    const callback = new URL(link.searchParams.get('redirect_uri')!)
+    callback.searchParams.set('code', 'test-code')
+    expect((await fetch(callback)).status).toBe(400)
+    callback.searchParams.set('state', link.searchParams.get('state')!)
+    callback.searchParams.set('iss', origin)
+    expect((await fetch(callback)).status).toBe(200)
+    const connected = await service.integrations({ action: 'finish', revision: 1, serverName })
+    expect(verifier.length).toBeGreaterThan(40)
+    expect(connected.servers[0]?.oauth).toBe('connected')
+    expect(JSON.stringify(connected)).not.toContain('fixture-private-token')
+    const path = join(home, 'plugin-compat.json')
+    expect(await readFile(path, 'utf8')).toContain('Bearer fixture-private-token')
+    const disconnected = await service.integrations({ action: 'server', revision: 2, change: { action: 'disconnect', serverName } })
+    expect(disconnected.servers[0]?.oauth).toBe('available')
+    expect(await readFile(path, 'utf8')).not.toContain('fixture-private-token')
+  } finally {
+    auth.closeAllConnections()
+    await new Promise<void>((resolve) => { auth.close(() => { resolve() }) })
+  }
+})

@@ -25,6 +25,8 @@ Use `fi-cli --profile sdk-minimal` when an SDK client needs a small, explicit co
 <a id="use-this-package"></a>
 ## Use this package
 
+The [LLM service](../../llm/llm/README.md) stores verified image capabilities in `$DSH_HOME/image-probes` for reuse after restart.
+
 Launch the profile directly or select it from the Python SDK. Supply an explicit `FI_HOME`, use a disposable workspace, and provide the model credential through `DEEPSEEK_API_KEY`.
 
 ```sh

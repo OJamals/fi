@@ -3,7 +3,7 @@ import { Context, Service } from '@deepseek-ai/cordis'
 import type { Volatile } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import type {} from '@deepseek-ai/dsh-settings'
-import type { AdapterRegistrationHandle } from '@deepseek-ai/dsh-llm'
+import { resolveImageAttachmentAccess, type AdapterRegistrationHandle } from '@deepseek-ai/dsh-llm'
 import z from '@deepseek-ai/schemastery'
 import { OllamaAdapter } from './adapter.ts'
 import type { OllamaProfile } from './adapter.ts'
@@ -47,7 +47,19 @@ export default class OllamaService extends Service {
     registerOllamaFlow(this.ctx, options)
     this.ctx.inject(['settings'], (child) => { child.effect(() => child.settings.configure({ auto: false }, this.ctx.fiber)) })
     const settingsNs = this.ctx.fiber.entry?.options.id ?? 'fi-ollama'
-    const adapter = new OllamaAdapter(options, signal => resolveOllamaGrant(this.ctx, signal), provider => config.providers.get()[provider])
+    const adapter = new OllamaAdapter(
+      options,
+      signal => resolveOllamaGrant(this.ctx, signal),
+      provider => config.providers.get()[provider],
+      () => {
+        const attachments = this.ctx.get('attachments')
+        if (!attachments) return undefined
+        return {
+          attachments,
+          resolveImageAccess: ref => resolveImageAttachmentAccess(attachments, path => this.ctx.get('fs')?.processPathFromHostPath(path), ref),
+        }
+      },
+    )
     // Route replacement belongs to this adapter's independently configured lifetime.
     /* jscpd:ignore-start */
     let registration: AdapterRegistrationHandle | undefined
@@ -64,6 +76,9 @@ export default class OllamaService extends Service {
       settingsNs, settingsPath: ['providers', 'ollama-cloud'] }]
     const directory = this.ctx.llm.registerConfigurableProviders(entries())
     this.ctx.on('loader/volatile-update', () => { directory.replace(entries()) })
-    this.ctx.llm.registerModelDiscovery(settingsNs, async request => (await adapter.discoverModels(request.provider ?? 'ollama-cloud')).map(model => ({ id: model.id, name: model.name })))
+    this.ctx.llm.registerModelDiscovery(settingsNs, async (request) => {
+      const models = await adapter.discoverModels(request.provider ?? 'ollama-cloud')
+      return models.map(({ id, name, inputModalities }) => ({ id, name, ...inputModalities && { inputModalities } }))
+    })
   }
 }

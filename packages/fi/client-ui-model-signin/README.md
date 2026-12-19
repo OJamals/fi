@@ -11,7 +11,7 @@ English | [中文](README.zh.md)
 
 Opening a saved subscription loads the available models automatically. Refresh failures leave saved choices editable.
 
-`@fi/client-ui-model-signin` adds one subscription sign-in section to the Models settings page for providers whose value is a subscription the user already holds — Claude Pro/Max, ChatGPT Plus/Pro, SuperGrok/X Premium, Antigravity, OpenCode Console, and Ollama Cloud. It renders through the Models section's footer extension slot. A compact selector lists only providers for which the Host has registered a supported subscription sign-in flow, so a composition without an adapter simply omits it. Choose the API-key field when the provider authenticates with a key instead.
+Choose **Sign in with your subscription** in Models to connect an existing account. The selector lists the services available on this host. Use the API-key field for providers that require a key. When the section is narrow, the selected provider’s status and actions move below the selector.
 
 ## Table of Contents
 
@@ -31,7 +31,7 @@ Mount it in a browser composition that also mounts the Models page and [`@fi/api
 
 ### What the user sees
 
-One "Sign in with your subscription" section below the Models page's API-key provider rows presents a compact, accessible provider selector for Anthropic (Claude Pro/Max), OpenAI Codex (ChatGPT Plus/Pro), xAI (SuperGrok/X Premium), Antigravity, OpenCode Console, and Ollama Cloud. Configured keyless routes for offered subscription flows appear below those sign-in controls, with their edit and delete actions; a profile with `apiKeyEnv` stays in the main Models list. The selector has a bounded width beside an unsigned provider's state and action; signed-in management actions take a full row beneath it. On narrow screens the controls stack without horizontal scrolling. The selected provider shows its state dot, accessible state label, and only its available actions. An unsigned provider offers **Add provider**; clicking it runs the live sign-in conversation and then the Host's `adopt(key)`, which upserts the provider's settings entry and reads back its models. A stored grant offers **Set up provider**, so a provider that has already authorized can complete or retry setup without another sign-in. The adoption result reports the entry outcome and keeps its model list behind a disclosure.
+Select **claude**, **codex**, **grok** or **opencode** for a Claude, ChatGPT, xAI or OpenCode Console subscription respectively. **Add provider** starts sign-in and creates the provider entry. **Set up provider** uses an existing grant. The result shows how many models the entry serves. Expand the count to view them. Keyless opencode entries appear below these controls. Zen API-key profiles stay in the main Models list.
 
 A signed-in provider shows **Sign in again**, which replaces the stored credential, and **Remove sign-in**, which revokes the stored grant without touching its settings entry. The selector only changes the visible provider; it never starts authentication or changes inference selection. An unfinished local authorization or adoption disables the selector. A live sign-in conversation names its provider, while a completed adoption selects its provider and shows that result. The section refreshes on `credentials/record-updated` and `credentials/reference-updated`, so a grant deleted anywhere re-offers sign-in. It renders loading and failed list states with retry, checks every unary Remote reply, and preserves a rejected action's diagnostic. Starting an operation clears an earlier adoption banner, while an operation identity prevents a dismissed or superseded sign-in from publishing a late adoption result.
 
@@ -41,9 +41,9 @@ The `fi.search.sign-in` slot supplies search settings with a separate store usin
 
 ### Offering another provider
 
-Subscription provider names appear in lowercase in the sign-in selector and Models subscription list; stored profile names and provider IDs remain unchanged.
+The sign-in selector, subscription settings and composer use lowercase service names. Credential keys and stored profile names remain unchanged.
 
-`SUBSCRIPTION_PROVIDER_IDS` in `src/client/store.ts` owns the route ids and order; `OFFERED` derives their credential keys. A provider the Host has not registered is skipped. The joined offered rows register through `ctx.modelSettingsSubscriptions`, so the Models page groups only available subscription routes and restores their rows to the main list if a flow disappears. When the generic model selector is mounted, this plugin registers the static ids with its `ctx.modelSubscriptions` service, placing available subscription model groups in a labeled bottom section without changing selection or authentication. The section offers `oauth` methods and Ollama Cloud's native `device` method; Cline also offers its account-key method; other API keys remain on the Models page.
+`SUBSCRIPTION_PROVIDER_IDS` in `src/client/store.ts` defines the route IDs and order. `OFFERED` derives their credential keys. The plugin contributes offered routes to `ctx.modelSettingsSubscriptions` and the static IDs to `ctx.modelSubscriptions`. The selector accepts OAuth, device approval for opencode and ollama cloud, and account keys for cline.
 
 The selector also offers GitHub Copilot, Cursor, Kiro, and Cline Free/Pass. Cline's scoped account-key flow is offered alongside OAuth and device approval; generic API-key providers remain on the Models page. The four native routes use the `fi-subscriptions` editor and ids-only model selections.
 

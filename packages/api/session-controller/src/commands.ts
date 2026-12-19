@@ -203,8 +203,10 @@ export class SessionCommandController {
     if (!parsed.success) throw new RemoteError('session/invalid-options', parsed.error.issues[0]?.message ?? 'Invalid chat options', {})
     const agent = await this.resolveAgent(request.sessionId)
     this.agents.selectionFor(agent)
-    const { instructions, temperature, maxTokens } = parsed.data
+    const { instructions, outputFormat, detail, temperature, maxTokens } = parsed.data
     agent.session.append('model/options', {
+      ...outputFormat === undefined ? {} : { outputFormat },
+      ...detail === undefined ? {} : { detail },
       ...instructions === undefined ? {} : { instructions },
       ...temperature === undefined ? {} : { temperature },
       ...maxTokens === undefined ? {} : { maxTokens },
@@ -386,6 +388,7 @@ export class SessionCommandController {
           const commit = await composition.setup(ctx, agent)
           agent.inbox.clear()
           if (replacement) {
+            this.agents.inheritRevisionModel(agent, source)
             const selection = this.agents.selectionFor(agent).current
             await this.requireModel(selection, replacement.content.some(part => part.type === 'image'))
           }
@@ -530,8 +533,12 @@ export class SessionCommandController {
         { provider: selection.provider, model: selection.model })
     }
     if (!hasImage) return
-    const model = await this.ctx.llm.resolveModelInfo(selection.provider, selection.model)
-    if (model.inputModalities !== undefined && !model.inputModalities.includes('image')) {
+    const supported = await this.ctx.llm.resolveImageInput(selection.provider, selection.model)
+    if (supported === undefined) {
+      throw new RemoteError('session/attachment-invalid', 'Image input could not be verified. Try again later.',
+        { reason: 'MODEL_IMAGE_INPUT_UNKNOWN' })
+    }
+    if (!supported) {
       throw new RemoteError(
         'session/attachment-invalid',
         `Model "${selection.model}" does not support image input.`,

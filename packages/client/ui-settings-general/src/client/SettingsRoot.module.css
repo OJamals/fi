@@ -106,15 +106,15 @@
   outline: none;
 }
 
-/* Nav rail (figma .Setting-nav 501:29958): 188 wide, pad (12,22,12,0),
-   gap 18, no own fill — the panel white shows through. */
 .nav {
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
   width: 188px;
-  padding: 22px 12px 0;
+  padding: 22px 12px 12px;
+  background: var(--dsw-alias-bg-module-platform);
+  border-right: 0.5px solid var(--dsw-alias-border-l2);
   box-sizing: border-box;
 }
 
@@ -142,6 +142,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  flex: none;
   height: 40px;
   padding: 9px 16px 9px 12px;
   box-sizing: border-box;
@@ -169,6 +170,7 @@
 
 .navCell.active {
   background: var(--dsw-specific-sidebar-nav-item-active);
+  font-weight: 500;
 }
 
 .navIcon {
@@ -198,7 +200,7 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
-  height: 54px;
+  height: 60px;
   padding: 20px 14px 8px 10px;
   box-sizing: border-box;
 }
@@ -235,7 +237,7 @@
 .options {
   flex: 1;
   min-height: 0;
-  padding: 0 24px 24px;
+  padding: 8px 24px 24px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -262,7 +264,8 @@
   }
 
   .nav {
-    gap: 8px;
+    gap: 4px;
+    border-right: none;
     width: 100%;
     padding: 6px 12px 12px;
     border-bottom: 0.5px solid var(--dsw-alias-border-l2);
@@ -296,38 +299,24 @@
   }
 
   .navList {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(136px, 100%), 1fr));
-    max-height: min(30vh, 184px);
+    flex-direction: row;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scroll-padding-inline: 12px;
+    margin-inline: -12px;
+    padding: 0 12px 4px;
+    mask-image: linear-gradient(to right, transparent, black 12px, black calc(100% - 12px), transparent);
   }
 
   .navCell {
-    min-width: 0;
-    height: auto;
-    min-height: 44px;
+    height: 44px;
     padding: 6px 10px;
     font-size: 13px;
     line-height: 18px;
   }
 
   .navLabel {
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-
-  /* A single row of three leaves more of the options visible on phones. */
-  .navList:has(> :nth-child(3):last-child) {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .navList:has(> :nth-child(3):last-child) .navCell {
-    flex-direction: column;
-    justify-content: center;
-    gap: 4px;
-    padding-inline: 2px;
-    text-align: center;
-    font-size: 12px;
-    line-height: 16px;
+    flex: none;
   }
 
   .content {

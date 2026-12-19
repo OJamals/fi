@@ -69,7 +69,7 @@ Replay preserves ordered conversation blocks and supported native signatures. Se
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- This adapter returns text output and accepts image input only on models whose catalog lists it. Native search, parent-session routing, and remote MCP/policy installation are not offered, and reasoning is limited to efforts the Console or registry lists. Free-tier quotas, model availability, and Console balance remain provider-owned; catalog visibility alone does not establish inference availability.
+- This adapter returns text output and accepts image input when the catalog declares it or the model passes the automatic image check. Native search, parent-session routing, and remote MCP/policy installation are not offered, and reasoning is limited to efforts the Console or registry lists. Free-tier quotas, model availability, and Console balance remain provider-owned; catalog visibility alone does not establish inference availability.
 
 **Runtime invariant:** No companion is published. The credential store owns grant serialization; each prepared call retains one immutable catalog/credential generation without an independent registration mirror.
 

@@ -313,13 +313,11 @@ async function bootPreview(origin: string, browser: Browser): Promise<void> {
     expect(bootLine).toContain('data overlays=1')
     // The versioned notice is the seeded preview's first stable interactive
     // surface after the startup chain completes over the tunnel.
-    const continueButton = page.getByRole('button', { name: 'Continue' })
-    await continueButton.waitFor({ timeout: HERO_TIMEOUT_MS })
-    await continueButton.click()
-    const setUpLater = page.getByRole('button', { name: 'Set up later' })
-    await setUpLater.waitFor({ timeout: 30_000 })
+    const welcome = page.getByRole('dialog', { name: 'Welcome to fi' })
+    const setUpLater = welcome.getByRole('button', { name: 'Set up later' })
+    await setUpLater.waitFor({ timeout: HERO_TIMEOUT_MS })
     await setUpLater.click()
-    await page.locator('[data-composer-input][data-placeholder="Describe what you want to build, / commands, @ files or sessions"]')
+    await page.locator('[data-composer-input][data-placeholder="What would you like to do?"]')
       .waitFor({ timeout: 30_000 })
 
     const exercised = await page.evaluate(async ({ seededSessionId, seededSessionTitle }) => {

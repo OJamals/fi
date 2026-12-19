@@ -2,6 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { McpConnectionView } from '@deepseek-ai/dsh-plugin-compat/types'
+import type { ProfileMcpChange, ProfileMcpSettings } from '@deepseek-ai/dsh-plugin-manager/types'
 
 interface Inventory {
   revision: number
@@ -16,6 +17,7 @@ interface Inventory {
  */
 export function createMcpMonitor(ctx: Context): {
   hooks: { mcpInventory: SnapshotStore<Inventory> }
+  profileMcp: (change?: ProfileMcpChange) => Promise<ProfileMcpSettings>
   watchMcp: (revision: number) => () => void
 } {
   const mcpInventory = createSnapshotStore<Inventory>({ revision: -1, rows: [], status: 'loading' })
@@ -41,5 +43,10 @@ export function createMcpMonitor(ctx: Context): {
       void stream.dispose()
     }
   }
-  return { hooks: { mcpInventory }, watchMcp }
+  const profileMcp = async (change?: ProfileMcpChange): Promise<ProfileMcpSettings> => {
+    const result = await ctx.remote.pluginManager.profileMcp(change)
+    if (!result.ok) throw new Error(result.error.message)
+    return result.value
+  }
+  return { hooks: { mcpInventory }, watchMcp, profileMcp }
 }

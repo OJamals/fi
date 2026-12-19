@@ -40,6 +40,7 @@ import styles from './ModelsSection.module.css'
 
 /** Injected dependencies of {@link ModelsSection} (slot `inject`). */
 export interface ModelsSectionInjected {
+  subscriptionLabel?: (id: string, name: string) => string
   /** The page store (loaded on mount, refreshed on pushed invalidations). */
   controller: ModelsSettingsStore
   hooks: {
@@ -249,7 +250,10 @@ export function ModelsSection(props: ModelsSectionProps): ReactNode {
     controller === undefined || useSnapshot === undefined || useSubscriptions === undefined || operations === undefined
     || schema === undefined || t === undefined
   ) return null
-  return <Loaded injected={{ controller, useSnapshot, useSubscriptions, operations, schema, t }} renderSlot={renderSlot} />
+  return <Loaded injected={{
+    controller, useSnapshot, useSubscriptions, operations, schema, t,
+    ...props.subscriptionLabel && { subscriptionLabel: props.subscriptionLabel },
+  }} renderSlot={renderSlot} />
 }
 
 function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderSlot: ModelsRenderSlot }): ReactNode {
@@ -364,10 +368,23 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
   const anyUsable = state.rows.some(providerUsable)
   const configured = state.rows.filter(row => row.configured)
   const subscriptionIds = new Set(offeredSubscriptions)
+  // A bridge key authenticates fi to the proxy. Keep the proxy's API editor and transport.
+  const inSubscriptions = (row: ProviderRow): boolean => {
+    if (row.apiKeyEnv === undefined && subscriptionIds.has(row.entry.provider)) return true
+    if (row.entry.settingsNs !== 'llm-pi-ai') return false
+    const namespace = state.namespaces.get(row.entry.settingsNs)
+    if (!namespace) return false
+    const bridge = schema.getPath(namespace.value, [...row.entry.settingsPath, 'headers', 'x-auth2api-provider'])
+    return typeof bridge === 'string' && bridge.trim() !== ''
+  }
   const subscriptionConfigured = configured
-    .filter(row => subscriptionIds.has(row.entry.provider) && row.apiKeyEnv === undefined)
-    .map(row => ({ ...row, entry: { ...row.entry, displayName: row.entry.displayName.toLowerCase() } }))
-  const normalConfigured = configured.filter(row => !subscriptionIds.has(row.entry.provider) || row.apiKeyEnv !== undefined)
+    .filter(inSubscriptions)
+    .map((row) => {
+      const { provider, displayName } = row.entry
+      const label = injected.subscriptionLabel?.(provider, displayName) ?? displayName.toLowerCase()
+      return { ...row, entry: { ...row.entry, displayName: label } }
+    })
+  const normalConfigured = configured.filter(row => !inSubscriptions(row))
   const configurable = state.rows.filter(row => state.namespaces.has(row.entry.settingsNs)
     && (!subscriptionIds.has(row.entry.provider) || row.entry.settingsNs === 'llm-pi-ai'))
   const addable: AddableRow[] = configurable.flatMap((row) => {
@@ -555,9 +572,9 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
             {providerCopy(t('savedProvider'), savedIdentity)}
           </p>
         )}
-      <ul className={styles['rows']}>
-        {normalConfigured.map(renderConfiguredRow)}
-      </ul>
+      {normalConfigured.length > 0 && (
+        <ul className={styles['rows']}>{normalConfigured.map(renderConfiguredRow)}</ul>
+      )}
       <div className={styles['addBlock']}>
         {addOpen
           ? (

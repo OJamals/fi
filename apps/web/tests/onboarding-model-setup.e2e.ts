@@ -1,5 +1,5 @@
 // Keyless browser e2e: the shipped DeepSeek adapter stays mounted while its
-// credential is absent, both ordered steps share the shipped modal chrome,
+// credential is absent, Web offers setup in the welcome dialog,
 // the model-universal setup step routes to the Models page, and the key write
 // through that page lands in an isolated harness home without a reload or
 // model call.
@@ -69,7 +69,7 @@ describe.skipIf(MODE === 'record')('web e2e: first-run model-universal setup', (
       expect(await welcome.getByText(paragraph, { exact: true }).count()).toBe(1)
     }
     expect(await welcome.getByRole('button').allTextContents()).toEqual([
-      WELCOME_NOTICE_COPY.zh.continueLabel,
+      '选择模型', '稍后设置',
     ])
     const welcomeAria = await captureStableAria(page, '[role="dialog"]', scaffold.workspaceCwd)
     await compareOrRefreshGolden(WELCOME_EXPECTED, welcomeAria, MODE)
@@ -81,13 +81,19 @@ describe.skipIf(MODE === 'record')('web e2e: first-run model-universal setup', (
     acknowledgeReloadConnectionLoss(tripwire, firstReloadWarnings)
     await welcome.waitFor({ timeout: 15_000 })
 
-    await welcome.getByRole('button', { name: WELCOME_NOTICE_COPY.zh.continueLabel }).click()
+    await welcome.getByRole('button', { name: '稍后设置' }).click()
     await welcome.waitFor({ state: 'detached', timeout: 15_000 })
+    expect(await page.locator('#root').evaluate(root => (root as HTMLElement).inert)).toBe(false)
+    expect(await page.getByRole('dialog').count()).toBe(0)
 
+    // The notice is acknowledged, but postponing setup leaves the choice available on reload.
+    const laterWarnings = tripwire.warnings.length
+    await page.reload({ waitUntil: 'load' })
+    acknowledgeReloadConnectionLoss(tripwire, laterWarnings)
     const setupStep = page.getByRole('dialog', { name: '选择一个模型开始使用' })
     await setupStep.waitFor({ timeout: 15_000 })
     expect(await page.locator('#root').evaluate(root => (root as HTMLElement).inert)).toBe(true)
-    expect(await setupStep.getByText('fi 与你配置的任意 LLM 提供商协同工作。请在设置中配置提供商并选择默认模型。', { exact: true }).count()).toBe(1)
+    expect(await setupStep.getByText('在设置中连接订阅或填写 API 密钥，然后选择默认模型。', { exact: true }).count()).toBe(1)
     expect(await setupStep.getByRole('button').allTextContents()).toEqual(['选择模型', '稍后设置'])
     const initial = await captureStableAria(page, '[role="dialog"]', scaffold.workspaceCwd)
     await compareOrRefreshGolden(MISSING_EXPECTED, initial, MODE)
@@ -229,12 +235,14 @@ describe.skipIf(MODE === 'record')('web e2e: first-run model-universal setup', (
     expect(await settings.getByLabel('模型 ID 2').inputValue()).toBe('deepseek-v4-pro')
     expect(await settings.getByRole('button', { name: /删除模型/ }).count()).toBe(2)
     await settings.getByRole('button', { name: '模型选项 1' }).click()
-    expect(await settings.getByRole('group', { name: '输入类型 1' }).getByRole('checkbox', { name: '图片' }).isChecked()).toBe(true)
+    const images = settings.getByRole('group', { name: '输入类型 1' }).getByRole('checkbox', { name: '图片' })
+    expect(await images.isChecked()).toBe(false)
     await assertModelInputLayout(page, settings)
     const defaultModels = await captureStableAria(page, '[role="dialog"]', scaffold.workspaceCwd)
     await compareOrRefreshGolden(DEFAULT_MODELS_EXPECTED, defaultModels, MODE)
     await settings.getByLabel('显示名称 1').fill('Configured Flash')
-    await settings.getByRole('group', { name: '输入类型 1' }).getByRole('checkbox', { name: '图片' }).uncheck()
+    await images.check()
+    await images.uncheck()
     await settings.getByRole('button', { name: '保存', exact: true }).click()
     await settings.getByLabel('模型 ID 1').waitFor({ state: 'detached', timeout: 15_000 })
     const savedDefaults = await readFile(join(scaffold.harnessHome, 'profiles', 'scaffold', 'cordis.patch.yml'), 'utf8')
@@ -245,9 +253,9 @@ describe.skipIf(MODE === 'record')('web e2e: first-run model-universal setup', (
     await expect(scaffold.ctx.llm.resolveModelInfo('deepseek-official', 'deepseek-flash')).resolves.toMatchObject({
       name: 'Configured Flash', inputModalities: ['text'], systemPromptUpdate: 'in-history',
     })
-    await expect(scaffold.ctx.llm.resolveModelInfo('deepseek-official', 'deepseek-v4-pro')).resolves.toMatchObject({
-      name: 'DeepSeek-V4-Pro', inputModalities: ['text'],
-    })
+    const untouched = await scaffold.ctx.llm.resolveModelInfo('deepseek-official', 'deepseek-v4-pro')
+    expect(untouched?.name).toBe('DeepSeek-V4-Pro')
+    expect(untouched?.inputModalities).toBeUndefined()
     await deepSeek.locator('xpath=ancestor::li').getByRole('button', { name: '编辑' }).click()
     await settings.getByText('自定义设置').click()
     for (let index = 0; index < 2; index++) {
@@ -284,7 +292,7 @@ describe.skipIf(MODE === 'record')('web e2e: first-run model-universal setup', (
     await deepSeek.locator('xpath=ancestor::li').getByRole('button', { name: '编辑' }).click()
     await settings.getByText('自定义设置').click()
     await settings.getByRole('button', { name: '模型选项 1' }).click()
-    expect(await settings.getByRole('group', { name: '输入类型 1' }).getByRole('checkbox', { name: '图片' }).isChecked()).toBe(true)
+    expect(await images.isChecked()).toBe(true)
     await settings.getByRole('button', { name: '取消', exact: true }).click()
 
     await page.keyboard.press('Escape')

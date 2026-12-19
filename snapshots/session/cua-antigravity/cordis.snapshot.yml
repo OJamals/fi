@@ -1,0 +1,37 @@
+- id: llm-deepseek
+  disabled: true
+
+- id: plugin-package-inventory-deepseek
+  disabled: true
+
+- id: session-title-llm
+  disabled: true
+
+- id: sandbox
+  config:
+    runnerCommand:
+      - bash
+      - -c
+      - while [ "$1" != "--" ]; do shift; done; shift; exec "$@"
+      - passthrough-runner
+    runnerFailureSignatures:
+      - 'passthrough-runner: profile rejected'
+
+- insert:
+    - id: cua-antigravity-fixture
+      name: './antigravity-fixture.mjs'
+
+- id: fi-antigravity
+  name: '@fi/llm-antigravity'
+  config:
+    providers:
+      antigravity: {}
+
+- id: attachment-local
+  name: '@deepseek-ai/dsh-attachment-local'
+
+- insert:
+    - id: computer-use
+      name: '@deepseek-ai/dsh-computer-use'
+    - id: native-computer-use-fixture
+      name: '../cua-screenshot-fixture.mjs'

@@ -27,7 +27,11 @@ kind: "package-reference"
 
 在任何 agent 调用工具的地方挂载 `dsh-tools`：它提供 `ctx.tools`，即每个工具插件注册进去、循环分发所经过的注册表。注册一个工具就足以让它可见——注册表会自动把其 schema 送入系统提示词组装。
 
+自适应 SDK 选择器可通过组装上下文异步解析。TypeScript 将每个已选工具的参数和结果放在一起。其余工具仍可按名称查询，并接受相同的调度检查。
+
 ### 注册工具
+
+返回图像的工具通过 `resolveToolImageInput(ctx, execution)` 检查当前请求的提供方和模型。缺少元数据时，[LLM 服务](../../llm/llm/README.zh.md)用合成图片检查模型并缓存结果。只有 `supportsImages: true` 才确认支持图像输入。缺少路由时返回 `undefined`，查询失败时抛出错误。
 
 `defineTool` 构建类型化工具定义：面向模型的名称、描述与参数 schema、规范输出声明，以及只返回所声明 JSON 值的 `execute` 主体。模型参数在执行前被校验；无效输入变成普通错误结果。
 

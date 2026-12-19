@@ -1,0 +1,22 @@
+- id: llm-deepseek
+  disabled: true
+- id: plugin-package-inventory-deepseek
+  disabled: true
+- insert:
+    - id: cua-cline-fixture
+      name: './cline-fixture.mjs'
+- id: fi-subscriptions
+  name: '@fi/llm-subscriptions'
+  config:
+    defaultContextWindow: 128000
+    providers:
+      cline: {}
+
+- id: attachment-local
+  name: '@deepseek-ai/dsh-attachment-local'
+
+- insert:
+    - id: computer-use
+      name: '@deepseek-ai/dsh-computer-use'
+    - id: native-computer-use-fixture
+      name: '../cua-screenshot-fixture.mjs'

@@ -28,6 +28,12 @@
     },
     {
       "path": "../../core/tools"
+    },
+    {
+      "path": "../../session-query/session-query"
+    },
+    {
+      "path": "../../workspace/workspace"
     }
   ]
 }

@@ -16,6 +16,12 @@ import { writeCrashReport } from '../src/crash-report.ts'
 type InvokeEvent = { sender?: unknown; senderFrame: { url: string } }
 type InvokeHandler = (event: InvokeEvent, ...args: unknown[]) => unknown
 
+const chrome = vi.hoisted(() => ({
+  extensionBrowser: vi.fn(async () => '/browser'),
+  writeText: vi.fn(async (_text: string) => {}),
+  openChromeExtension: vi.fn(async () => true),
+}))
+vi.mock('../src/chrome-extension.ts', () => chrome)
 vi.mock('../src/web-document.ts', () => ({ authenticateWebHost: async () => 'test-cookie', serveWebDocument: vi.fn(), forwardWebRequest: vi.fn() }))
 // Archive extraction has real-filesystem coverage; startup coordination resolves within microtasks.
 vi.mock('../src/primary-runtime.ts', () => ({ prepareDesktopPrimaryRuntime: async (source: string) => source }))
@@ -135,6 +141,7 @@ const harness = await vi.hoisted(async () => {
     }
   }
   class FakeHost {
+    readonly pairChrome = vi.fn(async (_key: string | null) => {})
     readonly updateTasks = vi.fn(async (_action: 'inspect' | 'lock' | 'unlock') => false)
     readonly inspectQuit = vi.fn(async () => ({ activeTasks: false, scheduledTasks: false }))
     url = 'http://127.0.0.1:3080/?token=test'
@@ -292,6 +299,7 @@ vi.mock('../src/policy-test-auth.ts', () => ({ DesktopPolicyTestAuth: class {
 vi.mock('electron', () => ({
   app: harness.app,
   BrowserWindow: harness.FakeWindow,
+  clipboard: { writeText: chrome.writeText },
   dialog: harness.dialog,
   shell: { openExternal: harness.openExternal, showItemInFolder: harness.reveal },
   nativeTheme: harness.nativeTheme,
@@ -757,6 +765,52 @@ describe('desktop main startup', () => {
     }
   })
 
+  it('limits Chrome setup to the product frame, bundled extension and dedicated automatic profile', async () => {
+    await readyForUpdate()
+    const channel = DESKTOP_IPC.chromeExtension
+    await expect(invoke(channel, 'shell', 'launch')).rejects.toThrow('unowned renderer')
+    await expect(invoke(channel, 'app', { action: 'launch', executable: '/other' })).rejects.toThrow('Invalid Chrome')
+    await expect(invoke(channel, 'app', 'available')).resolves.toBe(true)
+    expect(chrome.openChromeExtension).not.toHaveBeenCalled()
+    expect(harness.reveal).not.toHaveBeenCalled()
+    const folder = join('desktop-test-resources', 'fi-tabs')
+    await expect(invoke(channel, 'app', 'setup')).resolves.toBe(true)
+    expect(chrome.openChromeExtension).toHaveBeenCalledWith(folder)
+    expect(harness.reveal).toHaveBeenCalledWith(folder)
+    await expect(invoke(channel, 'app', 'launch')).resolves.toBe(true)
+    expect(chrome.openChromeExtension).toHaveBeenLastCalledWith(folder, join(harness.app.getPath('userData'), 'fi-chrome'))
+    harness.dialog.showMessageBox.mockResolvedValueOnce({ response: 2 })
+    await expect(invoke(channel, 'app', 'connect')).resolves.toBe(true)
+    expect(harness.dialog.showMessageBox).toHaveBeenLastCalledWith(expect.objectContaining({ title: en.chromeConnect }))
+  })
+
+  it('defers a Chrome request until the Host is ready and requires a deliberate copy', async () => {
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    const event = { preventDefault: vi.fn() }
+    harness.app.emit('open-url', event, 'dsh://connect-chrome')
+    expect(event.preventDefault).toHaveBeenCalledOnce()
+    expect(harness.dialog.showMessageBox).not.toHaveBeenCalled()
+    harness.dialog.showMessageBox.mockResolvedValueOnce({ response: 2 })
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    const host = harness.hosts[0]!
+    host.ready.resolve()
+    await harness.windows[0]!.shown.promise
+    await vi.advanceTimersByTimeAsync(0)
+    expect(harness.dialog.showMessageBox).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: en.chromeAccess }))
+    expect(host.pairChrome).not.toHaveBeenCalled()
+    expect(chrome.writeText).not.toHaveBeenCalled()
+    harness.app.emit('open-url', event, 'dsh://connect-chrome?code=unexpected')
+    expect(harness.dialog.showMessageBox).toHaveBeenCalledOnce()
+    harness.dialog.showMessageBox.mockResolvedValueOnce({ response: 0 })
+    harness.app.emit('second-instance', {}, ['fi', 'dsh://connect-chrome/'])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(host.pairChrome).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^[0-9a-f]{64}$/u))
+    expect(chrome.writeText).toHaveBeenCalledExactlyOnceWith(`fi-3080-${host.pairChrome.mock.calls[0]![0]}`)
+    expect(harness.dialog.showMessageBox).toHaveBeenLastCalledWith(expect.objectContaining({ message: en.chromeCopied }))
+  })
+
   it('accepts product IPC only from the current application top frame in the owned main window', async () => {
     await readyForUpdate()
     const sender = harness.windows[0]!.webContents
@@ -1161,7 +1215,7 @@ describe('desktop main startup', () => {
       expect(window.show.mock.invocationCallOrder[0]).toBeLessThan(window.moveTop.mock.invocationCallOrder[0]!)
     }
     window.destroy()
-    harness.app.emit('second-instance')
+    harness.app.emit('second-instance', {}, ['fi'])
     const replacement = harness.windows[1]!
     await replacement.shown.promise
     expect(replacement.show).toHaveBeenCalledOnce()
@@ -1202,7 +1256,7 @@ describe('desktop main startup', () => {
     expect(harness.dialog.showMessageBox).not.toHaveBeenCalled()
     expect(window.hide).toHaveBeenCalledOnce()
     await host.stopping.promise
-    harness.app.emit('second-instance')
+    harness.app.emit('second-instance', {}, ['fi'])
     expect(window.show).not.toHaveBeenCalled()
     expect(window.focus).not.toHaveBeenCalled()
     host.exited.resolve()
@@ -1226,7 +1280,7 @@ describe('desktop main startup', () => {
     harness.trays[0]!.emit('click')
     expect(window.show).toHaveBeenCalledOnce()
     expect(window.focus).toHaveBeenCalled()
-    harness.app.emit('second-instance')
+    harness.app.emit('second-instance', {}, ['fi'])
     expect(window.show).toHaveBeenCalledTimes(2)
     // Locale changes relabel the tray together with the application menu.
     const relabels = harness.trays[0]!.setContextMenu.mock.calls.length

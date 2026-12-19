@@ -124,6 +124,30 @@ describe('createFilesStore', () => {
     expect(state.levels[sibling]).toEqual({ kind: 'ready', level: LEVEL })
   })
 
+  it.each([
+    ['/', '/'], ['C:\\', 'C:/'], ['/work/app/src', '/work/app/src/'],
+  ] as const)('prunes several removed subtrees together under %s', (root, prefix) => {
+    const store = createFilesStore().create()
+    const { actions } = store
+    const path = (name: string): string => prefix + name
+    const kept = [root, path('src-other'), path('src-other/src')]
+    if (root === '/work/app/src') kept.push('/work/app/src-other')
+    actions.start(TAB, root)
+    actions.loaded(TAB, root, { entries: [
+      { name: 'src', type: 'directory' }, { name: 'docs', type: 'directory' }, { name: 'src-other', type: 'directory' },
+    ], truncated: false })
+    for (const key of [path('src'), path('docs'), path('src/nested'), path('docs/sub/nested'), ...kept.slice(1)]) {
+      actions.toggled(TAB, key)
+      actions.loaded(TAB, key, LEVEL)
+    }
+    actions.loaded(TAB, root, { entries: [
+      { name: 'src', type: 'file' }, { name: 'src-other', type: 'directory' },
+    ], truncated: false })
+    const state = store.getSnapshot().byTab[TAB]!
+    expect(state.expanded).toEqual(kept)
+    expect(Object.keys(state.levels)).toEqual(kept)
+  })
+
   it('remembers where the body is scrolled to', () => {
     const store = createFilesStore().create()
     const { actions } = store

@@ -25,7 +25,7 @@ Copilot 凭据保留在 `llm-pi-ai/github-copilot`。其他凭据分别存储于
 
 `providers` 支持 `copilot`、`cursor`、`kiro` 和 `cline`。fi 会忽略已保存配置中的[旧版 Code Assist 路由](../../../docs/upgrade-guide/v1.0.3/gemini-code-assist/guide.zh.md)。原生 `copilot` 路由与 pi-ai 的 `github-copilot` 目录条目独立；两者使用已有 GitHub OAuth 记录。每个 profile 接受 `displayName` 和所选 `models`；省略时展示所有公布模型，空数组隐藏选择器模型。发现忽略选择过滤。`kiroRegion` 选择 AWS 端点。
 
-`requestTimeoutMs`、`streamIdleTimeoutMs`、`authTimeoutMs`、`pollIntervalMs` 和 `refreshMarginMs` 控制截止时间与刷新。目录未提供容量时，`defaultContextWindow` 和 `defaultMaxTokens` 提供保守默认值。准备后的调用固定使用同一账户及配置版本。认证端点拒绝重定向。移除登录只删除 FI 本地凭据；提供方撤销需单独完成。
+`streamIdleTimeoutMs` 限制 fi 等待下一次流事件的时间。每次收到事件都会重新计时，因此持续输出的回答可以超过该时长。`requestTimeoutMs`、`authTimeoutMs`、`pollIntervalMs` 和 `refreshMarginMs` 控制请求截止时间和授权。`defaultContextWindow` 用于估算上下文容量。调用方省略 `maxTokens` 时，可通过可选的 `defaultMaxTokens` 设置单次请求的输出上限。准备后的调用固定使用同一账户及配置版本。认证端点拒绝重定向。移除登录只删除 FI 本地凭据；提供方撤销需单独完成。
 
 失败请求会尽可能保留 HTTP 状态和请求标识。重试策略优先读取 `Retry-After-Ms`，其次读取 `Retry-After`，因此超出策略最大延迟的重置时间不会被重试。Kiro 的 `MONTHLY_REQUEST_COUNT`（429 或 402）和 Copilot 配额失败（402 或配额错误码）会变成 429，其延迟为真实的重置时间：先取已耗尽的配额窗口，再取账户重置日期，最后取下一个 UTC 月初。Copilot 隐藏策略为 `disabled` 的模型；`model_picker_enabled` 被忽略，因为 Free 账户会对所有模型报告 false。
 
@@ -40,7 +40,7 @@ Kiro 发现会在同一次 `requestTimeoutMs` 截止时间内遍历所有 `nextT
 
 所呈现的客户端版本是协议常量：Cursor 3.34.23、Kiro 1.7.25，以及 VS Code 1.150.0 搭配 Copilot Chat 0.78.0。Copilot、Kiro 和 Cursor 的会话与机器标识由已登录账户派生。
 
-Cline 发送调用方的 `maxTokens`，省略时使用 `defaultMaxTokens`，不会按回退上下文估算缩减。其公布的目录不含上下文容量；上游提供方校验实际上下文和输出限制。
+Cline 和原生 Copilot 接收请求指定的输出上限或配置中的默认值。Cursor 和 Kiro 在本地执行该限制。如果两项均未设置，四条路由都由提供方决定输出长度。回退上下文估算不会在推理期间截断回答，也不会降低显式设置的输出上限。参见[如何保留原上限](../../../docs/upgrade-guide/v1.0.4/subscription-output/guide.zh.md)。
 
 <a id="model-experience"></a>
 ## 模型体验
@@ -49,7 +49,7 @@ Cline 发送调用方的 `maxTokens`，省略时使用 `defaultMaxTokens`，不�
 
 #### 模型看到的内容
 
-模型接收已记录的 `GenerateOptions.system` 提示、对话和函数工具。Kiro 的 Claude 和 `auto` 模型接受推理强度，Kiro 将其作为思考预算接收（minimal 为 1,024 个 token，xhigh 和 max 为 32,000 个）；其推理以推理块返回。Cursor 协议握手公布这些工具；原生 shell 请求被拒绝，不会绕过 FI 执行。工具结果通过常规会话记录重放。授权令牌不会进入模型输入。Cursor、Kiro 和 Copilot 转发内联 base64 图像；Cline 只接受文本。所有 Cursor 模型都接受图像。Copilot 模型仅在其目录项含有不带 `vision: true` 的 `capabilities.supports` 对象时拒绝图像，Kiro 模型仅在其目录 `supportedInputTypes` 数组不含 `IMAGE` 时拒绝图像；两者都未声明的目录项接受图像，与 auth2api 一致。Cursor、Kiro 和 Copilot 接受 PNG、JPEG、GIF 和 WebP，Kiro 另接受 `image/jpg`。每张图像解码后上限为 20 MiB。Cursor 每个请求最多接受 10 张图像、解码后共 16 MiB 图像数据。保留的历史超过 Cursor 图像数量或字节上限时，调用以 `IMAGE_OFFLOAD_REQUIRED` 失败，并指明必须卸载多少张最旧的图像。媒体类型不被该路由接受的用户或工具结果图像（如 Cursor 上的 HEIC）会在请求中替换为文本 `[image omitted: <media type> is not supported by <provider>]`。发送给不支持图像输入的模型，或缺少持久化附件服务时，图像在发出任何请求前以 `UNSUPPORTED_CONTENT` 失败。仍携带远程或非 base64 图像 URL、不支持的媒体类型或超出上限的图像集合的请求会得到带可读消息的 HTTP 400 `unsupported_media_for_provider` 响应，不会到达上游。文档不会转发。
+模型接收已记录的 `GenerateOptions.system` 提示、对话和函数工具。Kiro 的 Claude 和 `auto` 模型接受推理强度，Kiro 将其作为思考预算接收（minimal 为 1,024 个 token，xhigh 和 max 为 32,000 个）；其推理以推理块返回。Cursor 协议握手公布这些工具；原生 shell 请求被拒绝，不会绕过 FI 执行。工具结果通过常规会话记录重放。授权令牌不会进入模型输入。四条路由都能转发内联 base64 图像。Cline 优先使用账户的 `supportsImages` 标志。若缺少该标志，fi 在 Cline 公共目录中按完整 ID 或去掉提供方前缀后的唯一模型 ID 匹配 `architecture.input_modalities`。元数据缺失或匹配不唯一时，图像支持情况未知。公共目录可按声明的有效期缓存。每次请求仍会检查账户的 Free 和 Pass 推荐列表。Copilot 通过 `capabilities.supports.vision`、Kiro 通过 `supportedInputTypes` 报告图片能力。路由缺少明确声明时，fi 会用合成 PNG 检查模型并缓存结果，仅列出 ID 的 Cursor 模型也适用。四条路由都接受 PNG、JPEG、GIF 和 WebP，Kiro 另接受 `image/jpg`。每张图像解码后上限为 20 MiB。Cursor 每个请求最多接受 10 张图像、解码后共 16 MiB 图像数据。保留的历史超过 Cursor 图像数量或字节上限时，调用以 `IMAGE_OFFLOAD_REQUIRED` 失败，并指明必须卸载多少张最旧的图像。媒体类型不被该路由接受的用户或工具结果图像（如 Cursor 上的 HEIC）会在请求中替换为文本 `[image omitted: <media type> is not supported by <provider>]`。发送给不支持图像输入的模型，或缺少持久化附件服务时，图像在发出任何请求前以 `UNSUPPORTED_CONTENT` 失败。仍携带远程或非 base64 图像 URL、不支持的媒体类型或超出上限的图像集合的请求会得到带可读消息的 HTTP 400 `unsupported_media_for_provider` 响应，不会到达上游。文档不会转发。
 
 #### Token 影响
 
@@ -62,7 +62,7 @@ Cursor 在启动原生运行时序列化已记录的历史，随后在同一流�
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-- 仅暴露函数工具；Cline 只接受文本，且没有路由转发文档。不支持停止序列覆盖，推理强度只有 Kiro 的 Claude 和 `auto` 模型接受；Cursor 还拒绝协议无法表达的采样控制，Kiro 接受 `temperature` 和 `top_p` 但不产生效果。目录存在不保证配额或资格。Copilot 仅列出 chat-completions 模型。重启或过期后不能继续待处理的 Cursor 结果。仅限 Cline 产品界面的模型仍不能被外部客户端使用。
+- 仅暴露函数工具。所有路由均不转发文档。不支持停止序列覆盖，推理强度只有 Kiro 的 Claude 和 `auto` 模型接受；Cursor 还拒绝协议无法表达的采样控制，Kiro 接受 `temperature` 和 `top_p` 但不产生效果。目录存在不保证配额或资格。Copilot 仅列出 chat-completions 模型。重启或过期后不能继续待处理的 Cursor 结果。仅限 Cline 产品界面的模型仍不能被外部客户端使用。
 
 **运行时不变量：** 不发布 companion。凭据存储串行处理自身变更，准备后的请求保留其账户，不维护独立身份镜像。
 

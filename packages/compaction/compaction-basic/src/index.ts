@@ -52,6 +52,9 @@ function completeRoute(route: { provider?: string; model?: string } | undefined)
   return { provider: route.provider, model: route.model }
 }
 
+/** Unknown capacity permits a request but cannot support proactive compaction. */
+class MissingContextWindowError extends TargetPressureConfigError {}
+
 /** Price a changed route or output cap before the next request is logged. */
 function pressureChange(previous: EpochHeader | undefined, selection: Readonly<ModelSelection> | undefined) {
   if (selection === undefined || previous === undefined || completeRoute(previous.config) === undefined) return undefined
@@ -185,8 +188,8 @@ export class BasicCompactionEngine extends CompactionEngine {
           : await this.compactPressure(agent, change.header, signal, change.switched)
         if (result !== null) logResult(result, change?.switched ? 'model switch' : 'step pressure')
       } catch (error: unknown) {
-        if (change?.switched) {
-          signal.throwIfAborted()
+        if (change?.switched) signal.throwIfAborted()
+        if (change?.switched && !(error instanceof MissingContextWindowError)) {
           const { provider, model } = change.header.config
           const message = error instanceof Error ? error.message : String(error)
           throw new LlmError(
@@ -320,7 +323,7 @@ export class BasicCompactionEngine extends CompactionEngine {
     }
   }
 
-  /** Price the proposed header; switch checks require history below its threshold. */
+  /** For a known window, a switch must reduce history below the destination threshold. */
   private async compactPressure(
     agent: Agent,
     header: EpochHeader,
@@ -336,10 +339,9 @@ export class BasicCompactionEngine extends CompactionEngine {
     assertNoActiveCompaction(agent.session, 'automatic pressure compaction')
     const targetKey = `${target.provider}/${target.model}`
     if (info.context === undefined) {
-      throw new TargetPressureConfigError(
+      throw new MissingContextWindowError(
         targetKey,
-        `compaction-basic: no context capacity for ${targetKey}; `
-        + 'configure contextWindow on that adapter model',
+        `compaction-basic: no context capacity for ${targetKey}. Proactive compaction needs a model context window`,
       )
     }
     const spec = resolveCompactSpec(

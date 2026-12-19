@@ -71,7 +71,7 @@ const catalogModel: z<DeepSeekCatalogModel> = z.object({
   description: z.string(),
   contextWindow: z.number().step(1).min(1),
   maxTokens: z.number().step(1).min(1),
-  inputModalities: z.array(z.union(MODEL_MODALITIES)).min(1).default(['text']),
+  inputModalities: z.union([z.array(z.union(MODEL_MODALITIES)).min(1)]),
   imagePixelBudget: z.union([z.number().step(1).min(1), 'low']),
   imageMaxBytes: z.number().step(1).min(1),
   systemPromptUpdate: z.const('in-history'),
@@ -178,7 +178,7 @@ function resolveModels(models: readonly DeepSeekCatalogModel[] | undefined): Dee
       ...model.maxTokens === undefined ? {} : { maxTokens: model.maxTokens },
       ...model.systemPromptUpdate === undefined ? {} : { systemPromptUpdate: model.systemPromptUpdate },
       ...model.toolUpdate === undefined ? {} : { toolUpdate: model.toolUpdate },
-      inputModalities: [...inputModalities],
+      ...model.inputModalities === undefined ? {} : { inputModalities: [...inputModalities] },
       ...hasImage
         ? {
           ...model.imagePixelBudget === undefined ? {} : { imagePixelBudget: model.imagePixelBudget },

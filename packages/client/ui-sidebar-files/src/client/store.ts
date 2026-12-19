@@ -126,12 +126,19 @@ export function createFilesStore(): EngineStoreHandle<FilesState, FilesActions> 
         const previous = state.levels[path]
         if (previous?.kind === 'ready') {
           const directories = new Set(level.entries.filter(entry => entry.type === 'directory').map(entry => entry.name))
+          const removed = new Set<string>()
           for (const entry of previous.level.entries) {
-            if (entry.type !== 'directory' || directories.has(entry.name)) continue
-            const removed = `${path.replace(/[/\\]+$/, '')}/${entry.name}`
-            state.expanded = state.expanded.filter(value => value !== removed && !value.startsWith(`${removed}/`))
-            state.levels = Object.fromEntries(Object.entries(state.levels)
-              .filter(([key]) => key !== removed && !key.startsWith(`${removed}/`)))
+            if (entry.type === 'directory' && !directories.has(entry.name)) removed.add(entry.name)
+          }
+          if (removed.size > 0) {
+            const prefix = `${path.replace(/[/\\]+$/, '')}/`
+            const retained = (key: string): boolean => {
+              if (!key.startsWith(prefix)) return true
+              const end = key.indexOf('/', prefix.length)
+              return !removed.has(key.slice(prefix.length, end < 0 ? undefined : end))
+            }
+            state.expanded = state.expanded.filter(retained)
+            state.levels = Object.fromEntries(Object.entries(state.levels).filter(([key]) => retained(key)))
           }
         }
         state.levels[path] = { kind: 'ready', level }

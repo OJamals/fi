@@ -359,19 +359,13 @@ describe('ACP prompt lifecycle', () => {
   })
 
   it('does not attribute an unrelated Agent failure during prompt admission', async () => {
-    harness = await makeBridgeHarness({ imageCapable: true, script: [textResponse('answer')] })
+    harness = await makeBridgeHarness({ imageCapable: true, script: [errorResponse('unrelated failure'), textResponse('answer')] })
     const validationStarted = Promise.withResolvers<undefined>()
     const releaseValidation = Promise.withResolvers<undefined>()
     harness.attachments!.beforeValidate = () => {
       validationStarted.resolve(undefined)
       return releaseValidation.promise
     }
-    let failUnrelatedWork = true
-    harness.ctx.on('agent/pre-step', (_payload, next) => {
-      if (!failUnrelatedWork) return next()
-      failUnrelatedWork = false
-      throw new Error('unrelated pre-step failure')
-    })
     const sessionId = await newSession(harness)
     const agent = harness.ctx.agents.get(SessionId(sessionId))!
     const prompt = harness.client.prompt({

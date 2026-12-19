@@ -11,6 +11,11 @@ export async function apply(ctx) {
   await applyLoopbackServerEffect(ctx, {
     label: 'cline-subscription-fixture',
     requestListener(request, response) {
+      if (request.url === '/api/v1/ai/cline/models') {
+        response.writeHead(200, { 'content-type': 'application/json' })
+        response.end(JSON.stringify({ data: [{ id: 'fixture/test-model', architecture: { input_modalities: ['text'] } }] }))
+        return
+      }
       if (request.headers.authorization !== 'Bearer snapshot-key' || request.headers['x-client-type'] !== 'fi') {
         response.writeHead(401); response.end(); return
       }
@@ -24,7 +29,7 @@ export async function apply(ctx) {
       request.on('data', chunk => { text += chunk })
       request.on('end', () => {
         const body = JSON.parse(text)
-        if (body.model !== 'cline-free/test-model' || body.stream !== true || body.max_tokens !== 8192
+        if (body.model !== 'cline-free/test-model' || body.stream !== true || 'max_tokens' in body || 'max_completion_tokens' in body
           || text.includes('snapshot-key') || !request.headers['x-task-id']) {
           response.writeHead(400); response.end(); return
         }

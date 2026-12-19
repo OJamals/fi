@@ -115,7 +115,7 @@ With `auto: true`, a serial `agent/pre-step` listener checks pressure before req
 
 Pressure policy resolves capacity from the adapter that owns the durable route. Missing capacity, output plus headroom exhausting the window, or a retained budget at least as large as the threshold makes the manual pressure path throw a target-specific configuration error. The automatic listener warns once for that exact target and skips proactive compaction until its configuration is corrected; provider-confirmed overflow recovery remains available.
 
-When the model or output limit changes, `agent/pre-step` checks the selected window with the new cap. Clearing a chat limit restores the configured or adapter default. If the destination cannot accept the history after safe reductions, `MODEL_SWITCH_COMPACTION_FAILED` stops the step before the request. The previous request header stays in force and the loop returns the input to the queue.
+When the model or output limit changes, `agent/pre-step` checks the selected window with the new cap. Clearing a chat limit restores the configured or adapter default. If the destination cannot accept the history after safe reductions, `MODEL_SWITCH_COMPACTION_FAILED` stops the step before the request. The previous request header stays in force and the loop returns the input to the queue. When the destination reports no window, fi warns once for that provider and model, sends the conversation unchanged, and can still recover from a provider-confirmed overflow.
 
 ### Summarization mechanics
 

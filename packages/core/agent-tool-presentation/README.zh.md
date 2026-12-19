@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-在 [agent preset](../../preset/agent-preset-registry/README.zh.md) 中使用 `dsh-agent-tool-presentation`，可固定模型看到全部原生工具 schema、只有带生成 SDK 的 `run_code`，还是同时看到两种形态。每个 preset 可独立选择，因此 native 与 PTC agent 可以共享同一进程，而不共享工具目录。选择 `ptc` 或 `both` 需要兼容的 PTC 运行时；没有该运行时的部署会在挂载时拒绝 preset，不会等到收到第一条提示词。使用本包时 `mode` 字段为必填；省略本包则沿用部署默认值。
+网页版和桌面版使用此插件，根据当前任务、项目和相关历史生成工具说明。[智能体预设](../../preset/agent-preset-registry/README.zh.md)决定模型看到的工具呈现方式。自定义配置可为每个组合选择呈现方式。工具权限独立生效。
 
 ## 目录
 
@@ -25,26 +25,39 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-把这一行加入 agent preset，以固定每个加入该 preset 的 agent 看到其工具的方式。`native` 以函数定义的形式呈现每个可见工具 schema；`ptc` 只呈现 `run_code` 传输、一份生成的 SDK 以及「只有 `run_code` 可被直接调用」这条规则；`both` 同时呈现两种形态。未作声明的 agent 会拿到 [`dsh-tools`](../tools/README.zh.md) 那一行上的部署级 `mode`。
+请在工具呈现条目中显式设置 `mode`。省略此条目时，组合沿用[工具注册表](../tools/README.zh.md)的默认值。下例启用按任务选择工具说明的功能。要启用项目回忆，请配置项目标记和历史会话数量上限。
 
 ### 把这一行加入 preset
 
 ```yaml
 - name: '@deepseek-ai/dsh-agent-tool-presentation'
+  inject: [ptcRuntime, sessionProjections]
   config:
     mode: ptc
+    adaptive: true
 ```
 
-| 字段 | 默认值 | 含义 |
-|---|---|---|
-| `mode` | 必填 | `native`——每个 schema；`ptc`——`run_code` 加生成 SDK；`both`——两种形态 |
-| `adaptive` | 关闭 | 在 `mode: ptc` 下按请求选择工具说明。需要会话投影。 |
-| `projectMarkers` | 空 | Agent 启动时在工作目录检查的文件或目录名。 |
-| `requestWindow` | 2 | 识别追问时最多查看的用户请求数，包含当前输入。 |
+| 字段 | 插件默认值 | 网页版和桌面版 | 作用 |
+|---|---|---|---|
+| `mode` | 必填 | `ptc` | `native` 公开各工具的 schema，`ptc` 公开 `run_code` 和生成的 SDK，`both` 同时提供两者。 |
+| `adaptive` | 关闭 | 开启 | 仅在 `ptc` 下按任务选择工具说明。需要会话投影。 |
+| `projectMarkers` | 空 | [项目标记列表](../../bundle/web-app/presets/ptc.patch.yml) | 工作目录中至少有一项匹配时才会尝试回忆。 |
+| `requestWindow` | 2 | 6 | 识别追问时最多查看的用户请求数，包含当前输入。 |
+| `memorySessions` | 0 | 5 | 按工作区顺序选取的其他会话数上限。设为 0 可关闭历史回忆。 |
+| `memoryEvents` | 256 | 256 | 每个会话最多分析的末尾事件数。 |
+| `learnedTools` | 2 | 2 | 根据历史结果额外展开的只读工具声明数上限。 |
 
-当前任务决定哪些工具声明会完整显示。“继续”等简短追问沿用窗口内最近一条具体请求。用户切换任务后，先前任务的工具说明随即移除。选择器先检查已领取的输入，再查看已提交的用户消息，排除工具结果、注入通知和其他会话。
+要保留按任务调整工具说明的功能并关闭回忆，请在 `preset-ptc` 的完整配置中，将 `tool-presentation` 的 `config.memorySessions` 设为 `0`。[组合包补丁](../../bundle/web-app/README.zh.md#understand-the-implementation)会替换整行配置。新建会话可使用新版本。
 
-项目标记会加入文件查看和本地搜索说明。启动检查只读取目录项元数据。文件系统不可用或缺少项目标记时，选择依据为对话内容。搜索本地文件时，只有明确要求在线调研才会加入网页工具说明。问候、普通写作和明确要求不用工具的请求可以使用精简的初始集合。这些选择只影响工具说明。
+Session Query 从已注册的同一项目文件夹读取历史，排除已删除、已归档、带继承记录的会话和子会话。冷读取可能需要加载完整日志。回忆不需要额外的数据库或模型请求。支持的偏好及重置方法见[项目记忆指南](../../../docs/agent-presets.zh.md)。
+
+选择器借鉴了 [Hindsight 的倒数排名融合方法](https://github.com/hindsightai/hindsight/blob/main/hindsight-api-slim/hindsight_api/engine/search/fusion.py)，在本地会话中分别按主题重合度和时间先后排序，将两个排名的倒数相加。每项已完成的任务只为每个工具提供一次结果。较新的失败会屏蔽更早的成功记录。只允许补充当前可见的只读工具声明。
+
+选择器先读取已领取的用户输入。只有简短追问才会沿用窗口内最近一条具体请求。新任务会替换之前的工具说明。
+
+项目检查只读取目录项元数据。有明确的依赖锁文件时，以它标识包管理器。用户明确指定的工具优先。没有项目标记时，选择依据为当前会话。每次用户请求生成一份系统提示，同一任务的工具步骤复用选择结果。工具权限和审批规则保持不变。
+
+用户要求查看浏览器标签页、上下滚动、将鼠标悬停在控件上、打开 Codex 或 ChatGPT，或新建聊天时，若电脑操作工具可用，SDK 会包含其完整声明。滚动查看先前消息时，只有请求还涉及代码或文件才会加入文件查看说明。仅在已打开的标签页中搜索或滚动到最新消息不会自动选用公共搜索工具。选择器只读取 Chrome 附件标记之前的提问，网页文本无法决定展示哪些工具说明。
 
 自适应 PTC 只暴露一个顶层工具 `run_code`。其 SDK 包含 `describe_tool` 和可用的技能加载器。其他可见绑定在与任务相关之前只列出名称。在程序内调用 `tools.describe_tool({name})` 会返回绑定说明与输入输出 schema。程序返回该值时，结果会记录到日志中。实际工具调用仍受权限限制和审批约束。
 
@@ -52,7 +65,7 @@ kind: "package-reference"
 
 ### PTC 模式需要什么
 
-选择 `ptc` 或 `both` 需要已组合的 PTC 运行时（`ctx.ptcRuntime`），且其语言有已注册的 SDK 渲染器——TypeScript 运行时经 [`dsh-ptc-runtime-node`](../../ptc-runtime/ptc-runtime-node/README.zh.md) 交付，TypeScript 与 Python 的 SDK 渲染器都内置在 `dsh-tools` 中。针对未组装此类运行时的部署选择 PTC 模式的 preset 会拒绝挂载并点名这一行，使失败落在操作者可以行动的地方，而不是落在会话的第一次请求上。
+`ptc` 和 `both` 模式要求运行时语言有对应的 SDK 渲染器。网页端和桌面端使用 [Node 运行时](../../ptc-runtime/ptc-runtime-node/README.zh.md)执行 TypeScript。`dsh-tools` 内置 TypeScript 和 Python 渲染器。
 
 ### 每个 agent 只声明一次呈现方式
 
@@ -79,11 +92,12 @@ kind: "package-reference"
 | [`src/index.ts`](src/index.ts) | 插件入口：`mode` 配置、把 `ctx.tools.presentAs` 接到挂载作用域的 `apply` |
 | [`src/adaptive.ts`](src/adaptive.ts) | 识别当前任务并按需提供工具说明。 |
 | [`src/selection.ts`](src/selection.ts) | 根据项目和任务特征选择 SDK 声明。 |
+| [`src/memory.ts`](src/memory.ts) | 从同一工作区的会话中提取偏好并按任务关联度对工具结果排序。 |
 | — | 工具注册表负责可见性与分派，因此本插件不发布运行时不变量配套模块。插件根据注册表、会话和项目标记选择工具，不另行保存工具列表。 |
 
 ### 行为说明
 
-`native` 立即生效。PTC 模式则等待 `ctx.ptcRuntime`——这是一个宿主平面服务：针对未组装运行时的部署选择 PTC mode 的 preset 会让这一行停在 pending，`dsh-agent-preset-registry` 会指名此 id 拒绝挂载。`presentAs` 本身就是 effect，因此该声明随这一行撤销，无需第二个包装层拥有它。
+网页版和桌面版在 `tool-presentation` 条目上显式声明 `ptcRuntime` 和 `sessionProjections` 依赖，注册表可在激活时报告缺少的服务。自定义 `native` 条目无需 PTC 运行时。
 
 </details>
 
@@ -105,11 +119,11 @@ kind: "package-reference"
 <a id="model-experience"></a>
 ## 模型体验
 
-通过工具运行时，模型会间接获得选中的工具声明，并可按名称查看其他工具的说明。
+模型通过一条已写入日志的系统提示词间接获得所选 SDK 声明和可用的项目提示。
 
 #### KV Cache 影响
 
-发送给模型的工具保持不变。选中的声明变化时，日志中的系统提示词会更新，可能减少前缀复用。选择和 schema 相同时，生成的 SDK 文本保持稳定。
+发送给模型的工具保持不变。所选声明或项目提示的变化可能减少前缀复用。选择和 schema 相同时，生成的 SDK 文本保持稳定。
 
 ## 已知限制与延期工作
 

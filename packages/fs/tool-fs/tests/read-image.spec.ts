@@ -64,6 +64,12 @@ class CatalogAdapter extends LlmAdapter {
     })
   }
 
+  override async prepareCall(provider: string, model: string) {
+    const call = await super.prepareCall(provider, model)
+    if (model === 'account-image') call.model.inputModalities = ['text', 'image']
+    return call
+  }
+
   override stream(_options: GenerateOptions): AsyncIterable<StreamChunk> {
     throw new Error('read_image tests never stream')
   }
@@ -453,6 +459,12 @@ describe('extension-less paths', () => {
 })
 
 describe('strict image-modality gate', () => {
+  it('reads an image when the account declares image input only during request preparation', async () => {
+    await writeFile(join(dir, 'red.png'), PNG_1X1)
+    const result = await readImage(await setup(), { file_path: 'red.png' }, agentOn('account-image'))
+    expect(result.content).toContainEqual(expect.objectContaining({ type: 'image' }))
+  })
+
   it('accepts an exact visual route even when the advisory model catalog omits it', async () => {
     await writeFile(join(dir, 'red.png'), PNG_1X1)
     const ctx = await setup({

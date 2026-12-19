@@ -4,8 +4,11 @@ export { ComputerUsePage } from './ComputerUsePage.tsx'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Button, Input, StateDot, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { IntegrationRequest, IntegrationSettings, ManualServer, McpConnectionView, ServerChange } from '@deepseek-ai/dsh-plugin-compat/types'
+import type { ProfileMcpChange, ProfileMcpServer } from '@deepseek-ai/dsh-plugin-manager/types'
 import type { IntegrationProps } from './IntegrationCard.tsx'
-import { LiveMcpStatus, McpCheck } from './McpStatus.tsx'
+import { ServerRow } from './McpStatus.tsx'
+import { HookDetails, HookSettingsPage } from './HookSettingsPage.tsx'
+import { Repositories } from './Repositories.tsx'
 import type { Translate } from './presentation.ts'
 import css from './IntegrationPage.module.css'
 
@@ -18,38 +21,53 @@ const itemLabels = { skill: 'skillKind', mcp: 'mcpKind', hook: 'hookKind' } as c
  * @param props - host action, card identity and localized copy.
  * @returns one integrations page.
  */
-export function IntegrationPage({ t, request, kind, useMcpInventory, watchMcp }: Pick<IntegrationProps, 't' | 'request' | 'kind' | 'useMcpInventory' | 'watchMcp'>): ReactNode {
+export function IntegrationPage({ t, request, kind, useMcpInventory, watchMcp, profileMcp }: IntegrationProps & { kind: 'repositories' | 'mcp' | 'hooks' }): ReactNode {
   const [settings, setSettings] = useState<IntegrationSettings | null>()
   const [error, setError] = useState('')
   const [pending, setPending] = useState<IntegrationRequest>()
-  const busy = pending !== undefined
-  const [notice, setNotice] = useState<'savedIntegration' | 'rescanned' | 'unchanged'>()
+  const [profileRows, setProfileRows] = useState<ProfileMcpServer[]>([])
+  const [changingProfile, setChangingProfile] = useState(false)
+  const busy = pending !== undefined || changingProfile
+  const [notice, setNotice] = useState<'savedIntegration' | 'profileSaved' | 'restartNotice' | 'rescanned' | 'unchanged'>()
   const [confirm, setConfirm] = useState('')
   const [editor, setEditor] = useState<Editor>()
   const [path, setPath] = useState('')
   const serial = useRef(0)
   const inventory = useMcpInventory(snapshot => snapshot)
   const [refresh, setRefresh] = useState(0)
+  const [expanded, setExpanded] = useState('')
   const [retry, setRetry] = useState(0)
 
-  const run = async (action: IntegrationRequest): Promise<void> => {
+  const run = async (action: IntegrationRequest): Promise<IntegrationSettings | null | undefined> => {
     const id = ++serial.current
     setPending(action)
     setNotice(undefined)
     setError('')
     try {
-      const next = await request(action)
+      const [next, profile] = await Promise.all([
+        request(action),
+        kind === 'mcp' && action.action === 'list' ? profileMcp().catch(() => null) : undefined,
+      ])
       if (serial.current !== id) return
+      if (profile === null) setError(t('profileError'))
+      if (profile !== undefined) setProfileRows(profile?.servers ?? [])
       setSettings(next)
       if (action.action === 'list' && kind === 'mcp' && settings) {
         setRefresh(value => value + 1)
         if (inventory.status === 'failed') setRetry(value => value + 1)
       }
+      if (action.action === 'server') {
+        if (action.change.action === 'save') {
+          setExpanded(action.change.server.serverName)
+          setRefresh(value => value + 1)
+        } else if (action.change.action === 'delete') setExpanded('')
+      }
       if (action.action === 'rescan') setNotice(action.revision === next?.revision ? 'unchanged' : 'rescanned')
-      else if (action.action !== 'list' && action.action !== 'test') setNotice('savedIntegration')
+      else if (action.action !== 'list' && action.action !== 'test' && action.action !== 'authorize') setNotice('savedIntegration')
       setEditor(undefined)
       setPath('')
       setConfirm('')
+      return next
     } catch (failure) {
       if (serial.current === id) setError(failure instanceof Error && failure.message ? failure.message : t('unknownError'))
     } finally {
@@ -59,7 +77,7 @@ export function IntegrationPage({ t, request, kind, useMcpInventory, watchMcp }:
   useEffect(() => {
     void run({ action: 'list' })
     return () => { serial.current++ }
-  }, [request])
+  }, [request, kind, profileMcp])
 
   const watched = kind === 'mcp' ? settings?.revision : undefined
   useEffect(() => {
@@ -76,7 +94,34 @@ export function IntegrationPage({ t, request, kind, useMcpInventory, watchMcp }:
     }
     return groups
   }, [inventory, watched])
-  const profiles = live?.get(undefined) ?? []
+  const connections = live?.get(undefined) ?? []
+  const profiles: { row: McpConnectionView; server?: ProfileMcpServer }[] = profileRows.map(server => ({
+    server,
+    row: (server.enabled ? connections.find(row => row.serverName === server.serverName) : undefined)
+      ?? { ...server, profile: true, state: 'disconnected', tools: [] },
+  }))
+  for (const row of connections) {
+    if (!profileRows.some(server => server.serverName === row.serverName)) profiles.push({ row })
+  }
+
+  const updateProfile = async (change: ProfileMcpChange): Promise<void> => {
+    const id = ++serial.current
+    setChangingProfile(true)
+    setNotice(undefined)
+    setError('')
+    try {
+      const result = await profileMcp(change)
+      if (id !== serial.current) return
+      setProfileRows(result.servers)
+      if (result.application === 'restart-required') setNotice('restartNotice')
+      else if (result.application === 'applied') setNotice('profileSaved')
+      else setError(t('profileError'))
+    } catch {
+      if (id === serial.current) setError(t('profileError'))
+    } finally {
+      if (id === serial.current) setChangingProfile(false)
+    }
+  }
 
   let message: ReactNode = null
   if (notice) message = <div role="status" className={css.status}><StateDot state="done" />{t(notice)}</div>
@@ -106,8 +151,13 @@ export function IntegrationPage({ t, request, kind, useMcpInventory, watchMcp }:
   }
 
   return (
-    <div className={css.stack} aria-busy={busy}>
-      <div className={css.hint}>{t('newSessions')} {t('trust')}</div>
+    <div className={kind !== 'repositories' ? `${css.section} ${css.stack}` : css.stack} aria-busy={busy}>
+      {kind !== 'repositories' && <h2>{t(kind)}</h2>}
+      {kind === 'mcp' && <div className={css.hint}>{t('mcpInfo')}</div>}
+      {kind === 'hooks' ? <div className={css.hint}>{t('hookIntro')} {t('hookTrust')}</div>
+        : <div className={css.hint}>{t('newSessions')} {t('trust')}</div>}
+      {kind === 'hooks' && <HookSettingsPage key={revision} t={t} settings={settings} busy={busy} run={run} message={message} />}
+      {kind !== 'hooks' && message}
       {kind === 'mcp' && editor !== undefined
         ? <ServerEditor editor={editor} busy={busy} t={t} save={change} cancel={() => { edit() }} />
         : null}
@@ -121,49 +171,34 @@ export function IntegrationPage({ t, request, kind, useMcpInventory, watchMcp }:
             </div>
           </div>
           {inventory.status === 'failed' && !busy && <div role="alert" className={css.error}>{t('mcpUnavailable')}</div>}
+          {servers.length > 0 && <div className={css.serverList}>
+            {servers.map((entry) => {
+              const { serverName } = entry.server
+              return <ServerRow key={serverName + ':' + String(refresh)} t={t} entry={entry} rows={live?.get(serverName) ?? []}
+                auto={!!live} request={request} revision={revision}
+                test={settings.test?.serverName === serverName ? settings.test : undefined}
+                busy={busy} run={run} change={change} edit={edit} open={expanded === serverName}
+                toggle={() => { setExpanded(expanded === serverName ? '' : serverName) }} />
+            })}
+          </div>}
           {servers.length > 0 && <div className={css.hint}>{t('mcpCheckHint')}</div>}
-          {servers.map((entry) => {
-            const { server, enabled } = entry
-            const { serverName } = server
-            const testing = pending?.action === 'test' && pending.serverName === serverName
-            const confirming = confirm === 'test:' + serverName
-            const connections = live?.get(serverName)
-            const test = settings.test?.serverName === serverName ? settings.test : undefined
-            return <section key={serverName} className={css.box}>
-              <div className={css.row}>
-                <div className={css.grow}>
-                  <strong>{serverName}</strong>
-                  <div className={css.hint}>{server.transport === 'stdio' ? t('localProcess') : t('remoteHttp')} · {t(server.toolLoading === 'on-demand' ? 'onDemand' : 'always')}</div>
-                  <code>{server.transport === 'stdio' ? [server.command, ...server.args].join(' ') : server.url}</code>
-                </div>
-                <Button variant="outline" size="sm" disabled={busy} onClick={() => { setConfirm('test:' + serverName) }}>
-                  {t('testConnection')}
-                </Button>
-                <Button variant="outline" size="sm" disabled={busy} onClick={() => { edit(entry) }}>{t('edit')}</Button>
-                {remove(serverName, () => { change({ action: 'delete', serverName }) })}
-                <Switch checked={enabled} disabled={busy} label={t('enableServer', { name: serverName })}
-                  onChange={(value) => { change({ action: 'toggle', serverName, enabled: value }) }} />
-              </div>
-              {!enabled && <div className={css.status}><StateDot state="idle" />{t('mcpDisabled')}</div>}
-              {enabled && connections && <LiveMcpStatus t={t} rows={connections} />}
-              {testing ? <div role="status" className={css.status}><StateDot state="ongoing" />{t('testing')}</div>
-                : confirming && confirmAction(t(server.transport === 'stdio' ? 'testLocal' : 'testRemote'), t('runTest'), { action: 'test', revision, serverName })}
-              {(!connections || test) && <McpCheck key={enabled ? `enabled-${refresh}` : `${revision}-${refresh}`}
-                t={t} request={request} test={test} hidden={testing || confirming}
-                auto={enabled && !!live && !connections} revision={revision} serverName={serverName} />}
-            </section>
-          })}
-          {profiles.length > 0 && <strong>{t('mcpProfile')}</strong>}
-          {profiles.map(row => <section key={row.serverName} className={css.box}>
-            <div className={css.grow}>
-              <strong>{row.serverName}</strong>
-              <div className={css.hint}>{t(row.transport === 'stdio' ? 'localProcess' : 'remoteHttp')} · {t(row.toolLoading === 'on-demand' ? 'onDemand' : 'always')}</div>
+          {profiles.length > 0 && <>
+            <strong>{t('mcpProfile')}</strong>
+            <div className={css.serverList}>
+              {profiles.map(({ row, server }) => <ServerRow key={server?.key ?? row.serverName} t={t} rows={[row]}
+                request={request} revision={revision}
+                profile={server && { server, change: (action) => { void updateProfile({ key: server.key, action }) } }}
+                auto={false} busy={busy} run={run} change={change} edit={edit} open={expanded === 'profile:' + row.serverName}
+                toggle={() => { setExpanded(expanded === 'profile:' + row.serverName ? '' : 'profile:' + row.serverName) }} />)}
             </div>
-            <LiveMcpStatus t={t} rows={[row]} />
-          </section>)}
+            <div className={css.hint}>{t('profileHint')}</div>
+          </>}
         </div>
         : null}
-      {kind === 'localPlugins' ? <>
+      {kind === 'repositories' ? <>
+        <div className={css.hint}>{t('importInfo')}</div>
+        <Repositories t={t} settings={settings} pending={pending} run={run} />
+        <strong>{t('installedPlugins')}</strong>
         <form className={css.box} onSubmit={(event) => {
           event.preventDefault()
           if (!busy && path.trim()) void run({ action: 'import', revision, path: path.trim() })
@@ -172,7 +207,6 @@ export function IntegrationPage({ t, request, kind, useMcpInventory, watchMcp }:
             <Input required value={path} disabled={busy} onChange={(event) => { setPath(event.target.value) }} />
           </label>
           <div className={css.row}>
-            <div className={css.grow}>{t('importInfo')}</div>
             <Button variant="primary" type="submit" disabled={busy || !path.trim()}>{t('importLocal')}</Button>
           </div>
         </form>
@@ -192,14 +226,15 @@ export function IntegrationPage({ t, request, kind, useMcpInventory, watchMcp }:
             ? confirmAction(t('rescanWarning'), t('confirmRescan'), { action: 'rescan', revision, id: plugin.id })
             : null}
           {plugin.items.map(item => <div className={css.item} key={item.id}>
-            <span>{t(itemLabels[item.kind])} · {item.name}</span>
-            <Switch label={t('enableServer', { name: item.name })} checked={item.enabled} disabled={busy || !plugin.enabled}
+            <div className={css.grow}>{t(itemLabels[item.kind])} · {item.name}
+              {item.kind === 'hook' && <HookDetails t={t} hook={item.hook} />}
+            </div>
+            <Switch label={t('enableServer', { name: item.name })} checked={item.enabled} disabled={busy || !plugin.enabled || (item.kind === 'hook' && !item.hook && !item.enabled)}
               onChange={(enabled) => { void run({ action: 'enable', target: { kind: item.kind, pluginId: plugin.id, itemId: item.id }, revision, enabled }) }} />
           </div>)}
           {plugin.diagnostics.map(({ message }, index) => <div className={css.hint} key={index}>{message}</div>)}
         </section>)}
       </> : null}
-      {message}
     </div>
   )
 }
@@ -273,9 +308,10 @@ function ServerEditor({ t, editor, cancel, save, busy }: {
         </div>
         : <>
           {entries.map((entry, i) => <div className={css.row} key={i}>
-            <Input aria-label={t('keyName')} placeholder={t('keyName')} required value={entry.key}
+            <Input className={css.grow ?? ''} aria-label={t('keyName')} placeholder={t('keyName')} required value={entry.key}
               onChange={(event) => { setEntries(entries.map((e, j) => i === j ? { ...e, key: event.target.value } : e)) }} />
-            <Input aria-label={t('keyValue')} placeholder={t('keyValue')} autoComplete="new-password" type="password" value={entry.value}
+            <Input className={css.grow ?? ''} aria-label={t('keyValue')} placeholder={t('keyValue')}
+              autoComplete="new-password" type="password" value={entry.value}
               onChange={(event) => { setEntries(entries.map((e, j) => i === j ? { ...e, value: event.target.value } : e)) }} />
             <Button type="button" size="sm" onClick={() => { setEntries(entries.filter((_, j) => j !== i)) }}>{t('remove')}</Button>
           </div>)}

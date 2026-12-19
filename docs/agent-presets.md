@@ -1,129 +1,37 @@
-# Agent Presets Guide
+# Automatic Cordis and project memory
 
 English | [中文](agent-presets.zh.md)
 
-Presets define what tools and capabilities an agent session has access to.
+Web and Desktop use one agent called **Automatic**. Choose a model and a project folder, then describe the task. You can move from reviewing code to writing release notes in the same chat. Your permissions stay in effect throughout.
 
-## Preset Types
+## How the agent adapts
 
-| Preset | Description |
-|--------|-------------|
-| `standard` | Full coding agent with all tools |
-| `minimal` | Fixed prompt, shell-only |
-| `comprehensive` | Opinionated enterprise workflow preset |
-| `ptc` | Production testing configuration |
+fi uses your message to select tool instructions. It can also check the working directory for project markers such as `.git`, `package.json` or `pyproject.toml`. A follow-up like “keep going” can refer back to a recent task. A new task replaces the previous tool guidance in the system prompt.
 
-## Preset Structure
+For example, “Find the failing tests” brings in file search and shell instructions. “Write a haiku” leaves those out. The model can look up other available tools as needed. Showing or hiding instructions never grants access to a tool.
 
-Each preset is a directory containing:
+## What carries across chats
 
-- `agent.cordis.yml` - The composition file (required)
-- `preset.yml` - Metadata (name, description)
+In a recognized project, fi can recall preferences from completed requests in other chats attached to the same workspace folder. Use a short, direct statement in English. The examples below show the supported kinds of preference.
 
-## Composition Rules
+| Say this in one chat | Effect on a later request |
+|---|---|
+| “We use pnpm.” | fi can suggest pnpm for coding tasks. A single recognized lockfile takes priority. |
+| “Always use Vitest.” | fi can suggest Vitest when you ask it to run tests. |
+| “I prefer concise answers.” | fi can carry that preference into a new chat. Asking for detail overrides it for that request. |
 
-### Host vs. Preset Plane
+For similar tasks, fi can also bring back instructions for read-only tools that worked before. A more recent failure suppresses an older success. Recall uses a limited window of chat history, so keep essential project rules in `AGENTS.md`.
 
-**Host composition** (base.cordis.yml, web.cordis.yml):
-- Registries (tools, sessions, agents)
-- Persistence, sandbox, approval stack
-- Model route
-- Cross-session services
+## Correct or clear a preference
 
-**Preset composition** (agent.cordis.yml):
-- Per-session tool plugins
-- Persona and prompt sections
-- Compaction policies
-- Session-local state
+A newer preference replaces an earlier one. For example, send “Switch to Jest.” To suppress earlier preferences and tool outcomes, send **Forget project memory** as a message on its own. The reset applies while that message is in the recall window. Archiving or deleting a source chat excludes it from subsequent recall. These actions leave earlier prompts and logs intact.
 
-### Isolate Realms
+## What the model receives
 
-Any service published in a preset **must** sit inside a group with an `isolate` realm:
+fi selects hints locally from existing session logs. The selected hints and tool instructions become part of the prompt sent to your model provider and recorded in the current chat. Recall excludes excerpts from other chats, tool output and attached Chrome page text. You need no separate memory service.
 
-```yaml
-- id: my-group
-  name: cordis:group
-  group: true
-  isolate:
-    myService: true  # Entry-local realm
-  config:
-    - id: provider-row
-      name: '@deepseek-ai/dsh-my-service'
-```
+## Configuration and older chats
 
-Without `isolate`, the service publishes into the root realm (process-global), which causes:
-- Collision on second session mounting the preset
-- Host readers resolving the wrong instance
+The [Web and Desktop bundle](../packages/bundle/web-app/README.md) declares Automatic once under the ID `ptc`, short for Programmatic Tool Calling. Cordis loads the plugins from that declaration. fi generates the working prompt as you chat and leaves the configuration files unchanged.
 
-### Row Categories
-
-| Category | Needs Isolate? | Example |
-|----------|----------------|---------|
-| Tools (consume host) | No | `tool-bash`, `tool-fs` |
-| Services (publish) | **Yes** | `plan-mode`, `compaction` |
-| Host providers | **Yes** | `workflow-worker-thread` |
-
-## Creating a Custom Preset
-
-1. Copy an existing preset directory
-2. Edit `preset.yml` to update name/description
-3. Edit `agent.cordis.yml` to modify composition
-4. Validate with `standingKeyFor(id)`
-
-## Tool Organization
-
-### Shell Tools
-- `tool-bash` / `tool-pwsh` - One-shot commands
-- `tool-bash-persistent` / `tool-pwsh-persistent` - Persistent sessions
-
-### Filesystem Tools
-- `tool-fs` - Read/write files
-- `tool-fs-search` - Grep/glob search
-
-### Subagent Tools
-- `tool-subagent` - Spawn new agent
-- `tool-subagent-fork` - Inherit context
-- `tool-subagent-control` - Manage agents
-
-### Workflow Tools
-- `tool-workflow` - Execute workflows
-- `tool-ralph` - Spec-driven agent loops
-
-## Configuration Options
-
-### Persona
-```yaml
-- id: persona
-  name: '@deepseek-ai/dsh-persona'
-  config:
-    prefix: You are a coding assistant.
-    suffix: Your working directory is {{cwd}}.
-```
-
-### Web Tools
-```yaml
-- id: tool-web
-  name: '@deepseek-ai/dsh-tool-web'
-  config:
-    fetch: true
-    searchTimeoutMs: 60000
-```
-
-## Debugging
-
-### Mount Validation
-```
-standingKeyFor('my-preset')
-```
-
-Returns success or specific error:
-- `Cannot find package ...` - Missing dependency
-- `invalid config: ...` - Bad configuration
-- `N row(s) did not activate` - Missing service
-- `row(s) published process-global service(s)` - Missing isolate realm
-
-### Inspect Providers
-```
-cordis_inspect what:"services"
-cordis_inspect what:"api" name:"agentPresets"
-```
+For recall limits and how to disable recall, see [adaptive tool presentation](../packages/core/agent-tool-presentation/README.md#use-this-package). If you used Standard, Minimal or Creator, check the [upgrade guide](upgrade-guide/v1.0.4/adaptive-cordis/guide.md) before reopening restricted sessions. Automatic offers more tools than the former Minimal preset.

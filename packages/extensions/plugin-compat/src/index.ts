@@ -1,7 +1,7 @@
 /** Scoped persistent compatibility-plugin registry. */
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync } from 'node:fs'
-import { mkdir, readFile, realpath } from 'node:fs/promises'
+import { mkdir, readFile, realpath, rm } from 'node:fs/promises'
 import { basename, isAbsolute, join, resolve } from 'node:path'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
@@ -9,9 +9,11 @@ import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import schema from '@deepseek-ai/schemastery'
 import type { PluginInventory } from './manifest.ts'
+import { initialCatalog } from './catalog.ts'
+import type { Login } from './oauth.ts'
 import type { Document, StoredPlugin, StoredWorkspace } from './document.ts'
-import type { IntegrationRequest, IntegrationSettings, McpConnectionView } from './types.ts'
-import { manualConfig, mountServers, mountManagedPlugins } from './runtime.ts'
+import type { IntegrationRequest, IntegrationSettings, ManualHookId, McpConnectionView } from './types.ts'
+import { manualConfig, mountServers, mountManagedPlugins, mountManualHooks, pluginServer } from './runtime.ts'
 import type { ManagedPlugin, ManagedPluginId, ManagedPluginItemId, ManagedPluginMutation, ManagedPluginOverrideTarget, ManagedPluginScope, ManagedPluginSnapshot } from './types.ts'
 export type * from './types.ts'
 export { mountManagedPlugins } from './runtime.ts'
@@ -22,6 +24,12 @@ export type WorkspacePathResolver = (workspaceId: WorkspaceId) => string | undef
 export interface Config {
   /** Directory containing the Host-owned compatibility document. */
   readonly home?: string
+  /** Maximum compressed and expanded repository archive size in bytes. */
+  readonly maxArchiveBytes?: number
+  /** Deadline for a repository download in milliseconds. */
+  readonly repositoryTimeoutMs?: number
+  /** Deadline for interactive MCP authorization in milliseconds. */
+  readonly oauthTimeoutMs?: number
   /** Maximum number of source files read during one scan. */
   readonly maxFiles?: number
   /** Maximum bytes read from one source file. */
@@ -33,6 +41,9 @@ export interface Config {
 }
 /** Cordis loader schema for compatibility management bounds. */
 export const Config: schema<Config> = schema.object({
+  maxArchiveBytes: schema.natural().min(1).required(false),
+  repositoryTimeoutMs: schema.natural().min(1).max(2_147_483_647).required(false),
+  oauthTimeoutMs: schema.natural().min(1).max(2_147_483_647).required(false),
   home: schema.string().min(1).required(false),
   maxFiles: schema.natural().min(1).required(false),
   maxFileBytes: schema.natural().min(1).required(false),
@@ -56,6 +67,9 @@ export class PluginCompatService extends Service {
   static inject = []
   private readonly path: string
   private readonly scanBounds: Pick<Config, 'maxFiles' | 'maxFileBytes' | 'maxTotalBytes' | 'maxEntries'>
+  private readonly limits: Config
+  private readonly metadata = new Map<string, URL>()
+  private readonly logins = new Map<string, Promise<Login>>()
   private tail = Promise.resolve()
   private readonly lifetime = new AbortController()
   private revisionChanged = new AbortController()
@@ -64,6 +78,7 @@ export class PluginCompatService extends Service {
     super(ctx, 'pluginCompat')
     let parsed: Config
     try { parsed = Config(config) } catch (error) { throw new TypeError('plugin compatibility configuration is invalid', { cause: error }) }
+    this.limits = parsed
     this.path = join(resolveDshHome(parsed.home), 'plugin-compat.json')
     this.scanBounds = {
       ...(parsed.maxFiles === undefined ? {} : { maxFiles: parsed.maxFiles }),
@@ -73,14 +88,15 @@ export class PluginCompatService extends Service {
     }
     ctx.effect(() => async () => {
       this.lifetime.abort()
-      await Promise.allSettled([this.tail, ...this.checks.values()])
+      await Promise.allSettled([this.tail, ...this.checks.values(), ...[...this.logins.values()].map(async login => (await login).token)])
     }, 'plugin-compat.dispose')
-    ctx.on('agent/created', async ({ agent, signal }) => {
+    ctx.on('agent/created', async ({ agent, source, signal }) => {
       if (!existsSync(this.path)) return
       const doc = await this.read()
+      if (doc.hooks && !doc.hooks.paused) await mountManualHooks(agent, doc.hooks.commands, source, signal)
       if (doc.global.length || Object.keys(doc.workspaces).length) {
         const plugins = await this.resolvePlugins(doc, agent.session.header.cwd)
-        await mountManagedPlugins(agent, plugins, signal)
+        await mountManagedPlugins(agent, plugins, signal, new Map(doc.global.map(plugin => [plugin.id, plugin.items])), source)
       }
       if (doc.servers?.length) await mountServers(agent, doc.servers, signal)
     })
@@ -115,7 +131,7 @@ export class PluginCompatService extends Service {
     return candidates.flatMap((value) => {
       const applied = view(value, local.overrides[value.id])
       if (!applied.enabled) return []
-      const enabledItems = applied.items.filter(item => item.enabled)
+      const enabledItems = applied.items.filter(item => item.enabled && !(doc.hooks?.paused && item.kind === 'hook'))
       if (enabledItems.length === 0) return []
       const dataDir = join(this.path, '..', 'plugin-data', value.id)
       const inventory = scanPluginRoot({
@@ -152,9 +168,85 @@ export class PluginCompatService extends Service {
     }
     const scope = { kind: 'global' } as const
     const resolver = () => undefined
+    let authorizationUrl: string | undefined
     const apply = async (): Promise<ManagedPluginSnapshot> => {
       switch (request.action) {
         case 'list': return this.list(scope, resolver)
+        case 'repository':
+        case 'install': {
+          const { repositoryName, discover, materialize } = await import('./repositories.ts')
+          const repo = repositoryName(request.repo)
+          const signal = AbortSignal.any([this.lifetime.signal, this.revisionChanged.signal,
+            AbortSignal.timeout(this.limits.repositoryTimeoutMs ?? 60_000)])
+          const doc = await this.read()
+          if (doc.revision !== request.revision) throw new Error('Repository settings changed. Refresh and retry.')
+          const catalog = doc.repositories ?? initialCatalog()
+          const existing = catalog.find(item => item.repo === repo)
+          if (request.action === 'install') {
+            const plugin = existing?.plugins.find(item => item.name === request.name)
+            if (!existing || !plugin) throw new Error('Unknown marketplace plugin.')
+            const root = await materialize(join(this.path, '..', 'plugin-installations'), repo, plugin.path, this.limits, signal)
+            try {
+              const { inspectLocalPlugin } = await import('./manifest.ts')
+              return (await this.mutate(scope, request.revision, resolver, (doc, plane) => {
+                const inventory = inspectLocalPlugin(root, { ...this.scanBounds, dialect: existing.origin })
+                const added = record(inventory)
+                if (!inventory.valid || added.name !== plugin.name || !added.items.length) {
+                  throw new Error('This plugin has no compatible components or its manifest is invalid.')
+                }
+                insertPlugin(doc, plane, plane, added)
+              })).snapshot
+            } catch (error) {
+              await rm(root, { recursive: true, force: true })
+              throw error
+            }
+          }
+          if (request.operation === 'add' && existing) throw new Error('This repository is already listed.')
+          if (request.operation !== 'add' && !existing) throw new Error('Unknown repository.')
+          const next = request.operation === 'remove' ? undefined : await discover(repo, this.limits, signal)
+          return (await this.mutate(scope, request.revision, resolver, (doc) => {
+            doc.repositories = [...catalog.filter(item => item !== existing), ...next ? [next] : []]
+              .map(item => ({ ...item, plugins: [...item.plugins] }))
+          })).snapshot
+        }
+        case 'authorize':
+        case 'finish': {
+          const key = JSON.stringify([request.revision, request.serverName])
+          if (request.action === 'authorize') {
+            const doc = await this.read()
+            const entry = serverEntries(doc).find(row => row.server.serverName === request.serverName)
+            if (!entry || doc.revision !== request.revision || entry.server.transport !== 'streamable-http') {
+              throw new Error('Refresh the server settings before signing in.')
+            }
+            const signal = AbortSignal.any([this.lifetime.signal, this.revisionChanged.signal,
+              AbortSignal.timeout(this.limits.oauthTimeoutMs ?? 300_000)])
+            const { signIn } = await import('./oauth.ts')
+            const login = this.logins.get(key) ?? signIn(entry.server.url + (entry.query ?? ''), request.clientId, signal, this.metadata.get(key))
+            this.logins.set(key, login)
+            try {
+              authorizationUrl = (await login).url
+              signal.addEventListener('abort', () => { this.logins.delete(key) }, { once: true })
+            } catch (error) {
+              this.logins.delete(key)
+              throw error
+            }
+            return this.list(scope, resolver)
+          }
+          const login = this.logins.get(key)
+          if (!login) throw new Error('Start sign-in again.')
+          let token: string
+          try { token = await (await login).token }
+          catch (_error) { throw new Error('Sign-in was cancelled or expired. Try again.') }
+          finally { this.logins.delete(key) }
+          return (await this.mutate(scope, request.revision, resolver, (doc) => {
+            const entry = serverEntries(doc).find(row => row.server.serverName === request.serverName)
+            if (!entry || entry.server.transport !== 'streamable-http') throw new Error('Unknown MCP server')
+            const values = Object.fromEntries(Object.entries(entry.values).filter(([key]) => key.toLowerCase() !== 'authorization'))
+            const updated = { ...entry, values: { ...values, Authorization: 'Bearer ' + token }, oauth: 'connected' as const }
+            const linked = linkedServer(doc, request.serverName)
+            saveEntry(doc, entry.server.serverName, { ...updated, enabled: linked?.item.enabled ?? entry.enabled })
+          })).snapshot
+        }
         case 'import':
           if (!isAbsolute(request.path)) throw new Error('Choose an absolute plugin directory on the host')
           return (await this.importLocal(scope, request.path, request.revision, resolver)).snapshot
@@ -163,7 +255,7 @@ export class PluginCompatService extends Service {
           return (await this.mutate(scope, request.revision, resolver, (doc, plane) => {
             const current = plane.find(entry => entry.id === request.id)
             if (!current) throw new Error('Unknown local plugin')
-            const scanned = inspectLocalPlugin(current.path, this.scanBounds)
+            const scanned = inspectLocalPlugin(current.path, { ...this.scanBounds, dialect: current.origin })
             if (!scanned.valid || scanned.id !== current.identity || scanned.root !== current.path) {
               throw new Error('The plugin is invalid or its identity changed. Check the manifest before importing it again.')
             }
@@ -182,16 +274,34 @@ export class PluginCompatService extends Service {
         }
         case 'remove': return (await this.remove(scope, request.id, request.revision, resolver)).snapshot
         case 'enable': return (await this.setEnabled(scope, request.target, request.enabled, request.revision, resolver)).snapshot
+        case 'hook': {
+          const { updateHooks } = await import('./document.ts')
+          return (await this.mutate(scope, request.revision, resolver, (doc) => { updateHooks(doc, request.change) })).snapshot
+        }
         case 'server': {
-          const { updateServers } = await import('./document.ts')
+          const { clearItemOverrides, updateServers } = await import('./document.ts')
           return (await this.mutate(scope, request.revision, resolver, (doc) => {
-            doc.servers = updateServers(doc.servers ?? [], request.change)
+            const change = request.change
+            const name = change.action === 'save' ? change.server.serverName : change.serverName
+            const linked = linkedServer(doc, name)
+            if (!linked) {
+              doc.servers = updateServers(doc.servers ?? [], change)
+              return
+            }
+            const entry = linked.item.mcp
+            if (!entry) throw new Error('Missing plugin server')
+            const [next] = updateServers([{ ...entry, enabled: linked.item.enabled }], change)
+            if (next) saveEntry(doc, name, next)
+            else linked.plugin.items = linked.plugin.items.filter(item => item !== linked.item)
+            if (!next || change.action === 'save') {
+              clearItemOverrides(doc, linked.plugin.id, linked.item.id)
+            }
           })).snapshot
         }
       }
     }
-    const { revision, plugins, servers = [] } = await apply()
-    return { revision, plugins, servers }
+    const { revision, plugins, hooks, servers = [], repositories = initialCatalog() } = await apply()
+    return { revision, plugins, servers, repositories, ...hooks && { hooks }, ...authorizationUrl && { authorizationUrl } }
   }
 
   /**
@@ -206,8 +316,10 @@ export class PluginCompatService extends Service {
     const doc = await this.read()
     if (doc.revision !== revision) throw new Error('plugin compatibility update rejected: revision conflict')
     const { Config, watchMcpServers } = await import('@deepseek-ai/dsh-mcp-client')
-    const manual = (doc.servers ?? []).filter(entry => entry.enabled)
-      .map(({ server, values }) => manualConfig(server, values, Config))
+    const manual = serverEntries(doc).filter(entry => entry.enabled)
+      .map(({ server, values, query }) => ({
+        ...manualConfig(server, values, Config, query), ...linkedServer(doc, server.serverName) && { failOnStartupError: true },
+      }))
     yield* watchMcpServers(this.ctx, manual, lifetime)
   }
 
@@ -215,14 +327,29 @@ export class PluginCompatService extends Service {
     const lifetime = AbortSignal.any([this.lifetime.signal, this.revisionChanged.signal])
     const doc = await this.read()
     if (doc.revision !== revision) throw new Error('plugin compatibility update rejected: revision conflict')
-    const entry = doc.servers?.find(row => row.server.serverName === serverName)
+    const entry = serverEntries(doc).find(row => row.server.serverName === serverName)
     if (!entry) throw new Error('Unknown MCP server')
     const { Config, inspectMcpServer } = await import('@deepseek-ai/dsh-mcp-client')
-    const result = await inspectMcpServer(manualConfig(entry.server, entry.values, Config), lifetime)
+    const link = linkedServer(doc, serverName)
+    if (link) {
+      const { inspectLocalPlugin } = await import('./manifest.ts')
+      const inventory = inspectLocalPlugin(link.plugin.path, { ...this.scanBounds, dialect: link.plugin.origin })
+      if (!inventory.valid || inventory.fingerprint !== link.plugin.fingerprint) throw new Error('Review the changed plugin before testing its server.')
+    }
+    const challengeInfo: { oauth?: boolean } = {}
+    const result = await inspectMcpServer(manualConfig(entry.server, entry.values, Config, entry.query), lifetime, (response) => {
+      const challenge = response.headers.get('www-authenticate') ?? ''
+      if (!/\bBearer\b/i.test(challenge)) return
+      challengeInfo.oauth = true
+      const metadata = /resource_metadata="([^"]+)"/i.exec(challenge)?.[1]
+      if (metadata && URL.canParse(metadata) && !lifetime.aborted) {
+        this.metadata.set(JSON.stringify([revision, serverName]), new URL(metadata))
+      }
+    })
     lifetime.throwIfAborted()
-    const { plugins, servers = [] } = this.snapshotFor(doc, { kind: 'global' }, { plugins: [], overrides: {} })
+    const { plugins, servers = [], repositories = initialCatalog() } = this.snapshotFor(doc, { kind: 'global' }, { plugins: [], overrides: {} })
     const test = typeof result === 'string' ? { serverName, result } : { serverName, result: result.length, tools: result }
-    return { revision, plugins, servers, test }
+    return { revision, plugins, servers, repositories, test: { ...test, ...challengeInfo } }
   }
 
   /** Import one existing local plugin root after a bounded compatibility scan.
@@ -244,11 +371,7 @@ export class PluginCompatService extends Service {
       const scanned = inspectLocalPlugin(resolve(path), this.scanBounds)
       if (!scanned.valid) throw new Error('plugin compatibility import rejected: invalid manifest')
       const added = record(scanned)
-      const workspacePlugins = Object.values(doc.workspaces).flatMap(workspace => workspace.plugins)
-      const duplicate = all.some(current => current.path === added.path || current.identity === added.identity)
-        || (scope.kind === 'global' && workspacePlugins.some(current => current.path === added.path || current.identity === added.identity))
-      if (duplicate) throw new Error('plugin compatibility import rejected: directory or plugin identity already associated')
-      plane.push(added)
+      insertPlugin(doc, plane, all, added)
     })
   }
   /** Remove a managed association and any references owned by its scope.
@@ -356,10 +479,15 @@ export class PluginCompatService extends Service {
         const local = await this.local(doc, scope, resolver)
         const plane = scope.kind === 'global' ? doc.global : local.plugins
         const changed = op(doc, plane, [...doc.global, ...local.plugins], local) !== false
-        if (changed) doc.revision++
+        if (changed) {
+          doc.revision++
+          const { parseDocument } = await import('./document.ts')
+          parseDocument(doc)
+        }
         result = { snapshot: this.snapshotFor(doc, scope, local) }
         if (!changed) return
         await writeFileAtomic(this.path, JSON.stringify(doc, undefined, 2) + '\n', { mode: 0o600, dirMode: 0o700 })
+        this.metadata.clear()
         this.revisionChanged.abort()
         this.revisionChanged = new AbortController()
       })
@@ -388,10 +516,20 @@ export class PluginCompatService extends Service {
   ): ManagedPluginSnapshot {
     const globals = doc.global.map(value => view(value, local.overrides[value.id], scope.kind === 'global'))
     const locals = scope.kind === 'global' ? [] : local.plugins.map(value => view(value, local.overrides[value.id], true))
-    const servers = scope.kind === 'global' ? doc.servers?.map(({ server, enabled, values }) => ({
-      server, enabled, keys: Object.keys(values),
-    })) : undefined
-    return { scope, revision: doc.revision, activation: 'new-session-required', plugins: [...globals, ...locals], ...servers && { servers } }
+    const servers = scope.kind === 'global' ? serverEntries(doc).map(({ server, enabled, values, oauth }) => {
+      const linked = linkedServer(doc, server.serverName)
+      return {
+        server, enabled, keys: Object.keys(values), ...oauth && { oauth },
+        ...linked && { plugin: {
+          id: linked.plugin.id as ManagedPluginId, name: linked.plugin.name, enabled: linked.plugin.enabled, item: linked.item.name,
+        } },
+      }
+    }) : undefined
+    const hooks = scope.kind === 'global' && doc.hooks && {
+      paused: doc.hooks.paused,
+      commands: doc.hooks.commands.map(row => ({ ...row, id: row.id as ManualHookId })),
+    }
+    return { scope, ...hooks && { hooks }, revision: doc.revision, activation: 'new-session-required', plugins: [...globals, ...locals], ...servers && { servers, repositories: doc.repositories ?? initialCatalog() } }
   }
 
   private async read(): Promise<Document> {
@@ -403,7 +541,20 @@ export class PluginCompatService extends Service {
       throw new Error('plugin compatibility state is invalid JSON', { cause: error })
     }
     const { parseDocument } = await import('./document.ts')
-    return parseDocument(raw)
+    const doc = parseDocument(raw)
+    for (const plugin of doc.global) {
+      if (!plugin.items.some(item => (item.kind === 'mcp' && !item.mcp) || (item.kind === 'hook' && !item.hook))) continue
+      const { inspectLocalPlugin } = await import('./manifest.ts')
+      const inventory = inspectLocalPlugin(plugin.path, { ...this.scanBounds, dialect: plugin.origin })
+      if (!inventory.valid || inventory.fingerprint !== plugin.fingerprint) continue
+      for (const item of plugin.items) {
+        const hook = inventory.hooks.find(row => row.id === item.id)
+        if (hook && !item.hook) item.hook = hookPreview(hook)
+        const server = inventory.mcpServers.find(row => row.id === item.id)
+        if (server && !item.mcp) item.mcp = pluginServer(inventory, server)
+      }
+    }
+    return doc
   }
 
   private assertOpen(): void {
@@ -411,10 +562,55 @@ export class PluginCompatService extends Service {
   }
 }
 
+type StoredServer = NonNullable<Document['servers']>[number]
+
+function linkedServer(doc: Document, name: string) {
+  for (const plugin of doc.global) {
+    const item = plugin.items.find(item => item.mcp?.server.serverName === name)
+    if (item) return { plugin, item }
+  }
+  return undefined
+}
+
+function serverEntries(doc: Document): StoredServer[] {
+  const linked = doc.global.flatMap(plugin => plugin.items.flatMap(item =>
+    item.mcp ? [{ ...item.mcp, enabled: plugin.enabled && item.enabled }] : []))
+  return [...doc.servers ?? [], ...linked]
+}
+
+function saveEntry(doc: Document, name: string, entry: StoredServer): void {
+  const linked = linkedServer(doc, name)
+  if (linked) {
+    linked.item.mcp = entry
+    linked.item.enabled = entry.enabled
+  } else {
+    doc.servers = (doc.servers ?? []).map(row => row.server.serverName === name ? entry : row)
+  }
+}
+
+function insertPlugin(doc: Document, plane: StoredPlugin[], all: StoredPlugin[], added: StoredPlugin): void {
+  const candidates = plane === doc.global ? [...all, ...Object.values(doc.workspaces).flatMap(workspace => workspace.plugins)] : all
+  if (candidates.some(current => current.path === added.path || current.identity === added.identity)) {
+    throw new Error('plugin compatibility import rejected: directory or plugin identity already associated')
+  }
+  if (added.items.some(item => doc.servers?.some(entry => entry.server.serverName === item.mcp?.server.serverName))) {
+    throw new Error('MCP server name conflict')
+  }
+  plane.push(added)
+}
+
+function hookPreview(hook: PluginInventory['hooks'][number]): NonNullable<StoredPlugin['items'][number]['hook']> {
+  return {
+    command: hook.template ?? hook.command,
+    ...hook.matcher !== undefined && { matcher: hook.matcher },
+    ...hook.timeoutSec !== undefined && { timeoutSec: hook.timeoutSec },
+  }
+}
+
 /** Project a scanner-validated inventory; valid scans give every retained skill a name. */
 function record(value: PluginInventory): StoredPlugin {
   const diagnostics = value.diagnostics.map(entry => ({
-    code: 'unsupported-component' as const,
+    code: entry.code.includes('hook') ? 'unsupported-hook' as const : 'unsupported-component' as const,
     message: entry.message,
   }))
   const manifestName = value.manifest?.name
@@ -438,10 +634,10 @@ function record(value: PluginInventory): StoredPlugin {
         .map(skill => ({ id: skill.id, kind: 'skill' as const, name: skill.name as string, enabled: true, diagnostics: [] })),
       ...value.mcpServers
         .filter(server => supported.has(server.id))
-        .map(server => ({ id: server.id, kind: 'mcp' as const, name: server.name, enabled: false, diagnostics: [] })),
+        .map(server => ({ id: server.id, kind: 'mcp' as const, mcp: pluginServer(value, server), name: server.name, enabled: false, diagnostics: [] })),
       ...value.hooks
         .filter(hook => supported.has(hook.id))
-        .map(hook => ({ id: hook.id, kind: 'hook' as const, name: hook.event, enabled: false, diagnostics: [] })),
+        .map(hook => ({ id: hook.id, kind: 'hook' as const, hook: hookPreview(hook), name: hook.event, enabled: false, diagnostics: [] })),
     ],
     diagnostics,
   }
@@ -459,6 +655,7 @@ function view(value: StoredPlugin, override?: StoredWorkspace['overrides'][strin
     items: value.items.map(current => ({
       id: current.id as ManagedPluginItemId,
       kind: current.kind,
+      ...current.hook && { hook: current.hook },
       name: current.name,
       enabled: override?.items?.[current.id] ?? current.enabled,
       ...(override?.items?.[current.id] === undefined ? {} : { override: override.items[current.id] }),

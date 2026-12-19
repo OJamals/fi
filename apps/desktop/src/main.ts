@@ -25,6 +25,7 @@ import {
   type MenuItemConstructorOptions,
 } from 'electron'
 import { resolveDesktopHarnessHome, resolveDesktopPaths } from './paths.ts'
+import { extensionBrowser, openChromeExtension } from './chrome-extension.ts'
 import { DesktopProjectManager } from './project-manager.ts'
 import { DesktopHostFatalError, DesktopHostProcess, DesktopHostUncleanExitError } from './host-process.ts'
 import { DesktopPlatformView, PLATFORM_IPC, platformBounds } from './platform-view.ts'
@@ -63,6 +64,10 @@ import { DesktopBackgroundNotice } from './background-notice.ts'
 import { prepareDesktopPrimaryRuntime } from './primary-runtime.ts'
 
 let focusPrimaryWindow = (): void => {}
+// macOS can deliver an open-url event before the first workspace has a Host.
+const isChromePairingLink = (url: string): boolean => url === 'dsh://connect-chrome' || url === 'dsh://connect-chrome/'
+let pendingChromePairing = process.argv.some(isChromePairingLink)
+let requestChromePairing = (): void => { pendingChromePairing = true }
 let stopForRecovery = async (): Promise<void> => {}
 let shuttingDown = false
 /**
@@ -932,7 +937,38 @@ async function main(): Promise<void> {
     await host.pairChrome(key)
     const code = `fi-${new URL(hostUrl).port}-${key}`
     await clipboard.writeText(code)
+    await ordinaryMessageBox({ type: 'info', title: messages.chromeConnect, message: messages.chromeCopied,
+      detail: messages.chromePaste, buttons: [messages.updateAcknowledge], cancelId: 0 })
   }
+  const openChromeDialog = (): void => {
+    void connectChrome().catch(() => { dialog.showErrorBox(locale.messages.chromeConnect, locale.messages.chromeUnavailable) })
+  }
+  requestChromePairing = () => {
+    if (quitting || isMandatory()) return
+    if (!enteredWorkspace || !mainWindow || mainWindow.isDestroyed() || !backend.host) {
+      pendingChromePairing = true
+      return
+    }
+    if (updateDialog.isOpen) { updateDialog.focus(); return }
+    openChromeDialog()
+  }
+  const extensionFolder = join(development ? join(app.getAppPath(), 'resources') : process.resourcesPath, 'fi-tabs')
+  ipcMain.handle(DESKTOP_IPC.chromeExtension, async (event, action: unknown) => {
+    assertProductSender(event)
+    switch (action) {
+      case 'available': return !extensionFolder.includes(',') && Boolean(await extensionBrowser())
+      case 'setup': {
+        const opened = await openChromeExtension(extensionFolder)
+        shell.showItemInFolder(extensionFolder)
+        return opened
+      }
+      case 'launch': return openChromeExtension(extensionFolder, join(app.getPath('userData'), 'fi-chrome'))
+      case 'connect':
+        await connectChrome()
+        return true
+      default: throw new Error('Invalid Chrome extension action')
+    }
+  })
   const applicationItems = (): MenuItemConstructorOptions[] => [
     // Windows has no system About panel; Electron's fallback is a plain
     // message box, so the shell shows its own dimmed dialog instead.
@@ -942,12 +978,9 @@ async function main(): Promise<void> {
       : { label: currentDesktopLocale().messages.aboutMenu, role: 'about' },
     { type: 'separator' },
     { label: currentDesktopLocale().messages.checkUpdatesMenu, click: () => { void openUpdatePrompt(true) } },
-    { label: currentDesktopLocale().messages.chromeConnect, click: () => {
-      void connectChrome().catch(() => { dialog.showErrorBox(locale.messages.chromeConnect, locale.messages.chromeUnavailable) })
-    } },
+    { label: currentDesktopLocale().messages.chromeConnect, click: openChromeDialog },
     { label: currentDesktopLocale().messages.chromeTabsMenu, click: () => {
-      const resources = development ? join(app.getAppPath(), 'resources') : process.resourcesPath
-      shell.showItemInFolder(join(resources, 'fi-tabs'))
+      shell.showItemInFolder(extensionFolder)
     } },
     ...development ? [
       { type: 'separator' as const },
@@ -1117,6 +1150,10 @@ async function main(): Promise<void> {
       window.webContents.send(DESKTOP_IPC.enterWorkspace)
     }
     welcomeWindow = undefined
+    if (pendingChromePairing) {
+      pendingChromePairing = false
+      requestChromePairing()
+    }
     if (raiseAfterUpdate) {
       raiseAfterUpdate = false
       window.moveTop()
@@ -1218,10 +1255,6 @@ async function main(): Promise<void> {
   }
 
   if (app.isPackaged || process.env.DSH_DESKTOP_DEV_APP === '1') app.setAsDefaultProtocolClient('dsh')
-  app.on('open-url', (event, url) => {
-    event.preventDefault()
-    if (url === 'dsh://open' || url === 'dsh://open/') focusPrimaryWindow()
-  })
 
   app.on('activate', (_event, hasVisibleWindows) => {
     if (!hasVisibleWindows) focusPrimaryWindow()
@@ -1324,7 +1357,17 @@ async function main(): Promise<void> {
   publishUpdate(updateState)
 }
 
-const ownsDesktopInstance = claimDesktopSingleInstance(app, () => { focusPrimaryWindow() })
+const ownsDesktopInstance = claimDesktopSingleInstance(app, (argv) => {
+  focusPrimaryWindow()
+  if (argv.some(isChromePairingLink)) requestChromePairing()
+})
+
+if (ownsDesktopInstance) app.on('open-url', (event, url) => {
+  event.preventDefault()
+  const pairing = isChromePairingLink(url)
+  if (pairing || url === 'dsh://open' || url === 'dsh://open/') focusPrimaryWindow()
+  if (pairing) requestChromePairing()
+})
 
 if (ownsDesktopInstance) void app.whenReady().then(main).catch(async (error: unknown) => {
   const message = error instanceof Error ? error.message : String(error)

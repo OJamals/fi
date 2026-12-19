@@ -95,7 +95,7 @@
     },
     {
       "name": "cua",
-      "description": "Inspect desktop access, select an application and window, read accessibility state, capture screenshots or dispatch input. Use appHandle from getApp; verify actions by reading fresh state.",
+      "description": "Inspect desktop apps and existing browser tabs, read accessibility state, capture screenshots or dispatch input. Use appHandle from getApp; verify actions by reading fresh state.",
       "parameters": {
         "type": "object",
         "required": [
@@ -107,26 +107,53 @@
           "method": {
             "type": "string",
             "enum": [
+              "getCapabilities",
+              "findApps",
               "getApp",
+              "activate",
               "listWindows",
               "getState",
               "invoke",
-              "screenshot"
+              "mouseMove",
+              "click",
+              "screenshot",
+              "pressKey",
+              "typeText",
+              "scroll",
+              "hover",
+              "sequence"
             ]
+          },
+          "find": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "role": {
+                "type": "string"
+              }
+            },
+            "description": "Return compact controls for getState, getApp, activate or a window action. Implies a full state read. One exact label yields target, otherwise inspect matches. Pass target directly as the next action params."
           },
           "observe": {
             "type": "string",
             "enum": [
               "windows",
               "state",
-              "changes"
+              "changes",
+              "viewport"
             ],
-            "description": "getApp: windows lists approved windows. For a single window action with windowId, state returns a fresh accessibility tree and changes requests its diff. Excludes held input. screenshot with changes omits identical images."
+            "description": "activate with state reads the activated window. getApp: windows lists approved windows, state also reads the sole visible window when unambiguous. For a window action with windowId, state returns a fresh accessibility tree and changes requests its diff. Excludes held input. screenshot with changes omits identical images."
           },
           "params": {
             "type": "object",
             "additionalProperties": true,
-            "description": "Use {} for getCapabilities and listApps, {query} for findApps, {selector} for getApp and {action} for getActionSchema. Otherwise pass appHandle. Add windowId for window actions. getState accepts details, includeMenus, showDiff, maxElements and maxDepth. Element actions take snapshotId and elementId. performAction adds action and optional argument. setValue adds value. selectText, typeText and paste take text. pressKey takes key and optional modifiers. sendKeyEvent takes key and direction (down/up). click and mouseMove take an element or x,y. click accepts clickCount and holdMs. toggleMouse takes mouseButton and direction. scroll takes x,y,deltaLinesX,deltaLinesY. drag takes fromX,fromY,toX,toY. Use relative:true for coordinates in thousandths (0–999)."
+            "description": "Use {} for getCapabilities and listApps, {query} for findApps and {selector} for getApp. getActionSchema takes {action} from listActions for an element. Otherwise pass appHandle. Add windowId for window actions. getState accepts details, includeMenus, showDiff, maxElements and maxDepth. Element actions take snapshotId and elementId. performAction adds action and optional argument. setValue adds value. selectText, typeText and paste take text. pressKey takes key and optional modifiers. sendKeyEvent takes key and direction (down/up). hover (mouseMove) reveals controls without clicking. Pass appHandle, windowId and either snapshotId plus elementId or x,y. click takes an element or x,y and accepts clickCount and holdMs. toggleMouse takes mouseButton and direction. scroll takes windowId, direction (up, down, left, right) and lines (1–10, default 1), or deltaLinesY/X (−10 to 10, positive up/left). Read the target at least every 3 scrolls per run_code. Omit x,y to scroll the center. Use relative:true for pane coordinates in thousandths (0–999) without a screenshot. drag takes fromX,fromY,toX,toY. Use observe:\"viewport\" on getState with windowId or after scroll to read items intersecting the window. Use full state for unpositioned items. sequence accepts 2–8 predictable keyboard steps on one target: {appHandle,steps:[{key,modifiers?},{text},…]}. It reads changes once at the end unless observe:\"state\" requests a full read."
           }
         }
       }

@@ -97,7 +97,7 @@ async function main(): Promise<void> {
   })
   process.once('disconnect', () => { void stop() })
   const { ctx } = await application
-  const chrome = control.chrome = installChromeChat(ctx)
+  const chrome = control.chrome = installChromeChat(ctx, join(resolveDshHome(), '.chrome-pairing.json'))
   const updateTasks = installDesktopUpdateTaskControl(ctx)
   control.updateTasks = async (action) => {
     if (action === 'lock') await chrome.lock(true)

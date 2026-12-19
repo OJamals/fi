@@ -9,12 +9,13 @@
 <body>
   <header>
     <img src="fi.png" width="26" height="26" alt="fi">
+    <span id="brand" hidden></span>
     <button id="history" data-label="chats" popovertarget="library"><span id="title" dir="auto"></span><span aria-hidden="true">⌄</span></button>
     <button id="new" data-label="newChat" class="icon">+</button>
     <button id="menu" data-label="tools" class="icon" popovertarget="tools">•••</button>
   </header>
   <div id="library" popover>
-    <input type="search" id="search" data-label="search" autocomplete="off">
+    <input type="search" autofocus id="search" data-label="search" autocomplete="off">
     <button id="standalone" data-text="standalone"></button>
     <button id="shared" data-text="newChat"></button>
     <div id="chats"></div>
@@ -28,7 +29,7 @@
     <button id="connection"></button>
   </div>
   <main id="feed">
-    <section id="empty">
+    <section id="empty" hidden>
       <img src="fi.png" alt="" width="52" height="52">
       <h1 data-text="welcome"></h1>
       <p id="intro"></p>
@@ -39,10 +40,16 @@
       </div>
     </section>
     <form id="pair" hidden>
-      <h2 data-text="connect"></h2>
+      <img src="fi.png" alt="" width="48" height="48">
+      <h1 data-text="connect"></h1>
+      <a id="getCode" href="dsh://connect-chrome" data-text="getCode"></a>
       <p data-text="pairHow"></p>
       <input type="password" autocomplete="off" id="code" data-label="code" required maxlength="75">
       <button class="primary" data-text="connect"></button>
+      <details>
+        <summary data-text="pairHelp"></summary>
+        <p data-text="pairMenu"></p>
+      </details>
     </form>
     <button id="older" data-text="older" hidden></button>
     <div id="messages" role="log" aria-live="polite"></div>
@@ -54,16 +61,38 @@
       <button id="decline" data-text="dismiss"></button>
     </section>
   </main>
+  <div class="jump"><button id="latest" class="icon" data-label="latest" hidden>↓</button></div>
+  <template id="copyReply">
+    <button class="copy" type="button">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true">
+        <rect x="1.5" y="4" width="10.4" height="10.4" rx="2"/>
+        <path d="M5 2.5a2 2 0 0 1 1.6-1h5.9a2 2 0 0 1 2 2v6a2 2 0 0 1-1 1.8"/>
+      </svg>
+      <span role="status"></span>
+    </button>
+  </template>
+  <aside id="noWorkspace" role="status" data-text="noWorkspace" hidden></aside>
   <aside id="alert" role="status" hidden></aside>
   <button id="check" data-text="check" hidden></button>
-  <button id="allow" data-text="allow" hidden></button>
-  <footer>
+  <div id="models" popover data-label="selectModel" role="dialog">
+    <div class="row">
+      <input id="modelSearch" type="search" autofocus data-label="findModel">
+      <button id="refreshModels" data-text="refreshModels"></button>
+    </div>
+    <small id="modelStatus" role="status"></small>
+    <div id="modelOptions"></div>
+    <small id="modelScope"></small>
+  </div>
+  <footer id="composeArea" hidden>
     <form id="composer">
       <div id="context">
         <div id="chip"><span id="pageTitle" dir="auto"></span><button id="remove" type="button" data-label="remove">×</button></div>
         <button id="attach" type="button" data-text="attach" hidden></button>
       </div>
-      <textarea id="input" rows="2" maxlength="12000" data-label="ask" dir="auto"></textarea>
+      <textarea id="input" rows="1" maxlength="12000" data-label="ask" dir="auto"></textarea>
+      <button id="model" type="button" popovertarget="models" hidden>
+        <span data-text="model"></span><span id="modelName"></span><span aria-hidden="true">⌄</span>
+      </button>
       <div class="row">
         <select id="mode" data-label="mode"></select>
         <select id="workspace" data-label="workspace" hidden></select>

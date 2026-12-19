@@ -292,10 +292,22 @@ function renderBashExample(schemas: ToolSdkSchema[]): string {
  * by name, so the input never carries a duplicate.
  * @param schemas - the tool schemas to declare (the caller excludes
  *   `run_code` itself).
+ * @param compact - omit instructions already provided by the transport and use inline return types.
  * @returns the complete section text.
  */
-export function renderToolsSdk(schemas: ToolSdkSchema[]): string {
+export function renderToolsSdk(schemas: ToolSdkSchema[], compact = false): string {
   const sorted = [...schemas].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
+  if (compact) {
+    const declarations = sorted.map(schema => [
+      ...docLines(schema.description, 1),
+      `  ${renderKey(schema.name)}: { args: ${jsonSchemaToTs(schema.parameters, 1)}, result: ${jsonSchemaToTs(schema.output, 1)} };`,
+    ].join('\n'))
+    return [
+      'Use await tools.name(args). Failures throw ToolCallError. Only independent reads may run in parallel.',
+      '```ts', 'type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue }',
+      'interface Bindings {', ...declarations, '}', '```',
+    ].join('\n')
+  }
   const argsMembers: string[] = []
   const outputMembers: string[] = []
   for (const schema of sorted) {

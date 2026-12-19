@@ -27,6 +27,8 @@ English | [中文](README.zh.md)
 
 Mount `dsh-system-prompt` wherever agents run: it provides `ctx.systemPrompt`, the registry every prompt contribution lands in. Contributions are scoped — registering through `agent.ctx` affects that agent alone and shadows a same-named global.
 
+Section text providers may return promises. Assembly resolves them together, preserves section order and passes the result through the scoped waterfall.
+
 <a id="configure-the-prompt"></a>
 ### Configure the prompt
 

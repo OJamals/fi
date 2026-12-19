@@ -168,11 +168,37 @@ describe('filesFace', () => {
     expect(snapshot()).toBeUndefined()
   })
 
-  it('makes no request for a record that already ended', () => {
-    const { face, list, controller } = mount()
+  it('does not seed a bucket or subscribe for a record that already ended', () => {
+    const { face, list, watches, snapshot, controller } = mount()
     controller.abort()
+    face.start(TAB, ROOT, controller.signal)
     face.load(TAB, ROOT, controller.signal)
+    expect(snapshot()).toBeUndefined()
+    expect(watches.opened).toHaveLength(0)
     expect(list).not.toHaveBeenCalled()
+  })
+
+  it('keeps a single watch and its cached listing on repeated start', async () => {
+    const { face, watches, settle, snapshot, controller } = mount()
+    face.start(TAB, ROOT, controller.signal)
+    await watches.ready(ROOT)
+    await settle({ ok: true, value: LEVEL })
+    const before = snapshot()
+    face.start(TAB, ROOT, controller.signal)
+    expect(watches.opened).toHaveLength(1)
+    expect(snapshot()).toBe(before)
+  })
+
+  it('discards a late listing when its own signal ends before the tab', async () => {
+    const { face, watches, settle, snapshot, controller } = mount()
+    face.start(TAB, ROOT, controller.signal)
+    await watches.ready(ROOT)
+    await settle({ ok: true, value: LEVEL })
+    const listing = new AbortController()
+    face.load(TAB, ROOT, listing.signal)
+    listing.abort()
+    await settle({ ok: true, value: { entries: [], truncated: false } })
+    expect(snapshot()!.levels[ROOT]).toEqual({ kind: 'ready', level: LEVEL })
   })
 
   it('ignores expansion after cancellation or when its parent is not active', async () => {
@@ -243,9 +269,10 @@ describe('filesFace', () => {
     expect(outstanding()).toEqual([ROOT, ROOT])
     await settleLatest({ ok: true, value: LEVEL })
     expect(snapshot()!.levels[ROOT]).toEqual({ kind: 'ready', level: LEVEL })
+    // Another request starts after the winner settles, but before the oldest response arrives.
+    face.load(TAB, ROOT, signal)
     await settle({ ok: true, value: older })
     expect(snapshot()!.levels[ROOT]).toEqual({ kind: 'ready', level: LEVEL })
-    face.load(TAB, ROOT, signal)
     face.load(TAB, ROOT, signal)
     await settleLatest({ ok: true, value: LEVEL })
     await settle({ ok: false, error: new RemoteError('workspace-file/not-found', 'gone', { path: ROOT }) })

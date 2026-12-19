@@ -2,7 +2,7 @@
 
 English | [中文](mcp-memory.zh.md)
 
-These three **default-off reference configurations** connect one memory system to fi through [`@deepseek-ai/dsh-mcp-client`](../../../packages/mcp/mcp-client/README.md). Pick one, or copy the same generic MCP row for another server.
+Web and Desktop include [project memory](../../agent-presets.md). Use these optional examples to connect an external service through [`@deepseek-ai/dsh-mcp-client`](../../../packages/mcp/mcp-client/README.md). All three configurations are off by default.
 
 These third-party configurations are provided as interoperability examples only. Their inclusion does not imply endorsement, recommendation, partnership, or ongoing support by DeepSeek.
 

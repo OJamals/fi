@@ -53,7 +53,7 @@ it('mounts editors, refreshes offered routes, forwards operations, and releases 
   const dispose = await apply(ctx)
   const footer = slots.entries('settings.models.footer')[0]!
   const injected = footer.inject!() as Record<string, unknown> & AntigravityProviderEditorInjected
-  await vi.waitFor(() => { expect(registerRoutes).toHaveBeenCalledWith(['antigravity']) })
+  await vi.waitFor(() => { expect(registerRoutes).toHaveBeenCalledWith(['antigravity'], expect.any(Function)) })
   expect(slots.entries('settings.models.provider-editor')).toHaveLength(4)
   expect(slots.entries('fi.search.sign-in')).toHaveLength(1)
   expect(registerGroups).toHaveBeenCalledOnce()
@@ -72,9 +72,9 @@ it('mounts editors, refreshes offered routes, forwards operations, and releases 
   await vi.waitFor(() => { expect(list).toHaveBeenCalledTimes(4) })
   await injected.controller.load()
   expect(registerRoutes).toHaveBeenCalledTimes(1)
-  list.mockResolvedValue({ ok: true, value: [{ ...row, key: 'llm-pi-ai/xai' }] })
+  list.mockResolvedValue({ ok: true, value: [{ ...row, key: 'llm-pi-ai/xai' }, { ...row, key: 'fi-opencode/opencode-console' }] })
   await injected.controller.load()
-  expect(registerRoutes).toHaveBeenLastCalledWith(['xai'])
+  expect(registerRoutes).toHaveBeenLastCalledWith(['xai', 'opencode-console', 'opencode'], expect.any(Function))
   await dispose()
   expect(slots.entries('settings.models.footer')).toEqual([])
   expect(slots.entries('fi.search.sign-in')).toEqual([])

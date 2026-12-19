@@ -1,4 +1,5 @@
 - dialog "欢迎使用 fi":
   - heading "欢迎使用 fi" [level=2]
   - paragraph: 连接订阅或 API 密钥，选择模型，然后开始编码任务。
-  - button "继续"
+  - button "选择模型"
+  - button "稍后设置"

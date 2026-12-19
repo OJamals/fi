@@ -27,6 +27,8 @@ kind: "package-reference"
 
 在任何运行 agent 的地方挂载 `dsh-system-prompt`：它提供 `ctx.systemPrompt`，即每个提示词贡献所落入的注册表。贡献带作用域——通过 `agent.ctx` 注册只影响该 agent，并遮蔽同名全局项。
 
+片段文本提供方可返回 Promise。组装会并发解析文本，保留片段顺序，并将结果传给作用域内的 waterfall。
+
 <a id="configure-the-prompt"></a>
 ### 配置提示词
 

@@ -832,6 +832,7 @@ describe('sessions.prompt synchronous rejection', () => {
     ctx.provide('llm', {
       listModels: async () => [{ id: 'm', name: 'Model' }],
       listProviders: () => [{ id: 'p', name: 'Provider' }],
+      resolveImageInput: async () => true,
       resolveModelInfo: () => Promise.resolve({
         provider: 'p', id: 'm', name: 'Model', inputModalities: ['text', 'image'],
       }),

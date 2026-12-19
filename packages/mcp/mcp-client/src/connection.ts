@@ -141,6 +141,7 @@ export function startConnection(
   const canRecover = config.transport === 'streamable-http' && policy.enabled
   const opts: ToolBridgeOptions = {
     ...loader === undefined ? {} : { loader },
+    disabledTools: new Set(config.disabledTools),
     ...canRecover ? { recover } : {},
     publish(next) {
       advertised = next
@@ -486,15 +487,16 @@ export async function checkMcpServer(config: Config, signal: AbortSignal): Promi
  * Read advertised tool names without invoking tools or publishing a live connection.
  * @param config - approved server transport and timeout.
  * @param signal - Host cancellation.
+ * @param challenge - optional observer of an HTTP authorization challenge.
  * @returns sorted raw names or a fixed failure category after the transport closes.
  */
-export async function inspectMcpServer(config: Config, signal: AbortSignal): Promise<string[] | 'access' | 'timeout' | 'failed'> {
+export async function inspectMcpServer(config: Config, signal: AbortSignal, challenge?: (response: Response) => void): Promise<string[] | 'access' | 'timeout' | 'failed'> {
   signal.throwIfAborted()
   using budget = deadline(signal, config.toolCallTimeoutMs, 'MCP_CHECK_TIMEOUT')
   const client = new Client(clientInfo, { capabilities: {}, versionNegotiation: { mode: 'auto' } })
   const options = { signal: budget.signal, timeout: config.toolCallTimeoutMs }
   try {
-    const transport = createTransport(config, true)
+    const transport = createTransport(config, true, challenge)
     try {
       await client.connect(transport, options)
       if (!client.getServerCapabilities()?.tools) return []

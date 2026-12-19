@@ -72,6 +72,30 @@ describe('web e2e: lifecycle & chrome (workspace flow / reload / dark mode)', ()
     await scaffold?.close()
   })
 
+  it.skipIf(MODE === 'record')('starts commands and references from the blank composer without shifting the editor', async () => {
+    const input = page.locator('[data-composer-input]').first()
+    const menu = page.getByRole('listbox', { name: 'Trigger suggestions' })
+    onTestFinished(async () => {
+      await input.press('Escape')
+      await writeComposerDraft(page, input, '')
+    })
+    for (const [label, trigger] of [['Commands', '/'], ['Files & sessions', '@']] as const) {
+      const action = page.getByRole('button', { name: label, exact: true })
+      await action.waitFor()
+      const top = (await input.boundingBox())!.y
+      await action.focus()
+      await page.keyboard.press('Enter')
+      await menu.waitFor({ timeout: 10_000 })
+      await expect.poll(() => input.textContent()).toBe(trigger)
+      expect(await input.evaluate(el => el === document.activeElement)).toBe(true)
+      expect((await input.boundingBox())!.y).toBe(top)
+      expect(await action.isVisible()).toBe(false)
+      await input.press('Escape')
+      await input.press('Backspace')
+      await action.waitFor()
+    }
+  })
+
   it.skipIf(MODE === 'record')('opens the shared slash menu from plus with only Command candidates', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-command-menu-launcher'))
     const input = page.locator('[data-composer-input]').first()

@@ -11,7 +11,7 @@ Desktop product events use the optional [product analytics service](../product-a
 
 ## Summary
 
-`dsh-client-ui-settings-models` is the Models settings page of the fi web client: users configure API keys (stored write-only under the profile's credential reference), edit each provider's model list, and hand-declare custom pi-ai routes, showing one editor card at a time. The page joins the provider directory, the settings document, and the credential descriptions into one shared snapshot, so a row's state stays consistent across all three. It walks first-run users through two ordered dialogs — a versioned welcome notice and a model-universal setup step that routes a provider-less user to this page instead of collecting any one vendor's credential.
+Use Models to connect a provider, edit its model list or add a custom pi-ai route. The page combines provider information, settings and write-only credential status. Each row opens its own editor. Web users can start setup directly from the welcome dialog.
 
 ## Table of Contents
 
@@ -31,9 +31,9 @@ DeepSeek official is optional. **Remove** disables its route while preserving it
 
 Saving credentials or a custom provider preserves the selected model. The user can select an available model from the composer.
 
-Active providers appear first, followed by inactive providers; each group uses stable neutral provider-id order. Native subscription routes offered by the sign-in interface are excluded from the API provider selector; pi-ai providers remain available for API-key setup even when they also support subscriptions.
+Active providers appear first, followed by inactive providers; each group uses stable neutral provider-id order. Native subscription routes offered by the sign-in interface are excluded from the API provider selector; pi-ai providers remain available for API-key setup even when they also support subscriptions. The sign-in plugin supplies the subscription labels and preserves the stored provider IDs.
 
-Open the Models page from the Settings navigation to see configured API-key providers in the main row list. Configured routes with no `apiKeyEnv` whose OAuth flows are offered by a mounted subscription interface appear below its sign-in controls, in the subscription area. An API-key profile stays in the main list even when that provider also offers subscription sign-in. Both locations retain the same edit and delete actions; if no subscription interface is mounted, every configured route stays in the main list. A whole-section provider whose key is not configured anywhere renders as its open setup card instead, but only in the first-run posture and only until the user closes that card. Each card kind owns its own open state, so closing one never discards a draft in another.
+Open the Models page from the Settings navigation to see configured API-key providers in the main row list. Configured routes with no `apiKeyEnv` whose OAuth flows are offered by a mounted subscription interface appear below its sign-in controls, in the subscription area. Profiles with the `x-auth2api-provider` header also appear there, even when the native login plugin is disabled. A bridge such as OpenCode Console keeps its custom API editor, key reference, endpoint, headers and models. Ordinary API-key profiles stay in the main list. Both lists support editing and deletion. A whole-section provider whose key is not configured anywhere renders as its open setup card instead, but only in the first-run posture and only until the user closes that card. Each card kind owns its own open state, so closing one never discards a draft in another.
 
 A provider with a stored catalog error remains visible with its diagnostic and edit/delete actions. Add actions are offered only for registered settings namespaces, so an unavailable namespace cannot leave a button that opens no editor. A rejected save leaves the editor open and displays the Host diagnostic.
 
@@ -47,7 +47,7 @@ The primary field on an editor card is a single **API key** input — the page n
 
 ### Editing a provider
 
-Configured subscription routes share a display-name field, model list, searchable **Fetch models** picker, **Restore defaults**, and Apply/Cancel actions. They do not offer an API-key field. Adapters storing model IDs expose only ID controls; pi-ai retains model names, capacities, input types, and its supported advanced endpoint/protocol settings. Edits preserve unrelated profile and model fields and use the opening settings revision.
+Native subscription routes share a display-name field, model list, searchable **Fetch models** picker, **Restore defaults**, and Apply/Cancel actions. They do not offer an API-key field. Adapters storing model IDs expose only ID controls; pi-ai retains model names, capacities, input types, and its supported advanced endpoint/protocol settings. Edits preserve unrelated profile and model fields and use the opening settings revision.
 
 The collapsed 自定义设置 fold carries the curated extras: `baseURL` for both families (the deepseek placeholder shows the public endpoint), each adapter's model catalog, and the **display name** and **API protocol** of a pi-ai route the adapter does not ship. Profile `headers` remain deployment configuration in `cordis.patch.yml` or Cordis config and have no Models-page editor. The Provider ID stays fixed: it is the settings key, the name every other namespace and every logged session references, and the stem of a credential reference the page cannot read back to move. Reasoning effort is deliberately not among the editable fields: it is a per-model capability, so a provider-scoped control could only be set to a value some models reject. Each model row edits `id`, optional display `name`, optional `contextWindow`/`maxTokens`, and input types; unrelated model fields survive edits.
 
@@ -61,7 +61,7 @@ Expand **Customized settings → Model options** to edit each model. Both provid
 
 ### First-run dialogs
 
-After the versioned notice step completes, the setup step projects first-run readiness from the same joined snapshot. A resolved default present in the available model catalog ends it without rendering; otherwise the user is routed to the Models page to configure a usable model. Set up later completes only this coordinator pass, and an absent adapter, inactive route, failed join, read-only deployment, or unusable capability completes the step without rendering — Models remains the diagnostic surface.
+When automatic setup is enabled, a user with available providers and no usable default model can choose **Choose a model** to open Models or **Set up later** to finish this onboarding pass. Web shows these actions in the welcome dialog if the current notice is pending. If the default is available, the provider list is empty or the lookup fails, automatic setup stays hidden. A pending Web notice still offers **Continue**.
 
 ### Extension slots
 
@@ -91,7 +91,7 @@ Each settings write carries the card's current `revision`, so a concurrent write
 
 ### Onboarding coordinator
 
-The notice step owns its exact copy in `src/client/locales.ts` and its acknowledgement version in `src/onboarding-copy.ts`; on loopback it compares and writes `ui-settings-general.welcomeNoticeVersion` through the shared configuration form, and only an explicit Continue records the current version. Users who acknowledged an earlier version see the current notice again. A non-loopback browser cannot use that Host-only namespace, so acknowledgement is process-local and the notice returns after reload. The setup step is model-universal: no provider is presumed, and a user without a resolved default in the available model catalog is routed to the Models page, where every provider — shipped or user-added — is configured. The step writes no credential and changes no settings of its own.
+The Models page and setup dialog share the same model catalog. Web uses the notice text in `src/client/locales.ts` and version in `src/onboarding-copy.ts`. Choosing either setup action or **Continue** acknowledges that version. A loopback browser writes `ui-settings-general.welcomeNoticeVersion` through the shared configuration form before proceeding. A failed write leaves the dialog open for retry. Remote browsers keep the acknowledgement in memory until reload. An earlier version still requires acknowledgement. The dialog never collects credentials.
 
 </details>
 

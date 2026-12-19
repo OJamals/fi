@@ -3,9 +3,8 @@
  *
  * A 429 or 503 from Cloud Code names when the caller may try again: a
  * `Retry-After` header, a Google `RetryInfo` detail, or an `ErrorInfo` quota
- * reset. Google error text can echo the rejected request, so nothing from the
- * body survives except that delay, handed on as `Retry-After`; the diagnostics
- * stay status-only.
+ * reset. ErrorInfo can also identify exhausted quota. Google error messages
+ * may echo private request content and never enter diagnostics.
  *
  * @module @fi/llm-antigravity/failure-hints
  */
@@ -50,7 +49,7 @@ function stringField(value: unknown, key: string): string | undefined {
   return typeof field === 'string' ? field.trim() : undefined
 }
 
-function bodyDelaysMs(body: string, now: number): number[] {
+function errorDetails(body: string): unknown[] {
   let error: unknown
   try {
     error = (JSON.parse(body) as { error?: unknown } | null)?.error
@@ -58,32 +57,56 @@ function bodyDelaysMs(body: string, now: number): number[] {
     return []
   }
   const details = (error as { details?: unknown } | null | undefined)?.details
-  const delays: Array<number | undefined> = []
-  for (const detail of Array.isArray(details) ? details : []) {
+  return Array.isArray(details) ? details : []
+}
+
+/** The transport sets this marker only for Google's explicit quota reason on HTTP 429. */
+export const QUOTA_EXHAUSTED_HEADER = 'x-fi-antigravity-quota-exhausted'
+
+/**
+ * Read retry timing and quota classification without retaining provider text.
+ * @param headers - upstream failure headers.
+ * @param body - bounded Google error envelope.
+ * @param now - reference time for absolute dates in milliseconds.
+ * @returns the longest valid retry delay and whether ErrorInfo identifies spent quota.
+ */
+export function cloudCodeFailureHints(headers: Headers, body: string, now = Date.now()): {
+  quotaExhausted: boolean
+  delayMs: number | undefined
+} {
+  const delays: Array<number | undefined> = [headerDelayMs(headers, now)]
+  let quotaExhausted = false
+  for (const detail of errorDetails(body)) {
     const type = stringField(detail, '@type') ?? ''
     if (type.endsWith('google.rpc.RetryInfo')) {
       delays.push(parseDuration(stringField(detail, 'retryDelay') ?? ''))
     } else if (type.endsWith('google.rpc.ErrorInfo')) {
+      if (stringField(detail, 'reason') === 'QUOTA_EXHAUSTED') quotaExhausted = true
       const metadata = (detail as { metadata?: unknown }).metadata
       delays.push(parseDuration(stringField(metadata, 'quotaResetDelay') ?? ''))
       const resetAt = Date.parse(stringField(metadata, 'quotaResetTimeStamp') ?? '')
       delays.push(resetAt > now ? resetAt - now : undefined)
     }
   }
-  return delays.filter((delay): delay is number => delay !== undefined)
+  const valid = delays.filter((delay): delay is number => delay !== undefined && Number.isFinite(delay))
+  return { quotaExhausted, delayMs: valid.length > 0 ? Math.max(...valid) : undefined }
 }
 
 /**
- * Read how long a Cloud Code failure asks the caller to wait.
- * @param headers - failure response headers.
- * @param body - failure body text; anything that is not a Google error envelope is ignored.
- * @param now - epoch milliseconds that date and timestamp hints are measured from.
- * @returns the longest hinted delay in milliseconds, or `undefined` when there is none.
+ * Describe an HTTP failure using only the transport's sanitized headers.
+ * @param status - HTTP response status.
+ * @param headers - sanitized Cloud Code response headers.
+ * @returns the diagnostic for chat callers and recorded attempts.
  */
-export function cloudCodeRetryDelayMs(headers: Headers, body: string, now = Date.now()): number | undefined {
-  const delays = [headerDelayMs(headers, now), ...bodyDelaysMs(body, now)]
-    .filter((delay): delay is number => delay !== undefined)
-  return delays.length > 0 ? Math.max(...delays) : undefined
+export function chatFailureMessage(status: number, headers: Headers): string {
+  if (status !== 429) return `Antigravity upstream answered ${status}`
+  const reason = headers.has(QUOTA_EXHAUSTED_HEADER) ? 'quota exhausted' : 'rate limit reached'
+  const seconds = Number(headers.get('retry-after'))
+  if (!headers.has(QUOTA_EXHAUSTED_HEADER) && !(seconds > 0)) {
+    return 'Antigravity rejected the request (429). Google supplied no quota reset or retry time.'
+  }
+  const when = seconds > 0 ? `in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}` : 'later'
+  return `Antigravity ${reason} (429). Try again ${when}.`
 }
 
 async function readErrorBody(response: Response): Promise<string> {
@@ -98,6 +121,7 @@ async function readErrorBody(response: Response): Promise<string> {
       const chunk = await reader.read()
       if (chunk.done) break
       total += chunk.value.byteLength
+      if (total > MAX_ERROR_BODY_BYTES) return ''
       body += decoder.decode(chunk.value, { stream: true })
     }
   } catch {
@@ -110,9 +134,8 @@ async function readErrorBody(response: Response): Promise<string> {
 }
 
 /**
- * Headers for a sanitized Cloud Code failure: the response's own retry hint
- * as `Retry-After` seconds. Only 429 and 503 bodies are read, and only for
- * that hint; every other body is discarded unread.
+ * Only 429 and 503 bodies contribute retry details. An explicit quota refusal
+ * on a 429 also marks the response as ineligible for transient retries.
  * @param upstream - the failed upstream response; its body is consumed.
  * @param headers - headers to extend, for callers that already carry some.
  * @returns `headers`, with `Retry-After` set when the failure hinted a delay.
@@ -124,7 +147,8 @@ export async function cloudCodeFailureHeaders(
   const hinted = HINT_STATUSES.has(upstream.status)
   const body = hinted ? await readErrorBody(upstream) : ''
   if (!hinted) await upstream.body?.cancel().catch(ignore)
-  const delay = cloudCodeRetryDelayMs(upstream.headers, body)
-  if (delay !== undefined && delay > 0) headers.set('Retry-After', String(Math.ceil(delay / 1_000)))
+  const { delayMs, quotaExhausted } = cloudCodeFailureHints(upstream.headers, body)
+  if (upstream.status === 429 && quotaExhausted) headers.set(QUOTA_EXHAUSTED_HEADER, '1')
+  if (delayMs !== undefined && delayMs > 0) headers.set('Retry-After', String(Math.ceil(delayMs / 1_000)))
   return headers
 }

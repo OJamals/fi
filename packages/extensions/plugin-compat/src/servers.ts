@@ -8,6 +8,7 @@ const text = z.string().refine(value => !value.includes('\0'))
 const common = {
   serverName: z.string().regex(/^[A-Za-z0-9_-]{1,32}$/),
   toolLoading: z.enum(['on-demand', 'eager']),
+  disabledTools: z.array(z.string().min(1)).optional(),
   toolCallTimeoutMs: z.int().min(1).max(2_147_483_647),
 }
 const settings = z.discriminatedUnion('transport', [
@@ -26,7 +27,10 @@ const settings = z.discriminatedUnion('transport', [
 ])
 
 /** Stored credentials are private to the host, including during reads and conflict reporting. */
-export const manualServers = z.array(z.strictObject({
+export const storedServer = z.strictObject({
+  query: z.string().regex(/^\?[^#\r\n]*$/).optional(),
+  fromManifest: z.literal(true).optional(),
+  oauth: z.enum(['available', 'connected']).optional(),
   server: settings,
   enabled: z.boolean(),
   values: z.record(z.string(), text),
@@ -45,7 +49,11 @@ export const manualServers = z.array(z.strictObject({
     }
   }
   return true
-})).refine(entries => new Set(entries.map(entry => entry.server.serverName)).size === entries.length)
+})
+
+/** Standalone server names must be unique within the registry. */
+export const manualServers = z.array(storedServer).refine(entries =>
+  new Set(entries.map(entry => entry.server.serverName)).size === entries.length)
 
 type Stored = z.infer<typeof manualServers>
 
@@ -70,13 +78,29 @@ export function updateServers(servers: Stored, change: ServerChange): Stored {
     if (!parsed.success) throw new Error('Invalid MCP server settings')
     const same = current && sameTarget(current.server, parsed.data)
     if (current && !same && Object.keys(current.values).length && !change.values) throw new Error('Replace credentials for the new MCP target')
-    const next = { server: parsed.data, enabled: false, values: change.values ?? current?.values ?? {} }
+    const next = {
+      server: { ...parsed.data, ...current?.server.disabledTools && { disabledTools: current.server.disabledTools } },
+      enabled: false, values: change.values ?? current?.values ?? {},
+      ...same && current.query && { query: current.query },
+      ...same && current.oauth && { oauth: change.values ? 'available' : current.oauth },
+    }
     const result = manualServers.safeParse(current ? servers.map(entry => entry === current ? next : entry) : [...servers, next])
     if (!result.success) throw new Error('Invalid MCP environment variables or HTTP headers')
     return result.data
   }
   if (!current) throw new Error('Unknown MCP server')
   if (change.action === 'delete') return servers.filter(entry => entry !== current)
-  current.enabled = change.enabled
+  if (change.action === 'tool') {
+    if (!change.tool) throw new Error('Missing MCP tool name')
+    const disabled = new Set(current.server.disabledTools)
+    if (change.enabled) disabled.delete(change.tool)
+    else disabled.add(change.tool)
+    current.server.disabledTools = [...disabled].sort()
+  } else if (change.action === 'disconnect') {
+    if (current.oauth !== 'connected') throw new Error('MCP server has no OAuth sign-in')
+    delete current.values.Authorization
+    current.oauth = 'available'
+    current.enabled = false
+  } else current.enabled = change.enabled
   return servers
 }

@@ -21,7 +21,14 @@ export function apply(ctx: Context, config: Config): void {
   let extra: DeepSeekCatalogModel[] = []
   const options = (): ResolvedDeepSeekOptions => {
     const connection = configured()
-    return extra.length === 0 ? connection : { ...connection, models: [...connection.models, ...extra] }
+    if (extra.length === 0) return connection
+    const discovered = new Map(extra.map(model => [model.id, model]))
+    const models = connection.models.map((model) => {
+      const inputs = discovered.get(model.id)?.inputModalities
+      discovered.delete(model.id)
+      return inputs && !model.inputModalities ? { ...model, inputModalities: inputs } : model
+    })
+    return { ...connection, models: [...models, ...discovered.values()] }
   }
   options()
   const resolveApiKey = async (connection: ResolvedDeepSeekOptions): Promise<string> => {
@@ -53,7 +60,7 @@ export function apply(ctx: Context, config: Config): void {
       timeoutMs: config.modelDiscoveryTimeoutMs.get(), maxBytes: config.modelDiscoveryMaxBytes.get(),
     }, signal).catch(() => undefined)
     if (models === undefined || signal.aborted || connection.baseURL !== configured().baseURL) return
-    const known = new Set(connection.models.map(model => model.id))
+    const known = new Set<string>()
     const next = models.filter((model) => {
       if (known.has(model.id)) return false
       known.add(model.id)

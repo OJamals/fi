@@ -1,6 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { zipSync } from 'fflate'
 import { defineConfig } from 'vite'
 import type { Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
@@ -25,6 +26,30 @@ function clientDocumentTitle(): Plugin {
     name: 'dsh-client-document-title',
     transformIndexHtml(html) {
       return html.replace('<title>fi Local Build</title>', `<title>${title}</title>`)
+    },
+  }
+}
+
+/** Package the Desktop extension and the repository license, excluding unrelated local files. */
+function chromeExtensionDownload(): Plugin {
+  const files = [
+    'LICENSE',
+    'manifest.json', 'fi.png', 'popup.html', 'panel.css', 'popup.js', 'transcript.js', 'connection.js', 'page.js', 'worker.js',
+    '_locales/en/messages.json', '_locales/zh_CN/messages.json',
+  ]
+  return {
+    name: 'fi-chrome-extension',
+    async generateBundle() {
+      const entries = await Promise.all(files.map(async file => {
+        const path = src(file === 'LICENSE' ? '../../LICENSE' : `../desktop/resources/fi-tabs/${file}`)
+        this.addWatchFile(path)
+        return [`fi-tabs/${file}`, await readFile(path)] as const
+      }))
+      this.emitFile({
+        type: 'asset',
+        fileName: 'assets/fi-for-chrome.zip',
+        source: zipSync(Object.fromEntries(entries), { mtime: new Date(2000, 0, 1) }),
+      })
     },
   }
 }
@@ -208,7 +233,7 @@ export default defineConfig({
   // directory, and the served index resolves identically from the site root.
   base: './',
   plugins: [
-    rejectStandaloneServe(), clientDocumentTitle(), brandFontLicense(), katexWoff2Only(), katexLazyChunk(), react(), emitPreviewPage(),
+    rejectStandaloneServe(), clientDocumentTitle(), chromeExtensionDownload(), brandFontLicense(), katexWoff2Only(), katexLazyChunk(), react(), emitPreviewPage(),
     productWebBundleIsolation(src('../..'), src('.')),
   ],
   build: {

@@ -506,6 +506,57 @@ describe('the session-persistence Agent Note: AgentLoop factory create/resume', 
     await ctx2.fiber.dispose()
   })
 
+  it('keeps parked user prompts through shutdown after preparation fails, without waking on resume', async () => {
+    const sessionId = SessionId('parked-prompts')
+    const agentOptions = { provider: 'mock', model: 'mock' }
+    const first = new MockAdapter([])
+    const { ctx, root } = await persistentHarness(first)
+    const prompt = (value: string) => createUserMessage({
+      content: [{ type: 'text', text: value }], source: { kind: 'user' },
+    })
+    const returned = prompt('continue')
+    const later = prompt('queued later')
+    const removed = prompt('withdrawn')
+    try {
+      const { agent } = await ctx.agents.create({ sessionId, agentOptions })
+      ctx.on('agent/pre-step', () => { throw new Error('model switch failed') })
+      agent.followup(returned)
+      agent.followup(later)
+      agent.followup(removed)
+      await agent.whenIdle()
+      expect(agent.inbox.nextTurn).toEqual([returned, later, removed])
+      expect(agent.inbox.remove(removed.id)).toBe(true)
+      agent.inbox.prepend('next-turn', createUserMessage({
+        content: [{ type: 'text', text: 'background completion' }], source: { kind: 'tool-bash' },
+      }))
+      agent.inbox.append('next-turn', createUserMessage({ content: [], source: { kind: 'user' } }))
+      agent.inject(createUserMessage({ content: [{ type: 'text', text: 'stale context' }], source: { kind: 'tool-bash' } }))
+      expect(first.requests).toHaveLength(0)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+
+    const adapter = new MockAdapter([textResponse('first'), textResponse('second'), textResponse('last')])
+    const next = await mountPersistentHarness(root, adapter)
+    try {
+      const handle = await next.agents.resume({ resumeSessionId: sessionId, agentOptions })
+      const { agent } = handle
+      expect(agent.inbox.nextTurn).toEqual([returned, later])
+      expect(agent.inbox.nextStep).toEqual([])
+      expect(agent.status).toBe('idle')
+      expect(adapter.requests).toHaveLength(0)
+      agent.followup(prompt('wake'))
+      await agent.whenIdle()
+      await handle.dispose()
+      const stored = await readStoredEvents(next, sessionId)
+      expect(stored.flatMap(event => event.type === 'user/message' ? [text(event.data)] : []))
+        .toEqual(['continue', 'queued later', 'wake'])
+      expect(adapter.requests).toHaveLength(3)
+    } finally {
+      await next.fiber.dispose()
+    }
+  })
+
   it.each([false, true])('resumes interrupted input once, including input already returned (%s)', async (alreadyReturned) => {
     // Lifecycle 1: a queued prompt was claimed, the process exited during preparation.
     const sessionId = SessionId('interrupted-claim-resume')

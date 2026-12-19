@@ -1,5 +1,6 @@
 /** Application consent checked before native observations and input. */
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-permission-presets'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { isDeepStrictEqual } from 'node:util'
 import { UserQuestionError, type AskUserQuestionAnswer } from '@deepseek-ai/dsh-user-questions'
@@ -26,7 +27,7 @@ interface Selection {
   identity: CuaApplicationGrant
   sessionId: Agent['id']
   revoked: number
-  revision: number
+  revision: number | 'full-access'
   lifetime: AbortController
 }
 interface ClientSelections {
@@ -180,7 +181,7 @@ export class ApplicationAccess {
         identity.id = existing.identity.id
         const permitted = await this.options.store.withState(signal, async (transaction) => {
           const app = transaction.state.applications[identity.id]
-          if (!this.permitted(existing, app)) return false
+          if (!this.permitted(agent, existing, app)) return false
           await this.save(transaction, identity.id, app, observation)
           return true
         })
@@ -221,6 +222,12 @@ export class ApplicationAccess {
         const decision = app.sessions[sessionId]
         if (!saved && decision?.decision === 'deny') throw this.denied(identity)
         if (!saved && decision?.decision !== 'allow') {
+          if (this.fullAccess(agent)) {
+            requireOpenClient()
+            // Keep identity aliases for revocation without recording a grant in this or any future chat.
+            await this.save(transaction, identity.id, app, observation)
+            return { authorized: { revoked: app.revoked, revision: 'full-access' as const } }
+          }
           return {
             revision: decision?.revision,
             revoked: new Map(matches.map(([member, permission]) => [member, permission.revoked])),
@@ -343,7 +350,7 @@ export class ApplicationAccess {
     const lifetime = AbortSignal.any([signal, this.lifetime.signal, selected.lifetime.signal])
     const requireAccess = async () => {
       const permitted = await this.options.store.withState(lifetime, ({ state: permissions }) =>
-        this.permitted(selected, permissions.applications[selected.identity.id]))
+        this.permitted(state.agent, selected, permissions.applications[selected.identity.id]))
       if (!permitted) {
         this.invalidate(selected.identity.id, state.agent)
         throw new NativeError('APP_ACCESS_REVOKED', 'Application access was revoked; stop using this application')
@@ -418,11 +425,20 @@ export class ApplicationAccess {
     }
   }
 
-  private permitted(selection: Selection, app: ApplicationPermission | undefined): app is ApplicationPermission {
+  private fullAccess(agent: Agent): boolean {
+    const presets = this.ctx.get('permissionPresets')
+    if (presets?.current(agent.session) !== 'danger-full-access') return false
+    if (agent.session.header.origin !== 'subagent') return true
+    const root = this.ctx.agents.get(this.consentSession(agent))
+    return !!root && root !== agent && presets.current(root.session) === 'danger-full-access'
+  }
+
+  private permitted(agent: Agent, selection: Selection, app: ApplicationPermission | undefined): app is ApplicationPermission {
     if (app === undefined || app.alwaysDeny !== undefined) return false
     const session = app.sessions[selection.sessionId]
-    return !selection.lifetime.signal.aborted && app.revoked === selection.revoked
-      && session?.decision === 'allow' && session.revision === selection.revision
+    if (selection.lifetime.signal.aborted || app.revoked !== selection.revoked) return false
+    if (selection.revision === 'full-access') return session?.decision !== 'deny' && this.fullAccess(agent)
+    return session?.decision === 'allow' && session.revision === selection.revision
   }
   private denied(identity: CuaApplicationGrant): NativeError {
     return new NativeError('APP_ACCESS_DENIED', `User denied access to "${identity.name}". Do not use another tool to bypass this decision.`)

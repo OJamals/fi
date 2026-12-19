@@ -63,7 +63,7 @@ export interface PromptSection {
    * {@link AssembleContext}. The text may reference `{{variable}}`s — they are
    * interpolated later, by {@link renderPrompt}, unless `interpolate` is false.
    */
-  readonly text: string | ((context: AssembleContext) => string)
+  readonly text: string | ((context: AssembleContext) => string | Promise<string>)
   /** Whether to interpolate prompt variables. Defaults to true; false preserves literal text. */
   readonly interpolate?: boolean
   /**
@@ -116,6 +116,8 @@ export interface ToolProviderResult {
  * uninterpolated until rendered; tools are already in canonical order.
  */
 export interface PromptAssembly {
+  /** Consolidate prior system messages when this assembly carries a changing task-specific prompt. */
+  replaceSystemPrompt?: true
   sections: AssembledSection[]
   contexts: AssembledContext[]
   tools: ToolSchema[]
@@ -601,16 +603,15 @@ export class SystemPrompt extends Service {
       throw new Error(`multiple complete prompt sections are active: ${completeSections.map(section => JSON.stringify(section.name)).join(', ')}`)
     }
     let completeSection: AssembledSection | undefined
-    const sections = sectionDefinitions
-      .map((section) => {
-        const assembled = {
-          name: section.name,
-          text: typeof section.text === 'function' ? section.text(context) : section.text,
-          ...section.interpolate !== undefined ? { interpolate: section.interpolate } : {},
-        }
-        if (section.complete === true) completeSection = { ...assembled }
-        return assembled
-      })
+    const sections = await Promise.all(sectionDefinitions.map(async (section) => {
+      const assembled = {
+        name: section.name,
+        text: typeof section.text === 'function' ? await section.text(context) : section.text,
+        ...section.interpolate !== undefined ? { interpolate: section.interpolate } : {},
+      }
+      if (section.complete === true) completeSection = { ...assembled }
+      return assembled
+    }))
     const assembly: PromptAssembly = {
       sections,
       contexts: runtimeContextSuppressed

@@ -37,7 +37,7 @@ kind: "package-reference"
 - name: '@deepseek-ai/dsh-tool-fs'
 ```
 
-策略插件是可选的：省略时，工具直接使用裸提供方（无条件写入、覆盖、编辑与补丁，无已观察状态）。加载这些工具的部署也应加载该插件，从而提供写入/编辑/补丁前读取行为。`read_image` 只在持久 `ctx.attachments` 服务已挂载时注册；执行时还拒绝确切模型未声明图像输入的路由，因此文本路由的持久历史不会出现图像块。
+策略插件是可选的：省略时，工具直接使用裸提供方（无条件写入、覆盖、编辑与补丁，无已观察状态）。加载这些工具的部署也应加载该插件，从而提供写入/编辑/补丁前读取行为。`read_image` 只在持久 `ctx.attachments` 服务已挂载时注册；执行时还会检查适配器是否为当前账户和模型声明了图像输入，因此文本路由的持久历史不会出现图像块。
 
 ### 工具
 
@@ -63,7 +63,7 @@ kind: "package-reference"
 | `readMaxBytes` | `51200` | 一次 `read` 调用所选行的字节上限；溢出时以「已达上限」footer 结束窗口 |
 | `readStreamMinSize` | `10485760` | 大于等于该大小或大小未知的文件采用流式读取，而不是整体加载到内存 |
 
-基础组合和 Web 预设启用 `applyPatch`。自定义组合必须显式启用。继承的工具若禁止 `write` 或 `edit`，也会禁止 `apply_patch`。
+基础组合包和自动模式启用 `applyPatch`。自定义组合必须显式启用。继承的工具若禁止 `write` 或 `edit`，也会禁止 `apply_patch`。
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-tool-fs)是每个受支持字段及其 JSDoc 的穷尽式真源。
 

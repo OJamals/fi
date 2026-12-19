@@ -27,9 +27,10 @@ function buildChildEnv(extra: Record<string, string>): Record<string, string> {
  *
  * @param config - Resolved plugin config discriminated on `transport`.
  * @param quiet - suppress child diagnostics from an interactive connection test.
+ * @param challenge - optional observer for HTTP authentication challenges during discovery.
  * @returns A connected-ready MCP Transport (stdio or Streamable HTTP).
  */
-export function createTransport(config: Config, quiet = false): Transport {
+export function createTransport(config: Config, quiet = false, challenge?: (response: Response) => void): Transport {
   switch (config.transport) {
     case 'stdio':
       return new StdioClientTransport({
@@ -42,7 +43,14 @@ export function createTransport(config: Config, quiet = false): Transport {
     case 'streamable-http':
       return new StreamableHTTPClientTransport(
         new URL(config.url),
-        { requestInit: { headers: config.headers, redirect: 'error' } },
+        {
+          requestInit: { headers: config.headers, redirect: 'error' },
+          ...challenge && { fetch: async (input, init) => {
+            const response = await fetch(input, { ...init, redirect: 'error' })
+            if (response.status === 401 || response.status === 403) challenge(response)
+            return response
+          } },
+        },
       )
   }
 }

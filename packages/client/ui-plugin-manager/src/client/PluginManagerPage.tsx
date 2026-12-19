@@ -14,7 +14,7 @@ import type { PluginInstallFailureKind, Registry } from '@deepseek-ai/dsh-api-re
 import {
   Button, IconCheckCircleFillRegular, IconChevronDownOutlineRegular, IconChevronLeftOutlineMedium,
   IconChevronRightOutlineRegular, IconCloseOutlineMedium,
-  IconInfoOutlineRegular, IconPlusOutlineRegular, IconRefreshOutlineRegular, IconTrashOutlineRegular,
+  IconInfoOutlineRegular, IconPlusOutlineRegular, IconRefreshOutlineRegular, IconSearchOutlineRegular, IconTrashOutlineRegular,
   IconWarningOutlineRegular, Input, Modal, pointerModality,
   PluginArtworkDefault, PluginArtworkLoop, PluginArtworkSearch, PluginArtworkSubagent, PluginArtworkTerminal,
   StateDot, Switch, Tag, TerminalBlock, Toast, Tooltip, useAnchoredPosition, useDismissOnOutsidePointer,
@@ -150,7 +150,6 @@ const ROW_ARTWORK_SIZE = 30
 /** The artwork of the official plugins that registered their configuration, by registration id. */
 const ITEM_ARTWORK = new Map<string, (props: IconProps) => ReactNode>([
   ['shell', PluginArtworkTerminal],
-  ['mcp', PluginArtworkLoop],
   ['agent-loop', PluginArtworkLoop],
   ['subagent', PluginArtworkSubagent],
   ['web-search', PluginArtworkSearch],
@@ -345,7 +344,9 @@ function CardHead({ title, t, onOpen, icon, tags, description, end }: {
         </div>
         {description === undefined ? null : <span className={css.cardDesc} id={descriptionId}>{description}</span>}
       </div>
-      {end === undefined ? null : <div className={css.cardEnd}>{end}</div>}
+      {end === undefined
+        ? <IconChevronRightOutlineRegular className={css.cardChevron} size={16} aria-hidden="true" />
+        : <div className={css.cardEnd}>{end}</div>}
     </div>
   )
 }
@@ -1290,6 +1291,7 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
   // What is open; a package that leaves the list (uninstalled) drops back to the cards.
   const view = props.useStore(state => state.view), { setView } = props.actions
   const [activation, setActivation] = useState<string | null>(null)
+  const [search, setSearch] = useState('')
   useEffect(() => { ensure() }, [ensure])
   // Installation highlights visible cards without changing the user's current page.
   const { highlight, clearHighlight } = { highlight: state.highlight, clearHighlight: props.clearHighlight }
@@ -1310,7 +1312,6 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
   const mine = listed.filter(pkg => !pkg.optional)
   const official = listed.filter(pkg => pkg.optional)
   const extensions = orderPackages(official, [...EXTENSION_BUNDLES, ...MORE_BUNDLES])
-  const more = extensions
   const loaded = state.status === 'ready' || state.status === 'error'
   const refreshing = state.refreshStatus === 'refreshing'
   const openPkg = view.kind === 'package' || view.kind === 'row' ? listed.find(pkg => pkg.name === view.name) : undefined
@@ -1321,6 +1322,11 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
     && view.from === 'more'
   const showsMoreList = showsCards && (view.kind === 'more' || detailFromMore)
   const showsMainList = showsCards && !showsMoreList
+  const query = showsMoreList ? search.trim().toLowerCase() : ''
+  const matches = query === '' ? extensions : extensions.filter((pkg) => {
+    const { title, description } = packageText(pkg, resolveText)
+    return [title, description, pkg.name].some(value => value?.toLowerCase().includes(query))
+  })
   const openPkgInMore = openPkg !== undefined && openPkg.optional && detailFromMore
   const activated = listed.find(pkg => pkg.name === activation && pkg.enabled && !state.busy.includes(pkg.name))
   const setRowEnabled = (row: PackageRow, enabled: boolean): void => {
@@ -1343,23 +1349,22 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
       onSetEnabled={(enabled) => { setActivation(enabled ? pkg.name : null); props.setEnabled(pkg.name, enabled) }}
     />
   )
-  const isIntegration = (item: OfficialItem): boolean => item.id === 'mcp' || item.id === 'localPlugins' || item.id === 'computerUse'
+  const isIntegration = (item: OfficialItem): boolean => item.id === 'repositories' || item.id === 'computerUse'
   const itemCard = (item: OfficialItem): ReactNode => (
     <ItemCard key={`item:${item.id}`} item={item} t={t} renderSlot={renderSlot} onOpen={() => { setView({ kind: 'item', id: item.id }) }} />
   )
   const basicCards = ledger.items.filter(item => !isIntegration(item)).map(itemCard)
-  const integrations = ledger.items.filter(isIntegration).map(itemCard)
+  const integrations = ledger.items.filter(item => isIntegration(item) && item.id !== 'repositories').map(itemCard)
   const renderGroup = (id: 'integrations' | 'basic' | 'extensions' | 'bundles', heading: string, cards: readonly ReactNode[]): ReactNode => {
-    const offersMore = id === 'extensions' && more.length > 0
     if (cards.length === 0) return null
     return (
       <section className={css.group} data-plugin-scope="global" data-plugin-group={id}>
         <div className={css.groupHead}>
           <h3 className={css.groupTitle}>{heading}</h3>
           <span className={css.count} data-plugin-count={cards.length}>{cards.length}</span>
-          {offersMore ? (
-            <Button size="sm" className={css.groupMore} onClick={() => { setView({ kind: 'more' }) }}>
-              {t('moreAction')}<IconChevronRightOutlineRegular size={14} aria-hidden="true" />
+          {id === 'extensions' ? (
+            <Button size="sm" className={css.groupMore} onClick={() => { setSearch(''); setView({ kind: 'more' }) }}>
+              <IconSearchOutlineRegular size={14} aria-hidden="true" />{t('moreAction')}
             </Button>
           ) : null}
         </div>
@@ -1392,6 +1397,8 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
                   </span>
                 </button>
               </Tooltip>
+              {ledger.items.some(item => item.id === 'repositories') && <Button variant="outline" size="sm"
+                onClick={() => { setView({ kind: 'item', id: 'repositories' }) }}>{t('repositories')}</Button>}
               <Button variant="primary" size="sm" className={css.addButton} icon={<IconPlusOutlineRegular size={13} />} disabled={!loaded} onClick={props.openInstall}>
                 {t(state.install.requestId === undefined ? 'addPlugin' : 'installViewTask')}
               </Button>
@@ -1477,7 +1484,11 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
             <>
               {showsMoreList ? (
                 <section className={css.group} data-plugin-scope="global" data-plugin-group="more">
-                  <ul className={css.cards}>{more.map(packageCard)}</ul>
+                  <Input type="search" autoFocus value={search} aria-label={t('searchPlugins')} placeholder={t('searchPlugins')}
+                    onChange={(event) => { setSearch(event.target.value) }} />
+                  {matches.length === 0
+                    ? <p className={css.status} role="status">{t('noMatches')}</p>
+                    : <ul className={css.cards}>{matches.map(packageCard)}</ul>}
                 </section>
               ) : (
                 <>

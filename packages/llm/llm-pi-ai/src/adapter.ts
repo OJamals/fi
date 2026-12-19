@@ -43,6 +43,7 @@ import type {
 import { estimateTextAndImageContentTokens } from '@earendil-works/pi-ai/utils/estimate'
 import {
   attributionHeaders,
+  imageProbeScope,
   offloadedImageText,
   requestImageHandleText,
   textOnlyImageText,
@@ -81,8 +82,8 @@ interface PiAiSnapshot {
   profiles: ReadonlyMap<string, ResolvedPiAiProviderProfile>
   /** Providers for exactly those profiles; never mutated once published. */
   models: Models
-  /** Additional API models, keyed by the same profile generation. */
-  discovered: ReadonlyMap<string, ReadonlyMap<string, Model<Api>>>
+  /** API model additions and input refinements, keyed by the same profile generation. */
+  discovered: ReadonlyMap<string, ReadonlyMap<string, SelectedModel>>
 }
 
 /** Request facts safe to expose to provider-specific transport plugins. */
@@ -142,7 +143,7 @@ export interface PiAiLiveModel {
 }
 
 /** The selected model keeps its account's offer through prepared calls. */
-type SelectedModel = Model<Api> & { nativeReasoning?: PiAiLiveModel['reasoning'] }
+type SelectedModel = Model<Api> & { unknownInput?: boolean; nativeReasoning?: PiAiLiveModel['reasoning'] }
 
 /** Constructor options for {@link PiAiAdapter}: the two resolution hooks the plugin owns. */
 export interface PiAiAdapterOptions {
@@ -341,9 +342,9 @@ export class PiAiAdapter extends LlmAdapter {
 
   override imageRequestPricing(provider: string, model: string): LlmImageRequestPricing | undefined {
     const snapshot = this.current()
-    const selected = snapshot.models.getModel(provider, model) ?? snapshot.discovered.get(provider)?.get(model)
+    const selected = this.selection(snapshot, provider, model)
     if (!selected) return undefined
-    if (!selected.input.includes('image')) {
+    if (!selected.unknownInput && !selected.input.includes('image')) {
       return { priceImages: images => images.map(({ attachment }) => ({ visualTokens: 0, text: textOnlyImageText(attachment) })) }
     }
     // The SDK estimates visual tokens by occurrence, independently of encoded image bytes.
@@ -368,6 +369,14 @@ export class PiAiAdapter extends LlmAdapter {
    * brand-new collection, leaving any snapshot an operation already captured
    * untouched for as long as that operation holds it.
    */
+  private selection(snapshot: PiAiSnapshot, provider: string, id: string): SelectedModel | undefined {
+    const discovered = snapshot.discovered.get(provider)?.get(id)
+    if (discovered) return discovered
+    const model = snapshot.models.getModel(provider, id)
+    const profile = this.profileOf(snapshot, provider)
+    return model && profile.fallbackInputs.has(id) && !profile.defaultInput ? { ...model, unknownInput: true } : model
+  }
+
   private current(): PiAiSnapshot {
     const profiles = this.config.profiles()
     if (this.snapshot?.profiles === profiles) return this.snapshot
@@ -404,12 +413,14 @@ export class PiAiAdapter extends LlmAdapter {
     const failure = profile.modelErrors.get(model)
       ?? (profile.piProvider === undefined ? profile.catalogError : undefined)
     if (failure !== undefined) throw new LlmError(failure, 'INVALID_CONFIG')
-    const resolved = snapshot.models.getModel(provider, model) ?? snapshot.discovered.get(provider)?.get(model)
+    const resolved = this.selection(snapshot, provider, model)
     if (resolved !== undefined && resolved.api !== 'openai-codex-responses') return resolved
     const live = await this.liveCandidates(snapshot, provider, signal)
     const entry = live.find(candidate => candidate.id === model)
     if (entry !== undefined) {
-      const descriptor = resolved ?? cloneLiveModel(entry.id, entry.name, snapshot.models.getModels(provider))
+      const descriptor = resolved ?? {
+        ...cloneLiveModel(entry.id, entry.name, snapshot.models.getModels(provider)), unknownInput: true,
+      }
       if (entry.reasoning === undefined || descriptor.api !== 'openai-codex-responses') return descriptor
       return { ...descriptor, reasoning: entry.reasoning.levels.length > 0, nativeReasoning: entry.reasoning }
     }
@@ -487,9 +498,12 @@ export class PiAiAdapter extends LlmAdapter {
    */
   async refreshModels(signal: AbortSignal, changed: () => void): Promise<void> {
     const snapshot = this.current()
-    let additions: Map<string, ReadonlyMap<string, Model<Api>>> | undefined
+    let additions: Map<string, ReadonlyMap<string, SelectedModel>> | undefined
     await Promise.all([...snapshot.profiles].map(async ([provider, profile]) => {
-      if (!(profile.autoDiscover ?? (profile.usesInstalledCatalog && profile.apiKeyEnv !== undefined))) return
+      if (profile.autoDiscover === false) return
+      const expand = profile.autoDiscover ?? (profile.usesInstalledCatalog && profile.apiKeyEnv !== undefined)
+      const missingMetadata = profile.fallbackInputs.size > 0 || profile.fallbackContextWindows.size > 0
+      if (!expand && (profile.apiKeyEnv === undefined || !missingMetadata)) return
       const templates = snapshot.models.getModels(provider)
       const first = templates[0]
       if (first === undefined) return
@@ -500,15 +514,29 @@ export class PiAiAdapter extends LlmAdapter {
         headers: profile.headers, resolveApiKey: () => this.config.resolveApiKey(provider, profile),
       })).catch(() => undefined)
       if (signal.aborted || listed === undefined || snapshot !== this.current()) return
-      const extra = new Map<string, Model<Api>>()
-      const known = new Set(templates.map(model => model.id))
+      const extra = new Map<string, SelectedModel>()
+      const seen = new Set<string>()
       for (const row of listed) {
-        if (!row.id.trim() || known.has(row.id) || profile.modelErrors.has(row.id)) continue
+        if (!row.id.trim() || seen.has(row.id) || profile.modelErrors.has(row.id)) continue
+        seen.add(row.id)
+        const configured = snapshot.models.getModel(provider, row.id)
+        if (configured) {
+          const input = profile.fallbackInputs.has(row.id) && row.inputModalities?.length
+            ? [...row.inputModalities] : configured.input
+          const contextWindow = profile.fallbackContextWindows.has(row.id) && row.contextWindow !== undefined
+            ? row.contextWindow : configured.contextWindow
+          const fallback = profile.fallbackInputs.has(row.id) && !profile.defaultInput
+          if (contextWindow !== configured.contextWindow || String(input) !== String(configured.input) || fallback) {
+            extra.set(row.id, { ...configured, input, contextWindow, unknownInput: fallback && !row.inputModalities?.length })
+          }
+          continue
+        }
+        if (!expand) continue
         if (/(?:^|[-/])(?:embeddings?|whisper|tts|dall-e|moderation|realtime|transcribe|image|audio)(?:-|$)/i.test(row.id)) continue
-        known.add(row.id)
         const model = cloneLiveModel(row.id, row.name, templates)
         extra.set(row.id, {
           ...model, input: [...row.inputModalities ?? profile.defaultInput ?? DEFAULT_INPUT],
+          unknownInput: !row.inputModalities?.length && !profile.defaultInput,
           contextWindow: row.contextWindow ?? model.contextWindow, maxTokens: row.maxTokens ?? model.maxTokens,
         })
       }
@@ -516,7 +544,7 @@ export class PiAiAdapter extends LlmAdapter {
       if (extra.size === (previous?.size ?? 0) && [...extra].every(([key, model]) => {
         const prior = previous?.get(key)
         return prior?.name === model.name && prior.contextWindow === model.contextWindow && prior.maxTokens === model.maxTokens
-          && String(prior.input) === String(model.input)
+          && prior.unknownInput === model.unknownInput && String(prior.input) === String(model.input)
       })) return
       additions ??= new Map(snapshot.discovered)
       additions.set(provider, extra)
@@ -554,11 +582,14 @@ export class PiAiAdapter extends LlmAdapter {
     const snapshot = this.current()
     this.profileOf(snapshot, provider)
     const live = await this.liveModelsFor(snapshot, provider)
-    return [...snapshot.models.getModels(provider), ...snapshot.discovered.get(provider)?.values() ?? [], ...live].map(model => ({
+    const models = new Map(snapshot.models.getModels(provider).map(model => [model.id, model]))
+    for (const [id, model] of snapshot.discovered.get(provider) ?? []) models.set(id, model)
+    return [...models.values(), ...live].map(model => ({
       provider,
       id: model.id,
       name: model.name,
-      inputModalities: [...model.input],
+      ...models.has(model.id) && !this.selection(snapshot, provider, model.id)?.unknownInput
+        ? { inputModalities: [...model.input] } : {},
     }))
   }
 
@@ -581,7 +612,7 @@ export class PiAiAdapter extends LlmAdapter {
       provider,
       id,
       name: resolvedModel.name,
-      inputModalities: [...resolvedModel.input],
+      ...resolvedModel.unknownInput ? {} : { inputModalities: [...resolvedModel.input] },
       context: { contextWindow: resolvedModel.contextWindow },
       ...configuredMaxTokens === undefined ? {} : { defaultMaxTokens: configuredMaxTokens },
       ...reasoningInfo(resolvedModel, profile.reasoning),
@@ -594,6 +625,15 @@ export class PiAiAdapter extends LlmAdapter {
     return {
       model: this.modelInfo(snapshot, resolved),
       stream: options => this.streamWithSnapshot(options, snapshot, resolved),
+      ...resolved.unknownInput ? {
+        imageProbeScope: async () => {
+          const profile = this.profileOf(snapshot, provider)
+          const credential = await this.config.resolveApiKey(provider, profile)
+            ?? (await snapshot.models.getAuth(resolved, {}))?.auth.apiKey
+          return imageProbeScope(resolved.api, resolved.baseUrl, JSON.stringify(profile.headers ?? {}), credential ?? '')
+        },
+        streamWithImages: (options: GenerateOptions) => this.streamWithSnapshot(options, snapshot, { ...resolved, input: ['text', 'image'] }),
+      } : {},
     }
   }
 

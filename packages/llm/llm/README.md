@@ -27,6 +27,10 @@ Use `@deepseek-ai/dsh-llm` to stream model calls through configured provider ada
 <a id="use-this-package"></a>
 ## Use this package
 
+Call `ctx.llm.resolveImageInput(provider, model, signal)` when an image feature needs a decision. The prepared route’s explicit input list takes precedence. If the list is missing, fi asks that model to identify five random color stripes in a small PNG. The separate request contains no screenshot, chat history, system prompt or tools. It can consume quota. Only a matching answer enables images. An explicit refusal or `NO_IMAGE` disables them. A timeout, rate limit or unexpected answer leaves support unknown and blocks new images.
+
+Concurrent checks share one request. The LLM plugin caches confirmed answers for 24 hours (`imageProbeTtlMs`) and retries inconclusive checks after one minute (`imageProbeRetryMs`). The request defaults to 30 seconds (`imageProbeTimeoutMs`) and 512 output tokens (`imageProbeMaxTokens`). With `imageProbeCacheDirectory`, a digest of the provider, model and adapter’s account and endpoint scope names a file containing only the answer and timestamp. Adapters without a scope use memory only. The PNG uses the attachment store. The check creates no chat message.
+
 An image-capable route can expose `imageRequestPricing().target` so Computer Use maps clicks to the same image dimensions the provider receives.
 
 `listModels` describes models offered by catalog-driven interfaces. Core resolution and streaming can still accept unlisted ids. The GUI requires catalog membership for selection and submission; adapters intended for GUI use must implement `listModels` and advertise their available models. The base implementation returns an empty list and therefore offers no GUI models.
@@ -94,7 +98,7 @@ const configure = (maxTokens: number): ConfigureCall =>
 
 ### Failures and recovery
 
-Every stream ends in exactly one terminal `finish` chunk: `{ kind: 'error', failure }` on failure, `{ kind: 'aborted', failure }` on cancellation. Failures carry stable codes such as `NO_ADAPTER`, `MISSING_CREDENTIAL`, `AUTH`, `RATE_LIMIT`, and `CONTEXT_WINDOW_EXCEEDED`; consumers route on the code, never on message text. `QUOTA` is provider-neutral exhaustion, while `ACCOUNT_QUOTA` is reserved for a first-party account balance that the current product can replenish. A request naming an unregistered provider fails with `NO_ADAPTER`, and a malformed credential fails with `INVALID_CREDENTIAL` instead of surfacing as an opaque fetch error. This service never re-runs a request: retrying is the job of `dsh-llm-retry` at the agent's failed-step extension point. `INVALID_TOOL_ARGUMENTS` identifies a completed call whose arguments could not be decoded as a JSON object. Default retries apply before tool execution.
+Every stream ends in exactly one terminal `finish` chunk: `{ kind: 'error', failure }` on failure, `{ kind: 'aborted', failure }` on cancellation. Failures carry stable codes such as `NO_ADAPTER`, `MISSING_CREDENTIAL`, `AUTH`, `RATE_LIMIT`, and `CONTEXT_WINDOW_EXCEEDED`; consumers route on the code, never on message text. `QUOTA` is provider-neutral exhaustion, while `ACCOUNT_QUOTA` is reserved for a first-party account balance that the current product can replenish. A request naming an unregistered provider fails with `NO_ADAPTER`, and a malformed credential fails with `INVALID_CREDENTIAL` instead of surfacing as an opaque fetch error. This service never re-runs a request: retrying is the job of `dsh-llm-retry` at the agent's failed-step extension point. `INVALID_TOOL_ARGUMENTS` identifies a completed call whose arguments could not be decoded as a JSON object. Default retries apply before tool execution. If an adapter throws or returns an HTML error page, fi replaces the page with a prompt to check the API base URL and protocol. It preserves the failure code, HTTP status, request ID and retry delay.
 
 -----
 
@@ -164,7 +168,7 @@ Read these pages when the package-level contract is not enough. They move from t
 <a id="model-experience"></a>
 ## Model Experience
 
-None, as the LLM service adds no content; adapters choose when to add the shared image descriptors and per-image placeholders exported by this package.
+None, as the visual check runs in a separate request and adapters own image descriptors and placeholders in the conversation.
 
 #### KV Cache effect
 

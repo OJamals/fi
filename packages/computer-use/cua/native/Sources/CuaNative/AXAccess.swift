@@ -728,7 +728,7 @@ final class AXAccess {
         if error == .success { enabledProcesses.insert(key) }
     }
 
-    func project(identity: ProcessIdentity, windowID requested: UInt32?, maxElements: Int, maxDepth: Int, includeMenus: Bool = false, details: Bool = false, numbered: Bool = false) throws -> AXProjection {
+    func project(identity: ProcessIdentity, windowID requested: UInt32?, maxElements: Int, maxDepth: Int, includeMenus: Bool = false, details: Bool = false, numbered: Bool = false, viewport: WindowBounds? = nil) throws -> AXProjection {
         let app = AXUIElementCreateApplication(identity.pid)
         try enableAX(app, identity: identity)
         var budget = AXChildRecoveryBudget(maxElements: maxElements, timeout: timeout)
@@ -810,7 +810,7 @@ final class AXAccess {
             parentIncomplete: requested == nil ? appChildren.parentIncomplete : appChildren.hasUnreadableElements,
             elementLimitReached: appChildren.elementLimitReached)
         return try AXTreeProjection.project(roots: rootObservation, focusedWindowID: focusedID, windowScoped: requested != nil,
-            maxElements: maxElements, maxDepth: maxDepth, includeMenus: includeMenus, details: details, numbered: numbered,
+            maxElements: maxElements, maxDepth: maxDepth, includeMenus: includeMenus, details: details, numbered: numbered, viewport: viewport,
             checkCancellation: { try self.cancellation.check() }, read: { element in
                 if let failure = rootDiscovery.invalidRoots[element] { throw failure }
                 return try self.readNode(element, includeMenus: includeMenus, readChildren: { observation in
@@ -897,7 +897,7 @@ final class AXAccess {
                 throw Self.beforeInput("PANEL_NOT_READY", "File panel child window could not be identified.")
             }
             guard window.pid != owner.pid else { continue }
-            guard catalog.application(window.pid)?.bundleID == "com.apple.appkit.xpc.openAndSavePanelService" else {
+            guard catalog.application(window.pid)?.bundleID == ApplicationCatalog.filePanelBundleID else {
                 throw Self.beforeInput("PANEL_NOT_READY", "File panel refers to an unsupported remote process.")
             }
             let process = try NativePlatform.identity(window.pid)

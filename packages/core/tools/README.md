@@ -27,7 +27,11 @@ Use `dsh-tools` to expose typed capabilities to models, validate calls, enforce 
 
 Mount `dsh-tools` wherever agents call tools: it provides `ctx.tools`, the registry every tool plugin registers into and the loop dispatches through. Registering a tool is enough to make it visible — the registry feeds its schemas into the system-prompt assembly automatically.
 
+An adaptive SDK selector may resolve asynchronously from the assembly context. TypeScript groups each selected binding’s arguments and result together. Deferred names remain discoverable and use the same dispatch checks.
+
 ### Register a tool
+
+Tools that return images use `resolveToolImageInput(ctx, execution)` to check the current request’s provider and model. When metadata is missing, the [LLM service](../../llm/llm/README.md) checks the model with a synthetic image and caches its answer. Only `supportsImages: true` confirms image input. A missing route returns `undefined` and a failed lookup rejects.
 
 `defineTool` builds a typed tool definition: a model-facing name, description, and parameter schema, a canonical output declaration, and an `execute` body that returns only the declared JSON value. Model arguments are validated before execution; invalid input becomes a normal error result.
 

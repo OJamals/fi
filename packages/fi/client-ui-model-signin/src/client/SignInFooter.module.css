@@ -3,7 +3,8 @@
    them rather than inheriting the row card's border. */
 
 .section {
-  border-top: 0.5px solid var(--dsw-alias-border-l4);
+  container-type: inline-size;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
   padding-top: 20px;
   margin-top: 8px;
 }
@@ -57,7 +58,7 @@
   height: 36px;
   padding: 0 10px;
   border: 0.5px solid var(--dsw-alias-border-l4);
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-sm);
   background: var(--dsw-alias-bg-layer-1);
   color: var(--dsw-alias-label-primary);
   cursor: pointer;
@@ -224,14 +225,10 @@
   line-height: 20px;
 }
 
-@media (max-width: 640px) {
+@container (max-width: 500px) {
   .controlsRow {
     grid-template-columns: minmax(0, 1fr);
     gap: 10px;
-  }
-
-  .providerPicker {
-    max-width: 320px;
   }
 
   .actions {
@@ -239,7 +236,7 @@
   }
 }
 
-@media (max-width: 400px) {
+@container (max-width: 240px) {
   .row {
     align-items: flex-start;
   }

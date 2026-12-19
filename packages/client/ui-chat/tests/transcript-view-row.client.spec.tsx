@@ -66,7 +66,7 @@ describe('TranscriptViewRow', () => {
   })
 
   it.each([
-    [en, 'Work details', 'When to Collapse Work Details',
+    [en, 'Work details', 'Collapse work details',
       'Choose when to automatically collapse work details', 'On completion', 'On next message'],
     [zh, '工作步骤展示', '工作步骤收起时机', '选择何时自动收起工作步骤', '回答结束后', '下次有新消息时'],
   ] as const)('selects either collapse timing independently with localized labels (%s)', (dictionary, detailTitle, title, description, completion, nextInput) => {

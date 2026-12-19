@@ -652,7 +652,7 @@ export function SessionNodeItem({
       aria-selected={selected}
       aria-description={row.archived ? t('toast.archivedNotOpenable') : undefined}
       onClick={() => { onOpen(node.id) }}
-      onContextMenu={row.blank ? undefined : openMenuAtPointer(contextPoint, setMenuOpen)}
+      onContextMenu={openMenuAtPointer(contextPoint, setMenuOpen)}
       onPointerEnter={marquee.enter}
       onPointerLeave={marquee.leave}
       draggable={draggable}
@@ -693,10 +693,6 @@ export function SessionNodeItem({
       >
         {title}
       </span>
-      {/* A blank New Session row is a provisional placeholder: nothing has
-          happened in it yet, so a "now" timestamp and the row verbs
-          (rename/fork/archive) would all act on content that does not
-          exist — both trailing cells stay off until the first prompt. */}
       {!row.blank && (
         <span
           className={css.time}
@@ -711,34 +707,32 @@ export function SessionNodeItem({
       {/* The strip's clicks stay in the strip: the trigger and every
           row.action entry act without also opening the row, so an entry's
           button needs no propagation handling of its own. */}
-      {!row.blank && (
-        <span className={css.rowActions} onClick={(e) => { e.stopPropagation() }}>
-          <Menu
-            open={menuOpen}
-            onClose={closeMenu}
-            portal
-            closeOnPointerLeave
-            {...contextMenuAnchor(contextPoint)}
-            anchor={(
-              <button
-                type="button"
-                className={css.iconButton}
-                aria-label={t('actions.session.aria', { name: title })}
-                onClick={(e) => { e.stopPropagation(); contextPoint.current = null; setMenuOpen(v => !v) }}
-              >
-                <IconEllipsisOutlineRegular />
-              </button>
-            )}
-          >
-            {renderSlot(
-              'sidebar.workspaces.session.menu.item',
-              { sessionId: node.id, displayTitle: row.title },
-              { hookContext: menuOpenState },
-            )}
-          </Menu>
-          {renderSlot('sidebar.workspaces.session.row.action', { sessionId: node.id, displayTitle: row.title })}
-        </span>
-      )}
+      <span className={css.rowActions} onClick={(e) => { e.stopPropagation() }}>
+        <Menu
+          open={menuOpen}
+          onClose={closeMenu}
+          portal
+          closeOnPointerLeave
+          {...contextMenuAnchor(contextPoint)}
+          anchor={(
+            <button
+              type="button"
+              className={css.iconButton}
+              aria-label={row.blank ? t('chat.newMenu') : t('actions.session.aria', { name: title })}
+              onClick={(e) => { e.stopPropagation(); contextPoint.current = null; setMenuOpen(v => !v) }}
+            >
+              <IconEllipsisOutlineRegular />
+            </button>
+          )}
+        >
+          {renderSlot(
+            'sidebar.workspaces.session.menu.item',
+            { sessionId: node.id, displayTitle: row.title },
+            { hookContext: menuOpenState, ...row.blank ? { only: 'chat-settings' } : {} },
+          )}
+        </Menu>
+        {!row.blank && renderSlot('sidebar.workspaces.session.row.action', { sessionId: node.id, displayTitle: row.title })}
+      </span>
     </div>
   )
   return (

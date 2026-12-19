@@ -50,10 +50,14 @@ it('opens a search result by keyboard and keeps chat and settings controls in vi
   const categories = settings.getByRole('navigation').getByRole('button')
   await expect.poll(() => categories.allTextContents())
     .toEqual(expect.arrayContaining(['General', 'Models', 'Built-in plugins']))
-  expect(await categories.evaluateAll(buttons => buttons.every((button) => {
-    const rect = button.getBoundingClientRect()
-    return rect.left >= 0 && rect.right <= window.innerWidth && rect.height >= 44
-  }))).toBe(true)
+  for (const category of await categories.all()) {
+    await category.click()
+    await expect.poll(() => category.evaluate((button) => {
+      const rect = button.getBoundingClientRect()
+      return rect.left >= 0 && rect.right <= window.innerWidth && rect.height >= 44
+    })).toBe(true)
+  }
+  await categories.first().click()
   const themes = settings.getByRole('button', { name: /^(Light|Dark|System)$/ })
   await expect.poll(() => themes.count()).toBe(3)
   expect(await themes.evaluateAll(buttons => new Set(buttons.map(el => el.getBoundingClientRect().top)).size)).toBe(1)

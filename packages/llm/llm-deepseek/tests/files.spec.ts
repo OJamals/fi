@@ -38,7 +38,9 @@ function harness(config: Config = {}) {
   const attachments = requestImageStore(readImageRequest)
   const prepare = vi.fn(prepareExtensions)
   const adapter = new DeepSeekAdapter({
-    options: () => resolveAdapterOptions(Object.assign({ baseURL: 'https://gateway.example/custom' }, config)),
+    options: () => resolveAdapterOptions(Object.assign({
+      baseURL: 'https://gateway.example/custom', models: [{ id: model, inputModalities: ['text' as const, 'image' as const] }],
+    }, config)),
     resolveAuth: async () => ({ headers: { 'x-api-key': 'test-key' } }), resolveUserId: () => 'test-user' as AnonymousUserId, resolveAttachments: () => attachments,
     resolveImageAccess: () => ({ readonlyPath: '/workspace/image.png' }), resolveFiles: () => files, prepareExtensions: prepare,
   })

@@ -9,25 +9,38 @@ import type { CuaAppHandle, CuaOperation } from './types.ts'
 const NativeWindows = WindowsResult.element.extend({ cacheOnly: z.literal(true).optional() }).array()
 const NativeState = StateResult.extend({ windows: NativeWindows })
 
+function observe(coordinates: CuaCoordinates, appHandle: CuaAppHandle, windows: z.output<typeof NativeWindows>, selected?: string) {
+  coordinates.observe(appHandle, windows, selected)
+  return windows.flatMap(({ cacheOnly, ...window }) => !cacheOnly || window.windowId === selected ? [window] : [])
+}
+
 /**
- * Keep geometry for every live window but return only discovered or explicitly selected windows.
- * @param request - Authorized observation and its expected app/window identity.
- * @param result - Untrusted native reply, including any cache-only records.
- * @param coordinates - The calling Agent's screenshot and coordinate cache.
- * @returns Public observation with private fields removed.
+ * Refresh geometry for all live windows, including private cache records.
+ * @param appHandle Approved application.
+ * @param result Native window list.
+ * @param coordinates Agent-owned coordinate cache.
+ * @returns Public window records.
  */
 export function observeNativeWindows(
-  request: Extract<CuaOperation, { method: 'getState' | 'listWindows' }>, result: JsonValue, coordinates: CuaCoordinates,
-): z.output<typeof WindowsResult> | z.output<typeof StateResult> {
+  appHandle: CuaAppHandle, result: JsonValue, coordinates: CuaCoordinates,
+): z.output<typeof WindowsResult> {
+  return observe(coordinates, appHandle, NativeWindows.parse(result))
+}
+
+/**
+ * Verify the target before updating the coordinate cache.
+ * @param request Approved state request.
+ * @param result Native accessibility state and window records.
+ * @param coordinates Agent-owned coordinate cache.
+ * @returns Public observation including any explicitly selected window.
+ */
+export function observeNativeState(
+  request: Extract<CuaOperation, { method: 'getState' }>, result: JsonValue, coordinates: CuaCoordinates,
+): z.output<typeof StateResult> {
   const appHandle = request.params.appHandle as CuaAppHandle
-  function observe(windows: z.output<typeof NativeWindows>, selected?: string) {
-    coordinates.observe(appHandle, windows, selected)
-    return windows.flatMap(({ cacheOnly, ...window }) => !cacheOnly || window.windowId === selected ? [window] : [])
-  }
-  if (request.method === 'listWindows') return observe(NativeWindows.parse(result))
   const state = NativeState.parse(result)
   if (state.appHandle !== appHandle || state.windowId !== (request.params.windowId ?? null)) {
     throw new NativeError('NATIVE_PROTOCOL', 'Native observation belongs to another application or window')
   }
-  return { ...state, windows: observe(state.windows, request.params.windowId) }
+  return { ...state, windows: observe(coordinates, appHandle, state.windows, request.params.windowId) }
 }

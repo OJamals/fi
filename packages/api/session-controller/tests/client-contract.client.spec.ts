@@ -137,6 +137,63 @@ describe('Client Session contracts', () => {
     expect(iterate).toHaveBeenCalledOnce()
   })
 
+  it('settles an interleaved stream without revisiting durable history or changing older snapshots', () => {
+    const feed = new MutableSessionEventSource()
+    const first = entry(SessionSeq(1))
+    const history = [first]
+    const iterate = vi.fn(Array.prototype[Symbol.iterator].bind(history))
+    Object.defineProperty(history, Symbol.iterator, { value: iterate })
+    const older = entry(SessionSeq(0))
+    const live = transient('first')
+    const later = entry(SessionSeq(3))
+    const other = transient('second', 3.5)
+    const settlement = assistantSettlement(SessionSeq(2))
+    feed.replace(history, true)
+    feed.append(live)
+    feed.append(later)
+    feed.prepend([older], false)
+    feed.append(other)
+    const before = feed.getSnapshot()
+    iterate.mockClear()
+
+    feed.settleAssistant(LlmAttemptId('first'), settlement)
+    const after = feed.getSnapshot()
+    feed.settleAssistant(LlmAttemptId('second'))
+    feed.settleAssistant(LlmAttemptId('missing'))
+
+    expect(iterate).not.toHaveBeenCalled()
+    expect(before.entries).toEqual([older, first, live, later, other])
+    expect(after.entries).toEqual([older, first, settlement, later, other])
+    expect(after.entries).toBe(after.entries)
+    expect(feed.getSnapshot().entries).toEqual([older, first, settlement, later])
+    expect(feed.getSnapshot().hasMore).toBe(false)
+  })
+
+  it('inserts a late settlement into a durable page even when no transient rows arrived', () => {
+    const feed = new MutableSessionEventSource()
+    const first = entry(SessionSeq(1))
+    const later = entry(SessionSeq(3))
+    const settlement = assistantSettlement(SessionSeq(2))
+    feed.replace([first, later], true)
+    feed.prepend([], false)
+    feed.settleAssistant(LlmAttemptId('missing'), settlement)
+    expect(feed.getSnapshot().entries).toEqual([first, settlement, later])
+  })
+
+  it('can page backwards after the last live rows retire from an otherwise empty window', () => {
+    const feed = new MutableSessionEventSource()
+    const first = entry(SessionSeq(1))
+    feed.replace([transient('only')], true)
+    feed.settleAssistant(LlmAttemptId('only'))
+    const empty = feed.getSnapshot()
+    expect(empty.entries).toEqual([])
+    expect(empty.hasMore).toBe(true)
+    feed.prepend([first], false)
+    expect(feed.getSnapshot().entries).toEqual([first])
+    expect(feed.getSnapshot().hasMore).toBe(false)
+    expect(empty.entries).toEqual([])
+  })
+
   it('publishes one exact Assistant settlement delta after retiring its transient rows', () => {
     const feed = new MutableSessionEventSource()
     const opening = entry(SessionSeq(1))

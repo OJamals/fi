@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/extensions/plugin-compat/README.md
 /:
-  en: 0fd6708a84672761
-  zh: 2b0410f781076462
+  en: 69774589164c6121
+  zh: 9e28c79150a7d191
 /deepseek-ai-dsh-plugin-compat:
   en: 8bd87928b92dc4e6
   zh: 05ce51295f566557
 /deepseek-ai-dsh-plugin-compat/summary:
-  en: 009f9dbcfc4f64e2
-  zh: c97926f7ef6e86cd
+  en: 714db729dbaa3c18
+  zh: 75dd1884d9ce4651
 /deepseek-ai-dsh-plugin-compat/table-of-contents:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
@@ -18,14 +18,14 @@
   en: bbff250eba0f1b89
   zh: 0a618f05cc88ee2b
 /deepseek-ai-dsh-plugin-compat/use-this-package/when-to-choose-it:
-  en: de6bec6755ebbde1
-  zh: c2e0e34ea9af922a
+  en: 7cb431f22892d07c
+  zh: ebe8d1a132bf0ccf
 /deepseek-ai-dsh-plugin-compat/use-this-package/enable-the-plugin-and-the-commands:
-  en: 7890b6e4417c76c4
-  zh: 1093566a2f8fee88
+  en: 1682e3e19c5c47e9
+  zh: e917f7dc58bbab44
 /deepseek-ai-dsh-plugin-compat/use-this-package/import-and-enable-a-plugin:
-  en: 3cff1ae0a72a78c7
-  zh: 74c58700f4b6664f
+  en: c5f19fb1acba2591
+  zh: a88739efc214942a
 /deepseek-ai-dsh-plugin-compat/use-this-package/observable-success-and-failures:
   en: feb36b164df1139e
   zh: 862b6fe342aac62a
@@ -48,8 +48,8 @@
   en: 303ef5af11482c7e
   zh: 249a04f8609a5519
 /deepseek-ai-dsh-plugin-compat/known-limitations-and-deferred-work:
-  en: dd63f41744515112
-  zh: d5804d57c7c5e570
+  en: 14e1ec1b0b6b9254
+  zh: 35234316a3244112
 /deepseek-ai-dsh-plugin-compat/known-limitations-and-deferred-work/dev-note:
   en: 10b4cf6152ad2f2a
   zh: eaa521f034081dfd

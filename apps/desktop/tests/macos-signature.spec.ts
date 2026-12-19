@@ -60,7 +60,11 @@ describe('desktop macOS release signature', () => {
       'com.apple.security.cs.disable-library-validation', 'com.apple.security.device.audio-input']) {
       expect(entitlements).toContain(`<key>${key}</key>\n    <true/>`)
     }
-    expect(config.extraResources).toHaveLength(3)
+    for (const file of ['LICENSE', 'docs/THIRD_PARTY_NOTICES.md', 'fi-tabs/LICENSE']) {
+      const resource = config.extraResources.find(entry => entry.to === file)
+      const original = file === 'fi-tabs/LICENSE' ? 'LICENSE' : file
+      expect(resource?.from).toBe(join(import.meta.dirname, '../../..', original))
+    }
     expect(config.extraResources[2].to).toBe('fi-tabs')
     expect(config.extraResources[0]?.to).toBe('runtime')
     expect(portablePath(config.extraResources[0]?.from ?? '')).toContain('/.desktop-build/targets/mac-arm64/runtime')

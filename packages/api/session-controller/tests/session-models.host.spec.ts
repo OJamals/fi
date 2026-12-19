@@ -65,6 +65,7 @@ class CatalogAdapter extends LlmAdapter {
       provider,
       id: model,
       name: model,
+      ...provider === 'deepseek-official' ? { inputModalities: ['text', 'image'] as const } : {},
       ...this.reasoning === undefined ? {} : { reasoning: this.reasoning },
     })
   }
@@ -498,11 +499,11 @@ describe('Web session model selection', () => {
     for (const options of [{ temperature: 2.1 }, { temperature: -1 }, { maxTokens: 0 }, { maxTokens: 1.5 }, { instructions: ' ' }]) {
       expect(await remote.setChatOptions({ sessionId, options })).toMatchObject({ ok: false, error: { code: 'session/invalid-options' } })
     }
-    const options = { temperature: 0, maxTokens: 2048, instructions: 'Keep {{literal}} unchanged.' }
+    const options = { temperature: 0, maxTokens: 2048, instructions: 'Keep {{literal}} unchanged.', outputFormat: 'json', detail: 'concise' } as const
     expectValue(await remote.setChatOptions({ sessionId, options }))
     const assembly = await ctx.systemPrompt.assemble()
     expect(assembly.modelSelection?.requestOptions).toEqual({ maxTokens: 2048, temperature: 0 })
-    expect(assembly.sections).toContainEqual({ name: 'chat-instructions', text: options.instructions, interpolate: false })
+    expect(assembly.sections).toContainEqual({ name: 'chat-instructions', text: 'Keep {{literal}} unchanged.\nBe concise.\nReturn only valid JSON without code fences or commentary.', interpolate: false })
     expect(ctx.sessionProjections.snapshot(agent.session).values.modelSelection?.options).toEqual(options)
     expectValue(await remote.setChatOptions({ sessionId, options: {} }))
     const proposal = (modelSelection: typeof assembly.modelSelection) => agentEvents(ctx, agent).waterfall(

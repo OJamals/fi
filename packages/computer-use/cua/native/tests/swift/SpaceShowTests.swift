@@ -248,20 +248,16 @@ private func code(_ body: () async throws -> Void) async -> String? {
     }
 }
 
-@Test func hoverUnavailableMessageSeparatesMissingElementsFromMissingAlternateUIActions() {
-    let suffix = "No input was sent and the pointer did not move."
-    #expect(WindowPointerInput.hoverUnavailableMessage(windowID: 7, foundElement: true, onCurrentSpace: true)
-        == "No enabled element at this target or in its ancestors offers both AXShowAlternateUI and AXShowDefaultUI. \(suffix) Use click on an available control or performAction with an action from listActions.")
-    #expect(WindowPointerInput.hoverUnavailableMessage(windowID: 7, foundElement: true, onCurrentSpace: nil)
-        == "No enabled element at this target or in its ancestors offers both AXShowAlternateUI and AXShowDefaultUI. \(suffix) Use click on an available control or performAction with an action from listActions.")
-    #expect(WindowPointerInput.hoverUnavailableMessage(windowID: 7, foundElement: true, onCurrentSpace: false)
-        == "No enabled element at this target or in its ancestors offers both AXShowAlternateUI and AXShowDefaultUI. \(suffix) Window 7 is on another Space; use a window on the current Space or ask the user to switch to the Space of window 7.")
-    #expect(WindowPointerInput.hoverUnavailableMessage(windowID: 7, foundElement: false, onCurrentSpace: false)
-        == "Accessibility has no element at this point because window 7 is on another Space. \(suffix) Use a window on the current Space, or ask the user to switch to the Space of window 7.")
+@Test func windowHoverNeedsAnActiveAppOnTheCurrentSpace() throws {
     for space: Bool? in [true, nil] {
-        let message = WindowPointerInput.hoverUnavailableMessage(windowID: 7, foundElement: false, onCurrentSpace: space)
-        #expect(message.hasPrefix("Accessibility has no element at this point in window 7, or the point is outside every window of the app on the current Space. \(suffix) "))
-        #expect(message.contains("If window 7 is on another Space, use a window on the current Space or ask the user to switch to the Space of window 7"))
-        #expect(!message.contains("AXShowAlternateUI"))
+        try WindowPointerInput.validateHoverTarget(windowID: 7, onCurrentSpace: space, appInFront: true)
+    }
+    for (space, front, code) in [(true, false, "FOREGROUND_REQUIRED"), (false, false, "HOVER_UNAVAILABLE"), (false, true, "HOVER_UNAVAILABLE")] {
+        do {
+            try WindowPointerInput.validateHoverTarget(windowID: 7, onCurrentSpace: space, appInFront: front)
+            Issue.record("Hover must refuse the target before sending input")
+        } catch let failure as NativeFailure {
+            #expect(failure.code == code)
+        }
     }
 }

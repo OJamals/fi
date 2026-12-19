@@ -24,15 +24,29 @@ fi 没有原生 DeepSeek 账号登录，并在自身的 bundle 层（`packages/f
 
 ## Chrome 侧边栏
 
-在 fi 应用菜单中选择**显示 Chrome 的 fi Tabs 扩展**。打开 `chrome://extensions`，启用**开发者模式**，选择**加载已解压的扩展程序**，再选择显示的 `fi-tabs` 文件夹。从 Chrome 工具栏打开 **fi for Chrome**。如果使用过旧版本，请在 Chrome 中重新加载并查看新增权限。
+在**插件 → 电脑操作 → fi for Chrome** 中选择**在 Chrome 中设置**即可显示随附的 `fi-tabs` 文件夹。打开 `chrome://extensions`，启用**开发者模式**，选择**加载已解压的扩展程序**，再选择此文件夹。如果已使用此文件夹，更新后选择**重新加载**。在 fi 网页版中，选择**下载扩展程序**并先解压文件，再加载文件夹。两个版本都在 `fi-tabs/LICENSE` 中附带 MIT 许可证。
 
-在 fi 中选择**连接 Chrome…** 并复制配对码。请在两分钟内将配对码粘贴到扩展中，切勿粘贴到其他位置。配对后，当前 Chrome 会话可以访问桌面对话、发送消息及停止任务。配对码使用一次后即失效。要撤销访问权限，可在任一菜单中选择**断开 Chrome 连接**、生成新配对码或退出 fi。重启 fi 或 Chrome 后需要重新配对。
+fi 检测到 Chrome for Testing 或 Chromium 后，选择**自动加载并打开**即可在单独的浏览器配置中自动加载同一组文件。每次都从 fi 启动。此配置与你平时使用的 Chrome 配置分开。两种方式均无需启用原生电脑操作。
 
-打开对话标题即可搜索最近的对话或查看正在进行的对话。加号按钮在所选模式下新建对话。发送桌面对话消息前请选择工作区。任务进行期间发送的后续消息会排队。侧边栏按动画帧合并传入的文本，并在收到完整回复后立即显示。请在桌面应用中审批智能体请求。**临时 · fi** 将请求发送给默认 fi 模型，不创建桌面对话。支持 Chrome 内置语言模型的浏览器可通过**本机 · Chrome** 独立运行。附加页面时，Chrome 一次性返回回答或建议的操作，以便 fi 在显示审核提示前进行验证。关闭侧边栏会清除临时对话。
+从 Chrome 工具栏打开 **fi for Chrome**，也可以按 **Alt+Shift+F**（macOS 上为 **Option+Shift+F**）。侧边栏仅在当前标签页打开。切回此标签页可再次看到侧边栏，也可以在其他标签页打开 fi，开始独立的对话。各标签页共用桌面配对和对话列表。若快捷键有冲突，请在 `chrome://extensions/shortcuts` 另选快捷键。
 
-输入框默认包含当前标签页。移除标签即可让后续消息不再包含网页，选择**添加当前标签页**即可恢复分享。这不会清除之前发送的消息。发送时，Chrome 会读取主文档中有限的可见文本和控件，跳过可编辑内容和输入框的值。发送前请检查页面上是否含有敏感信息。点击工具栏中的 fi 图标即可授权访问当前标签页。切换网站后，如果无法读取页面，请再次点击图标，或选择**允许访问此网站**，再发送消息。在受限页面上仍可进行不含网页内容的对话。
+在 Chrome 侧边栏选择**在 fi 桌面版获取配对码**。如果未弹出对话框，请从桌面菜单选择 **fi → 连接 Chrome…**。选择**复制配对码**。请在两分钟内将配对码粘贴到扩展中，切勿粘贴到其他位置。配对后，当前 Chrome 个人资料可以读取桌面对话、发送消息及停止任务。配对码使用一次后即失效。Chrome 和 fi 在本机另存重连密钥。重启 Chrome 后打开侧边栏，或在 fi 重启时保持侧边栏打开，即可自动重新连接。要撤销访问权限，请在 fi 中选择**断开 Chrome 连接**或生成新配对码。在扩展中断开连接会清除浏览器的密钥，若已连接 fi，也会同时撤销访问权限。
 
-执行网页任务时，请在选择**在页面上执行**之前审核建议的点击、填写、滚动或聚焦操作。选择**检查此页的操作结果**即可发送包含最新页面内容的后续消息。切换标签页或导航会取消待确认操作。侧边栏执行这些操作无需 macOS 电脑操作权限。
+点击对话标题即可按对话或工作区名称搜索。在对话或模型搜索框中，用上下方向键浏览结果，按 Enter 选择。对话标题更新时，键盘焦点仍停留在正在浏览的模型上。点击加号可新建对话。如果新建的桌面对话中已有草稿，加号会重新打开该草稿。发送前请选择工作区。切换桌面对话时，当前侧边栏会在内存中为每个对话保留未发送的文字和所选模型。fi 重启后，侧边栏还会恢复所选工作区。若原对话或工作区已不存在，请先选择发送目标。关闭侧边栏会清除草稿。
+
+任务进行期间发送的后续消息会排队。侧边栏按动画帧合并传入的文本。向上滚动后，可点击向下箭头返回最新消息。点击回复下方的**复制回复**即可复制原文，其中保留 Markdown 格式，省略网页操作指令。对话历史会为每个附加的页面显示标记。完整的页面快照保留在原始桌面消息中。请在桌面应用中审批 agent（智能体）请求。
+
+**临时 · fi** 将请求发送给 fi 模型，不创建桌面对话。支持 Chrome 内置语言模型的浏览器可通过**本机 · Chrome** 独立运行。附加页面时，Chrome 可以回答问题，也可以建议滚动页面或操作已捕获的控件。侧边栏会先验证建议，再显示审核提示。关闭侧边栏会清除临时对话。
+
+点击输入框下方的**模型**，按提供商或模型名称搜索。在**桌面对话**中，发送消息后所选模型会用于当前对话，并保存为 fi 新建对话的默认模型。在**临时 · fi** 中，所选模型仅用于当前临时对话。连接新的提供商后，请点击**刷新**。**本机 · Chrome** 使用 Chrome 内置的模型。
+
+在**桌面对话**中，可按名称指定已打开的浏览器标签页，例如“检查我的商店标签页是否有货”。输入框显示**电脑操作**时，扩展会将请求发送到桌面版，不附加当前网页。请在 fi 中启用**电脑操作**。使用**完全权限**的对话可直接访问浏览器，无需另行批准。智能体可以查看浏览器的标签栏并选择后台标签页。要使用附加的页面，请在提问时指明“当前标签页”。
+
+输入框默认包含当前标签页。移除标签即可让后续消息不再包含网页，选择**添加当前标签页**即可恢复分享。这不会清除之前发送的消息。发送时，Chrome 会读取主文档中有限的可见文本和控件，跳过可编辑内容和输入框的值。可填写的字段可以标明是否已有内容。发送前请检查页面上是否含有敏感信息。Chrome 在设置时请求 HTTP 和 HTTPS 网站的访问权限。如果 Chrome 限制了访问，请更改扩展的网站设置或移除标签。在受限页面上仍可进行不含网页内容的对话。
+
+例如，要让 fi 帮你注册，请打开目标网站，在**桌面对话**中保留当前标签页，然后输入“帮我在这个网站注册”。输入框显示**浏览器操作**时，fi 会在每次操作后检查页面，每条请求最多执行八次操作。每次检查都会发送当前控件，并复用未变化的页面文本。如需 fi 仅回答问题而不操作页面，请在请求中注明“不要使用工具”。请直接在网站上输入密码和验证码，然后让 fi 继续。切换标签页、移除附加的网页或离开原始来源（协议、域名和端口）会停止自动检查。页面导航或表单提交地址的变更会使待确认的操作失效。
+
+在**完全权限**模式下，fi 可直接执行通过验证的点击、填写、滚动或聚焦操作。其他权限模式下，请审核每次操作并选择**在页面上执行**。临时对话和本机对话每次只建议一个操作，选择**检查此页的操作结果**即可发送新的页面快照。操作附加的网页无需 macOS 电脑操作权限。
 
 打开[单车租赁示例](../../README.md#try-the-bike-rental-demo)，让 fi 点击 **Show stations**。[操作预览](docs/chrome/proposal.webp)显示待确认的目标。[执行结果](docs/chrome/detach.webp)显示各站点的数据和移除标签页后的输入框。
 
@@ -109,7 +123,7 @@ macOS 主运行时准备阶段在签名前使用 `strip -S` 移除原生调试�
 
 macOS 包将已签名的主运行时保存为 `runtime/primary-runtime/payload.tar.xz`，其 SHA-256 记录在 `runtime.json` 旁的 `archive.json` 中。Desktop 在插件管理需要 pnpm 之前，将完整运行时准备到 Harness 主目录的 `dsh-runtimes/dsh-primary-runtime`；工作区工具复用该安装。准备过程无需网络访问，在解压前验证归档条目，并在替换旧运行时前暂存更新。应用包保持只读。非 Windows 包排除 node-pty 仅供 Windows 使用的 ConPTY 二进制文件；Windows 包保留这些文件。
 
-签名完成后，macOS 安装程序会禁用 APFS 克隆，让 `ditto` 压缩符合条件的文件。替换应用前，安装程序会验证副本的签名。本地安装或替换时，先退出 fi，再运行 `node apps/desktop/scripts/install-macos-application.mjs source.app /Applications/fi.app`；源应用签名无效时保留原有应用。压缩只改变实际磁盘占用，不改变逻辑文件大小，且目标文件系统必须支持压缩。归档解压和自动更新可能展开文件；重新运行此安装器可恢复压缩。应用启动时不会改写自身安装目录。
+macOS 安装程序使用 Apple Archive 流式复制已签名的应用，并应用 LZFSE 文件系统压缩。系统没有 Apple Archive 时，安装程序改用 `ditto`。替换应用前，安装程序会验证副本的签名。本地安装或替换时，先退出 fi，再运行 `node apps/desktop/scripts/install-macos-application.mjs source.app /Applications/fi.app`；源应用签名无效时保留原有应用。压缩只改变实际磁盘占用，不改变逻辑文件大小，且目标文件系统必须支持压缩。归档解压和自动更新可能展开文件；重新运行此安装器可恢复压缩。应用启动时不会改写自身安装目录。
 
 默认情况下，Electron 使用 `<Electron userData>/harness` 作为 Harness home。在 macOS 上，该路径为 `~/Library/Application Support/fi/harness`；其他平台使用 Electron 的 `userData` 目录。`fi-cli` 继续使用自己的默认 home。Desktop 的新 home 中没有 CLI 的会话历史、设置、凭据、插件或存储；两个 home 都不会被移动或删除。启动 FI 前设置非空 `FI_HOME` 可选择已有 home。Electron 与 Host 接收同一个解析后的 home，Electron 拥有 `$FI_HOME/profiles/desktop`。其 `dependencies` 包含 pnpm 安装的包；`dsh.profile.bundles` 依次以 `@deepseek-ai/dsh-base`、`@deepseek-ai/dsh-web-app`、`@fi/runtime-bundle` 和 `@fi/authorization-bundle` 开头，后接已启用插件。签名应用从 `resources/app.asar/dsh` 提供 fi、私有 Desktop Host、私有 FI bundle 及其生产依赖。打包应用选择 runtime profile 解析，不创建包链接；开发 profile 使用文件系统链接。宿主与插件在同一个 Electron Node 模式进程中执行；Desktop 不启用 `--preserve-symlinks`。npm 安装的 CLI 不能启动或修改此 profile。
 
@@ -244,7 +258,7 @@ macOS arm64 命令要求 Apple Silicon。macOS x64 命令可以在 Intel macOS �
 
 ### 运行时文件筛选
 
-Desktop 在本地打包工作区包，并通过目标捆绑的 Node 和 pnpm 安装外部依赖。构建使用 OpenTelemetry API 1.9.1，以满足捆绑 SDK 的对等依赖要求。[Desktop 文件策略](scripts/runtime-file-policy.ts)随后在签名和完整性封装前过滤不可变的 `resources/app.asar/dsh/node_modules` 副本。它排除 TypeScript 声明、已识别的 JavaScript/CSS/TypeScript source map、TypeScript 构建缓存、Domino 测试目录、选定的原生编译器输出和其他平台的 node-pty 预构建文件。Desktop 排除 Google SDK 的非 Node 回退包和 Web Streams polyfill 的浏览器及打包器产物，保留 Google SDK 的 Node 入口和显式 web 导出以及 Web Streams 的 Node 入口。Electron-builder 还会从单独收集的 `resources/app.asar/node_modules` 依赖中排除声明、已识别的 source map 和 TypeScript 构建缓存。两个副本都保留运行时 JavaScript、原生模块及其 DLL/EXE 辅助文件、WASM、未知资源、许可证和 notices。依赖清单在完整性封装前经过 electron-builder 的元数据清理，确保归档保持已记录的字节。该策略不修改 npm tarball、捆绑的包管理器或用户安装的插件文件。
+Desktop 的资源目录包含项目的 `LICENSE` 和 `docs/THIRD_PARTY_NOTICES.md`。Desktop 在本地打包工作区包，并通过目标捆绑的 Node 和 pnpm 安装外部依赖。构建使用 OpenTelemetry API 1.9.1，以满足捆绑 SDK 的对等依赖要求。[Desktop 文件策略](scripts/runtime-file-policy.ts)随后在签名和完整性封装前过滤不可变的 `resources/app.asar/dsh/node_modules` 副本。它排除 TypeScript 声明、已识别的 JavaScript/CSS/TypeScript source map、TypeScript 构建缓存、Domino 测试目录、选定的原生编译器输出和其他平台的 node-pty 预构建文件。此外还会排除 Koffi 的编译输入文件、编译后的 ACP SDK 测试，以及 Fontkit、pako 和 protobufjs 的浏览器包。Desktop 排除 Google SDK 的非 Node 回退包和 Web Streams polyfill 的浏览器及打包器产物，保留 Google SDK 的 Node 入口和显式 web 导出以及 Web Streams 的 Node 入口。Electron-builder 还会从单独收集的 `resources/app.asar/node_modules` 依赖中排除声明、已识别的 source map 和 TypeScript 构建缓存。两个副本都保留运行时 JavaScript、原生模块及其 DLL/EXE 辅助文件、WASM、未知资源、许可证和 notices。依赖清单在完整性封装前经过 electron-builder 的元数据清理，确保归档保持已记录的字节。该策略不修改 npm tarball、捆绑的包管理器或用户安装的插件文件。
 
 [Office 转换提供方](../../packages/document/office-to-pdf/README.zh.md)携带目标已声明的原生引擎；kit 未声明匹配原生目标时携带 WASM 引擎。准备阶段在打包前拒绝缺少目标引擎的情况。完整 Office 依赖（CLI、JavaScript 库和选定引擎的可执行文件、数据、许可证及 notices）解包到 `resources/app.asar.unpacked/dsh/node_modules/` 下。Desktop Host 从这些物理目录加载 Office 适配器和引擎，使 Linux 引擎探测不使用 ASAR 文件系统语义，并向加载的技能提供独立 Node 和解包后 CLI 的绝对路径。归档载体的 Node 来自解压后的主运行时，其他载体使用包内目录；CLI 位于解包后的 `@deepseek-ai/libreoffice-kit/lib/cli.js`。macOS 上的原生辅助程序获得 [LibreOffice UNO 桥](https://github.com/LibreOffice/core/blob/master/sysui/desktop/macosx/hardened_runtime.xcent.in)所需的 JIT entitlement。
 

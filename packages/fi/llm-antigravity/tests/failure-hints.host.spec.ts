@@ -1,6 +1,6 @@
-/** Cloud Code failures expose their retry hint and nothing else from the body. */
+/** Cloud Code failures expose only retry timing and explicit quota exhaustion. */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cloudCodeFailureHeaders, cloudCodeRetryDelayMs } from '../src/failure-hints.ts'
+import { cloudCodeFailureHeaders, cloudCodeFailureHints, QUOTA_EXHAUSTED_HEADER } from '../src/failure-hints.ts'
 
 const NOW = Date.parse('2026-11-01T10:00:00Z')
 
@@ -13,7 +13,27 @@ const errorInfo = (metadata: unknown) => ({ '@type': 'type.googleapis.com/google
 
 afterEach(() => { vi.useRealTimers() })
 
-describe('cloudCodeRetryDelayMs', () => {
+describe('cloudCodeFailureHints', () => {
+  const cloudCodeRetryDelayMs = (headers: Headers, body: string, now?: number) =>
+    cloudCodeFailureHints(headers, body, now).delayMs
+
+  it.each([
+    [429, 'QUOTA_EXHAUSTED', true],
+    [429, 'RATE_LIMIT_EXCEEDED', false],
+    [503, 'QUOTA_EXHAUSTED', false],
+  ] as const)('classifies %i with reason %s', async (status, reason, exhausted) => {
+    const body = googleError({ ...errorInfo({}), reason }, retryInfo('1s'))
+    const headers = await cloudCodeFailureHeaders(new Response(body, { status }))
+    expect(headers.has(QUOTA_EXHAUSTED_HEADER)).toBe(exhausted)
+    expect(headers.get('retry-after')).toBe('1')
+  })
+
+  it('ignores a single oversized chunk even if its suffix contains valid quota details', async () => {
+    const body = ' '.repeat(65536) + googleError({ ...errorInfo({}), reason: 'QUOTA_EXHAUSTED' })
+    const headers = await cloudCodeFailureHeaders(new Response(body, { status: 429 }))
+    expect(headers.has(QUOTA_EXHAUSTED_HEADER)).toBe(false)
+  })
+
   it.each([
     ['53s', 53_000],
     ['1.5s', 1_500],

@@ -6,6 +6,7 @@
  * @module @deepseek-ai/dsh-llm
  */
 
+import Schema from '@deepseek-ai/schemastery'
 import { Context } from '@deepseek-ai/cordis'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { deepFreeze } from '@deepseek-ai/dsh-util-values'
@@ -27,6 +28,7 @@ import type {
   ToolSchema,
   ToolUpdate,
 } from './types.ts'
+import { ImageProbes } from './image-probe.ts'
 import { freezeMessage } from './message.ts'
 import { resolveRetryPolicy } from './retry-policy.ts'
 import type { ResolvedRetryPolicy } from './retry-policy.ts'
@@ -41,6 +43,7 @@ import {
 } from './content.ts'
 import type { FileAttachmentRef } from '@deepseek-ai/dsh-attachment'
 
+export { imageProbeScope } from './image-probe.ts'
 export * from './attribution.ts'
 export * from './brand.ts'
 export * from './error.ts'
@@ -165,6 +168,22 @@ export function assertUsableApiKey(raw: string, pkg: string, ref: string): strin
   )
 }
 
+/** Bounds for isolated image checks and their cache. */
+export interface ImageProbeConfig {
+  /** Directory for account-scoped results. Omission keeps results in memory. */
+  imageProbeCacheDirectory?: string
+  /** Maximum wait in milliseconds for one synthetic image request. */
+  imageProbeTimeoutMs: number
+  /** Maximum output tokens requested for the color names. */
+  imageProbeMaxTokens: number
+  /** Lifetime in milliseconds of confirmed support or refusal. */
+  imageProbeTtlMs: number
+  /** Minimum delay in milliseconds before retrying an inconclusive check. */
+  imageProbeRetryMs: number
+}
+
+const positiveLimit = () => Schema.number().min(1).max(2_147_483_647).step(1)
+
 /** One model call whose config and adapter registration were resolved together. */
 export interface PreparedLlmCall {
   /** Detached, deep-frozen config with any adapter-owned default materialized. */
@@ -193,6 +212,14 @@ export interface PreparedLlmCall {
 
 /** One adapter-owned model-resolution generation bound to its eventual stream call. */
 export interface PreparedAdapterCall {
+  /** Opaque endpoint and account digest. Without it the cache lasts only for this registration. */
+  readonly imageProbeScope?: string | (() => Promise<string>)
+  /**
+   * Serialize an image on an undeclared route for the isolated challenge or after a positive result.
+   * @param options - request with the same captured account and model.
+   * @returns the provider's stream, using the same image transport for probes and normal requests.
+   */
+  streamWithImages?(options: GenerateOptions): AsyncIterable<StreamChunk>
   /** Exact model metadata from the same adapter generation as {@link stream}. */
   readonly model: LlmResolvedModelInfo
   /** Dispatch through that generation without re-reading dynamic connection facts. */
@@ -347,8 +374,39 @@ export class LlmRuntime extends TypertRemoteService {
     (request: LlmModelDiscoveryRequest, signal?: AbortSignal) => Promise<readonly LlmDiscoveredModel[]>
   >()
 
-  constructor(ctx: Context) {
+  static Config: Schema<ImageProbeConfig> = Schema.object({
+    imageProbeCacheDirectory: Schema.string().min(1),
+    imageProbeTimeoutMs: positiveLimit().default(30_000),
+    imageProbeMaxTokens: positiveLimit().default(512),
+    imageProbeTtlMs: positiveLimit().default(86_400_000),
+    imageProbeRetryMs: positiveLimit().default(60_000),
+  })
+
+  constructor(ctx: Context, private readonly probeConfig: ImageProbeConfig = LlmRuntime.Config()) {
     super(ctx, 'llm')
+  }
+
+  /**
+   * Check the current account before accepting an image. Undeclared routes receive a synthetic challenge on cache miss.
+   * @param provider - registered route.
+   * @param model - exact model id.
+   * @param signal - caller cancellation.
+   * @returns true for image support, false for refusal or undefined if the check was inconclusive.
+   */
+  async resolveImageInput(provider: string, model: string, signal?: AbortSignal): Promise<boolean | undefined> {
+    signal?.throwIfAborted()
+    const registration = this.registration(provider)
+    const call = await registration.adapter.prepareCall(provider, model, signal)
+    this.normalizeModelInfo(registration, model, call.model)
+    return registration.probes.check(call, this.ctx.get('attachments'), signal)
+  }
+
+  private withdrawRoutes(owned: Set<string>): void {
+    for (const provider of owned) {
+      this.adapters.get(provider)?.probes.dispose()
+      this.adapters.delete(provider)
+    }
+    owned.clear()
   }
 
   /** Notify topology observers without letting one broken listener veto the commit. */
@@ -405,8 +463,7 @@ export class LlmRuntime extends TypertRemoteService {
       this.commitRoutes(owned, this.prepareRoutes(providers, adapter, owned))
       yield () => {
         released = true
-        for (const provider of owned) this.adapters.delete(provider)
-        owned.clear()
+        this.withdrawRoutes(owned)
         this.emitAdaptersUpdated()
       }
     }.bind(this), 'llm.registerAdapter()')
@@ -445,6 +502,7 @@ export class LlmRuntime extends TypertRemoteService {
       const retryPolicy = adapter.providerRetryPolicy(provider)
         ?? resolveRetryPolicy(undefined, `llm: provider "${provider}" retryPolicy`)
       registrations.push({
+        probes: new ImageProbes(this.probeConfig),
         adapter,
         provider: { id: info.id, name: info.name },
         retryPolicy,
@@ -461,8 +519,7 @@ export class LlmRuntime extends TypertRemoteService {
    * exactly like a first registration.
    */
   private commitRoutes(owned: Set<string>, registrations: readonly AdapterRegistration[]): void {
-    for (const provider of owned) this.adapters.delete(provider)
-    owned.clear()
+    this.withdrawRoutes(owned)
     for (const registration of registrations) {
       this.adapters.set(registration.provider.id, registration)
       owned.add(registration.provider.id)
@@ -991,7 +1048,7 @@ export class LlmRuntime extends TypertRemoteService {
           registration,
           config: resolvedConfig,
           modelInfo,
-          dispatch: options => adapterCall.stream(options),
+          adapterCall,
         })
       },
     })
@@ -1055,16 +1112,15 @@ export class LlmRuntime extends TypertRemoteService {
       const adapter = registration.adapter
       let modelInfo: LlmResolvedModelInfo
       let resolvedConfig: LlmCallConfig
-      let dispatch: (options: GenerateOptions) => AsyncIterable<StreamChunk>
+      let adapterCall: PreparedAdapterCall
       if (prepared === undefined) {
-        const adapterCall = await adapter.prepareCall(options.provider, options.model, options.signal)
+        adapterCall = await adapter.prepareCall(options.provider, options.model, options.signal)
         modelInfo = this.normalizeModelInfo(registration, options.model, adapterCall.model)
         resolvedConfig = this.resolveCallWithInfo(options, modelInfo).config
-        dispatch = options => adapterCall.stream(options)
       } else {
         modelInfo = prepared.modelInfo
         resolvedConfig = prepared.config
-        dispatch = prepared.dispatch
+        adapterCall = prepared.adapterCall
       }
       if (prepared !== undefined && !callConfigEquals(options, resolvedConfig)) {
         throw new LlmError(
@@ -1082,10 +1138,20 @@ export class LlmRuntime extends TypertRemoteService {
       if (projectedMessages.some(message => contentHasFile(message.content))) {
         projectedMessages = projectFilesToText(projectedMessages, ref => this.fileReadPath(ref))
       }
-      if (modelInfo.inputModalities !== undefined
-        && !modelInfo.inputModalities.includes('image')
-        && projectedMessages.some(message => contentHasImage(message.content))) {
-        projectedMessages = projectImagesForTextModel(projectedMessages)
+      let dispatch = (request: GenerateOptions) => adapterCall.stream(request)
+      if (projectedMessages.some(message => contentHasImage(message.content))) {
+        const attachments = this.ctx.get('attachments')
+        let supported = modelInfo.inputModalities?.includes('image')
+        if (supported === undefined && attachments) {
+          supported = await registration.probes.check(adapterCall, attachments, options.signal, async (signal) => {
+            const probe = await adapter.prepareCall(options.provider, options.model, signal)
+            this.normalizeModelInfo(registration, options.model, probe.model)
+            return probe
+          })
+          if (supported === undefined) throw new LlmError('Image input could not be verified', 'MODEL_IMAGE_INPUT_UNKNOWN')
+          if (supported && adapterCall.streamWithImages) dispatch = adapterCall.streamWithImages.bind(adapterCall)
+        }
+        if (supported === false) projectedMessages = projectImagesForTextModel(projectedMessages)
       }
       // Tool changes are logged on every route; the route's declared mode selects what it receives.
       const projectedTools = projectToolUpdates(projectedMessages, resolvedOptions.tools, modelInfo.toolUpdate, resolvedOptions.toolHistory)
@@ -1126,7 +1192,7 @@ export class LlmRuntime extends TypertRemoteService {
         }
         // End the adapter-owned try before yielding: consumer/middleware
         // failures resumed into this generator must remain thrown.
-        yield item.value
+        yield withoutHtmlErrorPage(item.value)
       }
     } finally {
       if (!completed) {
@@ -1142,8 +1208,8 @@ export class LlmRuntime extends TypertRemoteService {
    * and the target provider. Final adapter selection remains fixed through
    * asynchronous exact-model resolution and dispatch. Adapter selection,
    * dispatch, and iteration failures become terminal `error` or `aborted`
-   * finish chunks; middleware, nested-call, cleanup, and consumer failures
-   * remain thrown.
+   * finish chunks. HTML error pages become API configuration guidance.
+   * Middleware, nested-call, cleanup, and consumer failures remain thrown.
    * @param options - the full request; `options.provider` selects the adapter.
    * @returns the chunk stream, possibly wrapped by `llm/stream` listeners.
    */
@@ -1164,18 +1230,31 @@ export class LlmRuntime extends TypertRemoteService {
   }
 }
 
+/** A gateway can return its website as the error body. Retain structured retry and diagnostic fields. */
+function withoutHtmlErrorPage(chunk: StreamChunk): StreamChunk {
+  if (chunk.type !== 'finish' || (chunk.reason.kind !== 'error' && chunk.reason.kind !== 'aborted')) return chunk
+  const { failure } = chunk.reason
+  const page = /^\s*(?:(?:HTTP\s+)?([1-5]\d\d)[:\s]+)?<(?:!doctype\s+html|html)\b/i.exec(failure.message)
+  if (!page) return chunk
+  const status = failure.status ?? page[1]
+  const message = (status === undefined ? '' : `HTTP ${status}. `)
+    + 'The provider returned an HTML page. Check the API base URL and protocol.'
+  return { ...chunk, reason: { ...chunk.reason, failure: Object.freeze({ ...failure, message }) } }
+}
+
 /** Convert one adapter throw into the stream protocol's terminal outcome. */
 function adapterFailureChunk(error: unknown, signal?: AbortSignal): StreamChunk {
   const failure = normalizeLlmFailure(error)
-  return {
+  return withoutHtmlErrorPage({
     type: 'finish',
     reason: signal?.aborted || failure.code === 'ABORTED'
       ? { kind: 'aborted', failure }
       : { kind: 'error', failure },
-  }
+  })
 }
 
 interface AdapterRegistration {
+  readonly probes: ImageProbes
   readonly adapter: LlmAdapter
   readonly provider: LlmProviderInfo
   readonly retryPolicy: ResolvedRetryPolicy
@@ -1185,7 +1264,7 @@ interface PreparedDispatch {
   readonly registration: AdapterRegistration
   readonly config: LlmCallConfig
   readonly modelInfo: LlmResolvedModelInfo
-  readonly dispatch: (options: GenerateOptions) => AsyncIterable<StreamChunk>
+  readonly adapterCall: PreparedAdapterCall
 }
 
 export default LlmRuntime

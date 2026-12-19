@@ -79,6 +79,8 @@ export interface StdioConfig {
   reconnect?: ReconnectConfig
   /** Defer individual tool schemas until the agent explicitly loads them. */
   toolLoading?: 'eager' | 'on-demand'
+  /** Raw tool names excluded from registration and on-demand loading. */
+  disabledTools?: string[]
   /** Maximum characters in each on-demand tool description. */
   catalogDescriptionMaxLength?: number
 }
@@ -107,6 +109,8 @@ export interface StreamableHttpConfig {
   reconnect?: ReconnectConfig
   /** Defer individual tool schemas until the agent explicitly loads them. */
   toolLoading?: 'eager' | 'on-demand'
+  /** Raw tool names excluded from registration and on-demand loading. */
+  disabledTools?: string[]
   /** Maximum characters in each on-demand tool description. */
   catalogDescriptionMaxLength?: number
 }
@@ -147,6 +151,7 @@ export const Config = z.union([
     maxInstructionBytes,
     reconnect: Reconnect,
     toolLoading,
+    disabledTools: z.array(String),
     catalogDescriptionMaxLength,
   }),
   z.object({
@@ -159,6 +164,7 @@ export const Config = z.union([
     maxInstructionBytes,
     reconnect: Reconnect,
     toolLoading,
+    disabledTools: z.array(String),
     catalogDescriptionMaxLength,
   }),
 ]) as z<ConfigInput, Config>

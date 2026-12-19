@@ -18,6 +18,8 @@ import { apply as applyChat, inject as injectChat } from '@deepseek-ai/dsh-clien
 import type { QuotaNoticeInjected } from '@deepseek-ai/dsh-client-ui-chat/client'
 import { CHAT_SETTINGS_NAMESPACE, type ChatSettings } from '../src/chat-settings.ts'
 
+import { quotaDetails } from '../src/client/quota.ts'
+
 usePinnedBrowserLanguages('en')
 
 const SID = 'session-1' as SessionId
@@ -118,6 +120,40 @@ describe('frame-wide quota notices', () => {
     expect(notice.getSnapshot()).toMatchObject({ code: 'QUOTA' })
     // An unretained later notice rekeys the surface so its display restarts.
     expect(notice.getSnapshot()?.seq).not.toBe(first)
+  })
+
+  it('shows a free usage refusal and the original retry deadline without the provider response', async () => {
+    const b = await bench()
+    await attach(b.runtime, b.sourceDescriptor)
+    b.runtime.renderSlot('shell.overlay', {})
+    const time = Date.UTC(2026, 11, 17, 10, 21, 46)
+    const error = { code: 'QUOTA', status: 429, providerRetryAfterMs: 4133000,
+      message: '429: {"message":"private diagnostics","type":"FreeUsageLimitError"}' }
+    await b.runtime.sessions.appendEvent(SID, { type: 'event', event: {
+      type: 'turn/end', seq: 0 as SessionSeq, time, data: { turn: 0, reason: { kind: 'error', error } },
+    } })
+    const retryAt = time + 4133000
+    const state = noticeFace(b.runtime).hooks.notice.getSnapshot()
+    expect(state).toMatchObject({ code: 'QUOTA', quota: { tier: 'free', retryAt } })
+    expect(JSON.stringify(state)).not.toContain('private diagnostics')
+    const formatted = new Date(retryAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' })
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Free model usage limit reached. You can choose a model included in your subscription. Retry after ' + formatted + '.',
+    )
+  })
+
+  it('distinguishes Console tiers from unrelated, malformed and quoted messages', () => {
+    const details = (message: string) => quotaDetails({ code: 'QUOTA', message }, 0)
+    expect(details('OpenCode free usage limit reached; retry later')).toEqual({ quota: { tier: 'free' } })
+    expect(details('OpenCode Go usage limit reached; retry later')).toEqual({ quota: { tier: 'subscription' } })
+    expect(details('{"error":{"type":"FreeUsageLimitError"}}')).toEqual({ quota: { tier: 'free' } })
+    expect(details('429: {"message":"Go usage limit exceeded"}')).toEqual({ quota: { tier: 'subscription' } })
+    for (const message of ['429: {', '{"message":"FreeUsageLimitError"}', '{"error":null}', 'insufficient_quota']) {
+      expect(details(message)).toEqual({})
+    }
+    expect(quotaDetails({ code: 'ACCOUNT_QUOTA', message: 'balance', providerRetryAfterMs: 12 }, 0)).toEqual({})
+    expect(quotaDetails({ code: 'QUOTA', message: 'balance', providerRetryAfterMs: Number.MAX_VALUE }, 0)).toEqual({})
+    expect(quotaDetails({ code: 'QUOTA', message: 'balance', providerRetryAfterMs: 2000 }, 3)).toEqual({ quota: { retryAt: 2003 } })
   })
 
   it('never publishes for history replacement or paging, or for other failures', async () => {

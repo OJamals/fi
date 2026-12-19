@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The hooks group lets agent runs reuse shell hooks written for Claude Code or Codex. Point the matching integration at an existing `hooks.json` to run supported command hooks when sessions start, prompts arrive, tools run, or runs stop. These hooks can block prompts or tool calls with model-visible messages, add conversation context, or require the run to continue. Choose this group to preserve existing hook configurations; each integration supports only the command-hook subset documented by its source tool.
+In [Settings → Hooks](../client/ui-plugin-manager/README.md), add a shell command or enable hooks from Claude Code and Codex plugins. Hooks can add context, block a prompt or tool call, or request another step. A deployment can also load an existing `hooks.json` through either bridge.
 
 ## Table of Contents
 

@@ -9,6 +9,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import type { Browser, Locator, Page } from 'playwright'
 import { chromium } from 'playwright'
+import { unzipSync } from 'fflate'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { OPTIONAL_BUNDLES } from '@deepseek-ai/dsh-app-boot'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
@@ -104,7 +105,7 @@ describe('web e2e: plugin configuration pages', () => {
 
     const snapshot = await captureStableAria(page, '[data-plugin-panel]', scaffold.workspaceCwd)
     await compareOrRefreshGolden(OFFICIAL_EXPECTED, snapshot, MODE)
-    await panel.getByRole('button', { name: '更多', exact: true }).click()
+    await panel.getByRole('button', { name: '搜索', exact: true }).click()
     expect(await panel.locator('[data-plugin-group="more"] [data-plugin-package]').count()).toBe(OPTIONAL_BUNDLES.length)
     await panel.getByRole('button', { name: '返回插件', exact: true }).click()
     expect(tripwire.pageErrors).toEqual([])
@@ -115,6 +116,18 @@ describe('web e2e: plugin configuration pages', () => {
     const before = await settingsDocument()
     const panel = await openPlugins()
     await openPage(panel, '电脑操作')
+    const link = panel.getByRole('link', { name: '下载扩展程序' })
+    const [download] = await Promise.all([page.waitForEvent('download'), link.click()])
+    expect(download.suggestedFilename()).toBe('fi-for-chrome.zip')
+    const files = unzipSync(await readFile(await download.path()))
+    expect(files['fi-tabs/LICENSE']).toEqual(new Uint8Array(await readFile(new URL('../../../LICENSE', import.meta.url))))
+    for (const file of ['manifest.json', 'worker.js', 'transcript.js', 'popup.html', 'popup.js', 'panel.css', 'connection.js',
+      'page.js', 'fi.png', '_locales/en/messages.json', '_locales/zh_CN/messages.json']) {
+      const source = await readFile(new URL(`../../desktop/resources/fi-tabs/${file}`, import.meta.url))
+      expect(files[`fi-tabs/${file}`]).toEqual(new Uint8Array(source))
+    }
+    const snapshot = await captureStableAria(page, '[data-fi-chrome]', scaffold.workspaceCwd)
+    await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'chrome.expected.md'), snapshot, MODE)
     if (process.platform === 'darwin' || process.platform === 'win32') {
       const control = panel.getByRole('switch', { name: '电脑操作' })
       await control.waitFor()
@@ -126,71 +139,123 @@ describe('web e2e: plugin configuration pages', () => {
     expect(await settingsDocument()).toBe(before)
   })
 
+  it('enables a disabled profile MCP server, disconnects it and confirms removal', async () => {
+    onTestFailed(() => saveFailureShot(page, 'web-e2e-profile-mcp'))
+    const before = await settingsDocument()
+    const fixture = fileURLToPath(new URL('../../../packages/mcp/mcp-client/tests/fixture-server.ts', import.meta.url))
+    const entry = {
+      id: 'mcp-profile-notes', name: '@deepseek-ai/dsh-mcp-client', disabled: true,
+      config: { serverName: 'profile-notes', transport: 'stdio', command: process.execPath,
+        args: ['--import', import.meta.resolve('tsx/esm'), fixture], toolLoading: 'on-demand' },
+    }
+    const prefix = before.trim() === '[]' ? '' : before
+    await writeFile(scaffold.ctx.profileContext.patchPath, prefix + '\n- insert: [' + JSON.stringify(entry) + ']\n')
+    const dialog = page.getByRole('dialog', { name: '设置' })
+    const open = async () => {
+      await openPlugins()
+      await page.getByRole('button', { name: '设置', exact: true }).click()
+      await dialog.getByRole('button', { name: 'MCP 服务器', exact: true }).click()
+    }
+    const row = dialog.locator('[data-mcp-server="profile-notes"]')
+    const toggle = row.getByRole('switch', { name: '启用 profile-notes' })
+    const remove = row.getByRole('button', { name: '移除 profile-notes' })
+    await open()
+    expect(await toggle.getAttribute('aria-checked', { timeout: 5000 })).toBe('false')
+    await toggle.click()
+    await row.getByText('已连接', { exact: true }).waitFor({ timeout: 10000 })
+    await toggle.click()
+    await row.getByText('已停用', { exact: true }).waitFor({ timeout: 5000 })
+    await open()
+    expect(await toggle.getAttribute('aria-checked')).toBe('false')
+    await toggle.click()
+    await row.getByText('已连接', { exact: true }).waitFor({ timeout: 10000 })
+    await remove.click()
+    await row.getByRole('button', { name: '取消' }).click()
+    expect(await settingsDocument()).toContain('mcp-profile-notes')
+    await remove.click()
+    await row.getByRole('button', { name: '确认移除' }).click()
+    await row.waitFor({ state: 'detached', timeout: 5000 })
+    expect(await settingsDocument()).not.toContain('mcp-profile-notes')
+    expect(tripwire.pageErrors).toEqual([])
+  }, 60_000)
+
   it('configures manual MCP servers, keeps saved values private and requires enablement after edits', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-manual-mcp'))
     const panel = await openPlugins()
-    await openPage(panel, 'MCP 服务器')
-    const click = (name: string) => panel.getByRole('button', { name, exact: true }).click()
-    const enabled = panel.getByRole('switch', { name: '启用 notes', exact: true })
+    expect(await panel.getByRole('button', { name: '查看 MCP 服务器' }).count()).toBe(0)
+    await page.getByRole('button', { name: '设置', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: '设置' })
+    await dialog.getByRole('button', { name: 'MCP 服务器', exact: true }).click()
+    await dialog.getByRole('heading', { name: 'MCP 服务器' }).waitFor()
+    const click = (name: string) => dialog.getByRole('button', { name, exact: true }).click()
+    const enabled = dialog.getByRole('switch', { name: '启用 notes', exact: true })
     const remove = async () => {
-      await click('移除')
+      await click('移除 notes')
       await click('确认移除')
-      await panel.getByText('还没有手动添加的服务器。').waitFor()
+      await dialog.getByText('尚未添加服务器。').waitFor()
     }
     await click('添加服务器')
-    await panel.getByLabel('服务器名称').fill('notes')
-    await panel.getByLabel('可执行文件').fill(process.execPath)
+    await dialog.getByLabel('服务器名称').fill('notes')
+    await dialog.getByLabel('可执行文件').fill(process.execPath)
     const fixture = fileURLToPath(new URL('../../../packages/mcp/mcp-client/tests/fixture-server.ts', import.meta.url))
-    await panel.getByLabel('参数，每行一个').fill(['--import', import.meta.resolve('tsx/esm'), fixture].join('\n'))
+    await dialog.getByLabel('参数，每行一个').fill(['--import', import.meta.resolve('tsx/esm'), fixture].join('\n'))
     await click('保存服务器')
     await expect.poll(() => enabled.getAttribute('aria-checked')).toBe('false')
-    await panel.getByText('已停用', { exact: true }).waitFor()
-    expect(await panel.locator('details').count()).toBe(0)
+    await dialog.getByText('已停用', { exact: true }).waitFor()
+    expect(await dialog.locator('details').count()).toBe(0)
     await click('测试连接')
-    await panel.getByText(/这会运行上方的命令/).waitFor()
+    await dialog.getByText(/这会运行上方的命令/).waitFor()
     await click('开始测试')
-    await panel.getByText('连接成功，发现 6 个工具。').waitFor({ timeout: 15000 })
+    await dialog.getByText('连接成功，发现 6 个工具。').waitFor({ timeout: 15000 })
     expect(await enabled.getAttribute('aria-checked')).toBe('false')
-    await panel.getByText('6 个工具', { exact: true }).click()
-    await panel.getByText('admin.reset', { exact: true }).waitFor()
+    await dialog.getByText('6 个工具', { exact: true }).click()
+    await dialog.getByText('admin.reset', { exact: true }).waitFor()
+    await dialog.getByText('6 个工具', { exact: true }).click()
+    await dialog.getByText('admin.reset', { exact: true }).waitFor({ state: 'detached' })
+    await dialog.getByText('notes', { exact: true }).click()
+    expect(await dialog.getByRole('switch').count()).toBe(1)
     await enabled.click()
     await expect.poll(() => enabled.getAttribute('aria-checked')).toBe('true')
-    await panel.getByText('上次测试', { exact: true }).waitFor()
+    await dialog.getByText('notes', { exact: true }).click()
+    await dialog.getByText('上次测试', { exact: true }).waitFor()
     const session = await scaffold.ctx.agents.create({
       sessionId: SessionId('mcp-inventory'), meta: { cwd: scaffold.workspaceCwd },
       agentOptions: await scaffold.ctx.agentDefaultModel.resolveSelection() ?? {},
     })
     try {
-      await panel.getByText('已连接', { exact: true }).waitFor({ timeout: 10_000 })
-      expect(await panel.getByText('上次测试', { exact: true }).count()).toBe(0)
-      await panel.getByText('6 个工具', { exact: true }).click()
-      await panel.getByText('greet', { exact: true }).waitFor()
-      const live = await captureStableAria(page, '[data-plugin-panel] section:has(details)', scaffold.workspaceCwd, {
+      await dialog.getByText('已连接', { exact: true }).waitFor({ timeout: 10_000 })
+      expect(await dialog.getByText('上次测试', { exact: true }).count()).toBe(0)
+      await dialog.getByText('6 个工具', { exact: true }).click()
+      await dialog.getByText('greet', { exact: true }).waitFor()
+      const live = await captureStableAria(page, '[data-shortcut-modal="settings"] [data-mcp-server="notes"]', scaffold.workspaceCwd, {
         replacements: [[process.execPath, '<node>'], [import.meta.resolve('tsx/esm'), '<tsx>'], [fixture, '<server>']],
       })
       await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'mcp-live.expected.md'), live, MODE)
     } finally {
       await session.dispose()
     }
-    await panel.getByText('已连接', { exact: true }).waitFor({ state: 'detached' })
+    await dialog.getByText('已连接', { exact: true }).waitFor({ state: 'detached' })
+    const tool = dialog.getByRole('switch', { name: '启用 admin.reset', exact: true })
+    await tool.click()
+    await expect.poll(() => tool.getAttribute('aria-checked')).toBe('false')
     await click('编辑')
-    await panel.getByLabel('工具超时（秒）').fill('12')
+    await dialog.getByLabel('工具超时（秒）').fill('12')
     await click('保存服务器')
     await expect.poll(() => enabled.getAttribute('aria-checked')).toBe('false')
     await remove()
 
     await click('添加服务器')
     await click('远程 · HTTP')
-    await panel.getByLabel('服务器名称').fill('notes')
-    await panel.getByLabel('流式 HTTP 网址').fill('http://localhost:8080/mcp')
+    await dialog.getByLabel('服务器名称').fill('notes')
+    await dialog.getByLabel('流式 HTTP 网址').fill('http://localhost:8080/mcp')
     await click('添加值')
-    await panel.getByPlaceholder('名称', { exact: true }).fill('Authorization')
-    await panel.getByPlaceholder('值', { exact: true }).fill('fixture-only')
+    await dialog.getByPlaceholder('名称', { exact: true }).fill('Authorization')
+    await dialog.getByPlaceholder('值', { exact: true }).fill('fixture-only')
     await click('保存服务器')
     await click('编辑')
-    await panel.getByText('已保存的键 · Authorization').waitFor()
-    expect(await panel.locator('input[type="password"]').count()).toBe(0)
-    const snapshot = await captureStableAria(page, '[data-plugin-panel]', scaffold.workspaceCwd)
+    await dialog.getByText('已保存的键 · Authorization').waitFor()
+    expect(await dialog.locator('input[type="password"]').count()).toBe(0)
+    const snapshot = await captureStableAria(page, '[data-shortcut-modal="settings"]', scaffold.workspaceCwd)
     expect(snapshot).not.toContain('fixture-only')
     await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'mcp.expected.md'), snapshot, MODE)
     await click('取消')
@@ -201,7 +266,11 @@ describe('web e2e: plugin configuration pages', () => {
   it('imports local Codex and Claude plugins with separate consent for commands', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-plugin-import'))
     const panel = await openPlugins()
-    await openPage(panel, 'Codex 与 Claude Code')
+    await panel.getByRole('button', { name: '插件仓库', exact: true }).click()
+    await panel.getByText('anthropics/claude-plugins-official').waitFor()
+    await panel.getByText('openai/plugins').waitFor()
+    await panel.getByRole('button', { name: '安装 frontend-design' }).waitFor()
+    await panel.getByRole('button', { name: '安装 superpowers' }).waitFor()
     for (const origin of ['codex', 'claude']) {
       const path = join(scaffold.harnessHome, origin)
       const manifest = join(path, '.' + origin + '-plugin')
@@ -231,7 +300,7 @@ describe('web e2e: plugin configuration pages', () => {
       expect(await switches.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-checked')))).toEqual(['true', 'false', 'false'])
       await panel.getByRole('button', { name: '移除', exact: true }).click()
       await panel.getByRole('button', { name: '确认移除' }).click()
-      await panel.getByText('尚未导入本地插件。').waitFor()
+      await panel.getByText('尚未从仓库或本地目录安装插件。').waitFor()
     }
     expect(tripwire.pageErrors).toEqual([])
   }, 60_000)
@@ -534,7 +603,7 @@ describe('web e2e: plugin configuration pages', () => {
 
   it.skipIf(MODE === 'record')('keeps the fixture inventory closed', async () => {
     expect(tripwire.warnings).toEqual([])
-    await assertFixtureInventory(SNAPSHOT_DIR, ['bundle.expected.md', 'mcp.expected.md', 'mcp-live.expected.md', 'official.expected.md', 'row.expected.md', 'subagent.expected.md', 'subagent-picker.expected.md'])
+    await assertFixtureInventory(SNAPSHOT_DIR, ['bundle.expected.md', 'chrome.expected.md', 'mcp.expected.md', 'mcp-live.expected.md', 'official.expected.md', 'row.expected.md', 'subagent.expected.md', 'subagent-picker.expected.md'])
   })
 
 

@@ -31,6 +31,61 @@
   padding: 0 var(--dsh-composer-side-clearance);
 }
 
+.shortcuts {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 12px;
+}
+
+/* Reserve the row as the first character opens the suggestions list. */
+.shortcuts[data-hidden='true'] {
+  visibility: hidden;
+}
+
+.shortcut {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  cursor: pointer;
+}
+
+.shortcut:hover,
+.shortcut:focus-visible {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.shortcut > span {
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 20px;
+  height: 20px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-xs);
+}
+
+.shortcut kbd {
+  color: var(--dsw-alias-label-secondary);
+}
+
+@media (pointer: coarse) {
+  .shortcut {
+    min-height: 44px;
+  }
+}
+
 .notice {
   width: 100%;
   max-width: var(--dsh-composer-card-max-width);
@@ -201,7 +256,7 @@
 .placeholder {
   position: absolute;
   inset: 4px 8px auto 14px;
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--dsw-alias-label-secondary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

@@ -161,6 +161,9 @@ export function createElectronBuilderConfig(
       { from: buildPaths.runtime, to: 'runtime', filter: ['**/*', '!cli{,/**/*}', '!pnpm{,/**/*}'] },
       { from: fileURLToPath(new URL('../resources/icon-windows.png', import.meta.url)), to: 'icon.png' },
       { from: fileURLToPath(new URL('../resources/fi-tabs', import.meta.url)), to: 'fi-tabs' },
+      { from: fileURLToPath(new URL('../../../LICENSE', import.meta.url)), to: 'LICENSE' },
+      { from: fileURLToPath(new URL('../../../LICENSE', import.meta.url)), to: 'fi-tabs/LICENSE' },
+      { from: fileURLToPath(new URL('../../../docs/THIRD_PARTY_NOTICES.md', import.meta.url)), to: 'docs/THIRD_PARTY_NOTICES.md' },
       // Windows tray bitmaps; macOS keeps the Dock and ships no menu bar icon.
       ...(packagesWindows ? [{ from: fileURLToPath(new URL('../resources/tray-windows.ico', import.meta.url)), to: 'tray.ico' }] : []),
     ],

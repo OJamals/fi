@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import type { GlobalStandardProps } from '@deepseek-ai/dsh-client-ui-slots'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { bindSnapshotSelector, RemoteError } from '@deepseek-ai/dsh-client-test-runtime'
 import type { GeneralSectionComponentProps } from '../src/client/GeneralSection.tsx'
 import { GeneralSection } from '../src/client/GeneralSection.tsx'
@@ -113,19 +113,21 @@ describe('chrome content', () => {
 })
 
 describe('GeneralSection', () => {
-  function mount() {
-    const renderSlot = vi.fn(
-      ((key: string) => <div data-testid={`slot-${key}`} />) as GeneralSectionComponentProps['renderSlot'],
-    )
-    const props: GeneralSectionComponentProps = { ...kit, renderSlot, close: vi.fn() }
-    const view = render(<GeneralSection {...props} />)
-    return { view, renderSlot }
-  }
-
-  it('renders the item slot as the section body', () => {
-    const { renderSlot } = mount()
-    expect(renderSlot).toHaveBeenCalledWith('settings.general.item', {})
-    expect(screen.getByTestId('slot-settings.general.item')).toBeTruthy()
+  it('groups plugin rows in order and drops a group when its last row leaves', () => {
+    const items = createSnapshotStore<readonly { id: string; order: number }[]>([
+      { id: 'permission', order: -20 }, { id: 'plugin', order: 0 },
+      { id: 'transcript-view', order: 12 }, { id: 'current-version', order: 100 },
+    ])
+    const props: GeneralSectionComponentProps = {
+      ...kit, t, close: vi.fn(), useItems: bindSnapshotSelector(items),
+      renderSlot: (_key, _owner, options) => <div>{options?.only}</div>,
+    }
+    render(<GeneralSection {...props} />)
+    expect(screen.getAllByRole('heading').map(h => h.textContent)).toEqual(['Preferences', 'Conversation', 'App & privacy'])
+    expect(screen.getByText('Preferences').parentElement?.textContent).toBe('Preferencespermissionplugin')
+    act(() => { items.set([{ id: 'plugin', order: 0 }]) })
+    expect(screen.getAllByRole('heading')).toHaveLength(1)
+    expect(screen.getByText('plugin')).toBeTruthy()
   })
 })
 

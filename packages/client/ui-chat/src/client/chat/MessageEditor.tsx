@@ -8,7 +8,7 @@ import css from './MessageEditor.module.css'
 /** Host-backed actions bound to the chat that owns this message. */
 export interface RevisionActions {
   review: (seq: number, signal: AbortSignal) => Promise<SessionRewindPreview | null>
-  /** Open the new chat unless navigation changed. A failed title update leaves the sent revision intact. */
+  /** Open the edited version unless navigation changed. Discard the previous version after sending. */
   revise: (revision: SessionRevision) => Promise<void>
 }
 

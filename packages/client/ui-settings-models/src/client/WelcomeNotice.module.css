@@ -22,6 +22,7 @@
 .actions {
   display: flex;
   justify-content: flex-end;
+  gap: 12px;
   margin-top: 24px;
 }
 
@@ -30,7 +31,8 @@
 }
 
 @media (max-width: 560px) {
-  .primary {
-    width: 100%;
+  .actions {
+    flex-direction: column;
+    gap: 8px;
   }
 }

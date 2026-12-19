@@ -76,6 +76,16 @@ private struct Reader {
     #expect(delta.indexed[3] == AXUIElementCreateApplication(103))
 }
 
+@Test func editsAfterRemovalKeepSparseIDsForFocusAndActions() throws {
+    var reader = Reader()
+    _ = try reader.read(tree(["A", "B", "C"]))
+    _ = try reader.read(tree(["A", "B", "C"], order: [1, 3]))
+    let delta = try reader.read(tree(["A", "B", "Renamed"], order: [1, 3], focused: 3))
+    #expect(delta.tree.hasSuffix("\n~\t3 AXButton \"Renamed\"\nThe focused UI element is 3 AXButton \"Renamed\""))
+    #expect(delta.elements.map { $0["elementId"] } == [.string("1"), .string("3")])
+    #expect(delta.indexed[2] == nil && delta.indexed[3] == AXUIElementCreateApplication(103))
+}
+
 @Test func cutoffAndUnreadableReadsCannotImplyRemovals() throws {
     let full = try tree(titles)
     for partial in [try tree(titles, maxElements: 4), try tree(titles, missing: 5)] {
@@ -188,8 +198,11 @@ private func toolbars(_ children: [[Int]], labels: [Int: String] = [:], focused:
     _ = try r.read(toolbars(children, focused: 3, field: 4))
     let changed = try r.read(toolbars(children, focused: 4, field: 4))
     #expect(changed.tree == "There has been no change in the accessibility tree.\nThe focused UI element is 4 AXTextField valueWritable=unknown \"Save\" value=unavailable")
+    #expect(changed.indexed[4] == AXUIElementCreateApplication(504))
+    #expect(changed.elements.last?["selectionWritable"] == .bool(true))
     let selected = try r.read(toolbars(children, focused: 4, selectedText: "Selection", field: 4))
     #expect(selected.tree == "There has been no change in the accessibility tree.\nSelected text: \"Selection\"")
+    #expect(selected.elements.last?["selectedText"] == .string("Selection"))
 }
 
 @Test func swappingAdjacentSiblingsMovesOnlyTheSecondNodeInTheNewOrder() throws {

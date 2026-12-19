@@ -49,17 +49,28 @@ export interface Config {
   adaptive?: boolean
   /** Recent human requests used for SDK selection, including the current input. */
   requestWindow?: number
+  /** Other chats to consider in the same project. Zero disables cross-chat recall. */
+  memorySessions?: number
+  /** Maximum recent events examined per chat. */
+  memoryEvents?: number
+  /** Maximum extra SDK declarations selected from successful experience. */
+  learnedTools?: number
   /** Workspace entries that identify a code project, relative to the working directory. */
   projectMarkers?: string[]
 }
 
 const DEFAULT_REQUEST_WINDOW = 2
+const DEFAULT_MEMORY_EVENTS = 256
+const DEFAULT_LEARNED_TOOLS = 2
 
 /** Runtime schema. */
 export const Config: z<Config> = z.object({
   mode: z.union(['native', 'ptc', 'both'] as const).required(),
   adaptive: z.boolean(),
   requestWindow: z.natural().min(1).default(DEFAULT_REQUEST_WINDOW),
+  memorySessions: z.natural().max(32).default(0),
+  memoryEvents: z.natural().min(1).max(2048).default(DEFAULT_MEMORY_EVENTS),
+  learnedTools: z.natural().max(8).default(DEFAULT_LEARNED_TOOLS),
   projectMarkers: z.array(z.string().pattern(/^(?!\.{1,2}$)[^/\\]+$/)),
 })
 
@@ -78,7 +89,11 @@ export function apply(ctx: Context, config: Config): void {
   // what `dsh-agent-preset-registry` reports as an unusable row, naming this id.
   if (config.adaptive) {
     ctx.inject(['ptcRuntime', 'sessionProjections'], (scope: Context) => {
-      installAdaptiveSdk(scope, config.projectMarkers ?? [], config.requestWindow ?? DEFAULT_REQUEST_WINDOW)
+      installAdaptiveSdk(scope, {
+        markers: config.projectMarkers ?? [], window: config.requestWindow ?? DEFAULT_REQUEST_WINDOW,
+        sessions: config.memorySessions ?? 0, events: config.memoryEvents ?? DEFAULT_MEMORY_EVENTS,
+        tools: config.learnedTools ?? DEFAULT_LEARNED_TOOLS,
+      })
     })
     return
   }

@@ -28,7 +28,7 @@ struct AXReadDelivery {
     private func indicate(_ target: ActivityTarget, pointer: PointerTarget? = nil) {
         guard !stopping else { return }
         hasFeedback = true
-        scheduler.feedback.show(target, owner: connectionID, input: pointer)
+        scheduler.feedback.show(target, owner: connectionID, idle: configuration.controlOverlayIdle, input: pointer)
     }
     private let cancellation: CancellationLatch
     private let worker: AXWorker
@@ -151,7 +151,10 @@ struct AXReadDelivery {
                 let params = try RequestParameters(request)
                 if request.method == "screenshot" { try self.capture.requireAvailable() }
                 let result: JSONValue
-                if request.method == "takeWindowActivity" {
+                if request.method == "dismissControlOverlay" {
+                    self.dismissFeedback()
+                    result = .null
+                } else if request.method == "takeWindowActivity" {
                     let key = try params.optionalString("readKey")
                     if let key, UUID(uuidString: key) == nil { throw RequestParameters.invalid("Invalid window activity read key") }
                     result = .array(activity.take(owner: connectionID, readKey: key.flatMap(UUID.init(uuidString:))))
@@ -297,8 +300,7 @@ struct AXReadDelivery {
     }
     private func dispatch(_ request: NativeRequest, params: RequestParameters, deadline: ContinuousClock.Instant, trace: ScreenshotTrace?, keyboardActivity: KeyboardActivity?, pointerDown: (@MainActor @Sendable () -> Void)? = nil,
                           outside: @escaping OperationPrepare.Outside) async throws -> JSONValue {
-        let requiresCatalog = ["getApp", "launchApp", "listApps", "findApps", "typeText", "pressKey", "sendKeyEvent", "click"].contains(request.method)
-        let catalog = requiresCatalog ? ApplicationCatalog.snapshot() : ApplicationCatalogSnapshot(applications: [], frontPID: nil)
+        let catalog = ApplicationCatalog.snapshot(for: request.method)
         let result: JSONValue
         var send: OperationPrepare.Send?
         if request.prepare { send = { [weak self] target, latest in try await self?.sendPrepare(target, until: latest, outside: outside) } }
@@ -387,7 +389,7 @@ struct AXReadDelivery {
                     try ApplicationAuthorization.requireLaunchSelection(plan.authorization, application: plan.application)
                 }
                 let pid = try await ApplicationDiscovery.launch(plan.application, newInstance: plan.source != nil, cancellation: cancellation)
-                result = try await worker.finishLaunch(plan, pid: pid, catalog: ApplicationCatalog.snapshot())
+                result = try await worker.finishLaunch(plan, pid: pid, catalog: ApplicationCatalog.snapshot(for: request.method))
             }
         }
         return result
@@ -433,10 +435,16 @@ struct AXReadDelivery {
     }
     func close() { shutdown() }
 
+    private func dismissFeedback() {
+        guard hasFeedback else { return }
+        hasFeedback = false
+        scheduler.feedback.dismiss(owner: connectionID)
+    }
+
     private func shutdown() {
         guard !stopping else { return }
         stopping = true
-        if hasFeedback { scheduler.feedback.dismiss(owner: connectionID) }
+        dismissFeedback()
         permissions.closeGuide(owner: connectionID)
         cancellation.cancel()
         deadline?.cancel()

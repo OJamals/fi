@@ -52,20 +52,20 @@
   }
 }
 
-/* Folder + label + chevron — transparent at rest; fill only on hover / open.
+/* Folder + label + chevron share the selector fill.
    Overflow-driven degradation, no breakpoint: the label shrinks with an
    ellipsis down to nothing, so folder and chevron always sit snug against
    whatever text remains — full text, ellipsized text, or none. */
 .workspace {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   max-width: min(100%, 360px);
-  min-height: 28px;
-  padding: 0 8px;
+  min-height: 32px;
+  padding: 0 10px;
   border: none;
-  border-radius: var(--dsw-radius-sm);
-  background: transparent;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-specific-selector);
   color: var(--dsw-alias-label-primary);
   font-size: 13px;
   line-height: 20px;
@@ -86,7 +86,7 @@
 
 .folder {
   flex: none;
-  color: var(--dsw-alias-label-primary);
+  color: var(--dsw-alias-state-business-primary);
 }
 
 .workspaceLabel {
@@ -98,7 +98,7 @@
 
 .chevron {
   flex: none;
-  color: var(--dsw-alias-label-caption);
+  color: var(--dsw-alias-label-secondary);
 }
 
 /* Dialog field: 44 tall on the modal's 332 content column, hairline

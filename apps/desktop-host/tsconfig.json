@@ -10,6 +10,7 @@
   "references": [
     { "path": "../../packages/api/session-controller/tsconfig.host.json" },
     { "path": "../../packages/core/agent-default-model" },
+    { "path": "../../packages/interaction/permission-presets" },
     { "path": "../../packages/llm/llm" },
     { "path": "../../vendor/cordis" },
     { "path": "../../packages/core/agent" },

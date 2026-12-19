@@ -1,4 +1,4 @@
-- textbox "Describe what you want to build, / commands, @ files or sessions":
+- textbox "What would you like to do?":
   - paragraph: Use the bash tool to
 - button "Cancel"
 - img "Recording…"

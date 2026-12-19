@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Use `dsh-agent-tool-presentation` in an [agent preset](../../preset/agent-preset-registry/README.md) to fix whether models see every native tool schema, only `run_code` with a generated SDK, or both forms. Each preset can choose independently, so native and PTC agents can share one process without sharing tool catalogs. Selecting `ptc` or `both` requires a compatible PTC runtime; a deployment without one rejects the preset at mount time before its first prompt. The `mode` field is required when this package is present, while omitting the package keeps the deployment default.
+Web and Desktop use this plugin to generate tool guidance for the current task, project and relevant history. The [agent preset](../../preset/agent-preset-registry/README.md) controls how tools appear to the model. Custom profiles can choose a presentation per composition. Tool permissions apply independently.
 
 ## Table of Contents
 
@@ -25,26 +25,39 @@ Use `dsh-agent-tool-presentation` in an [agent preset](../../preset/agent-preset
 <a id="use-this-package"></a>
 ## Use this package
 
-Add this row to an agent preset to fix how every agent joined to that preset sees its tools. `native` presents each visible tool schema as a function definition; `ptc` presents only the `run_code` transport plus a generated SDK and the rule that only `run_code` may be called directly; `both` presents both forms. Agents that declare nothing get the deployment-wide `mode` on the [`dsh-tools`](../tools/README.md) row.
+Set `mode` explicitly on the presentation row. Compositions without this row inherit the [tool registry](../tools/README.md) default. The example below enables task-based selection. Add project markers and a history limit to enable project recall.
 
 ### Add the row to a preset
 
 ```yaml
 - name: '@deepseek-ai/dsh-agent-tool-presentation'
+  inject: [ptcRuntime, sessionProjections]
   config:
     mode: ptc
+    adaptive: true
 ```
 
-| Field | Default | Meaning |
-|---|---|---|
-| `mode` | required | `native` — every schema; `ptc` — `run_code` plus generated SDK; `both` — both forms |
-| `adaptive` | off | Enables per-request documentation selection with `mode: ptc`. Requires session projections. |
-| `projectMarkers` | empty | File or directory names checked at agent startup in the working directory. |
-| `requestWindow` | 2 | Maximum number of human requests to check for a continuation, including the current input. |
+| Field | Plugin default | Web and Desktop | Purpose |
+|---|---|---|---|
+| `mode` | required | `ptc` | `native` exposes individual schemas, `ptc` exposes `run_code` and a generated SDK, and `both` provides both forms. |
+| `adaptive` | off | on | Selects documentation for the task. Requires `ptc` and session projections. |
+| `projectMarkers` | empty | [Configured names](../../bundle/web-app/presets/ptc.patch.yml) | At least one entry in the working directory must match for recall. |
+| `requestWindow` | 2 | 6 | Maximum human requests checked for a continuation, including the current input. |
+| `memorySessions` | 0 | 5 | Maximum other chats considered in workspace order. Zero disables history recall. |
+| `memoryEvents` | 256 | 256 | Maximum events examined from the end of each chat. |
+| `learnedTools` | 2 | 2 | Maximum additional read-only tool declarations selected from past outcomes. |
 
-The current task determines which declarations appear in full. A short reply such as “keep going” reuses the latest substantive request within the window. An unrelated task replaces earlier guidance immediately. The selector considers claimed input first, then committed user messages. It ignores tool results, injected notices and other chats.
+To keep task-based selection and disable recall, set `config.memorySessions` to `0` on the `tool-presentation` row inside the complete `preset-ptc` configuration. [Bundle patches](../../bundle/web-app/README.md#understand-the-implementation) replace the whole row configuration. Start a new chat to use the revised composition.
 
-Project markers add file inspection and local search instructions. The startup check uses entry metadata only. A missing filesystem or missing markers leave selection to the conversation. Local file searches omit web guidance unless the user asks for online research. Greetings, plain writing requests and explicit requests to avoid tools can use the small starting set. These choices affect documentation only.
+Session Query reads chats attached to the same registered project folder, excluding archived, deleted, seeded and child histories. A cold read can require loading a whole log. Recall needs no extra database or model call. The [project memory guide](../../../docs/agent-presets.md) covers supported preferences and resets.
+
+The selector adapts [Hindsight’s reciprocal rank fusion](https://github.com/hindsightai/hindsight/blob/main/hindsight-api-slim/hindsight_api/engine/search/fusion.py) to local sessions. It ranks related tasks by topic overlap and recency, then adds the reciprocal ranks. Each completed task contributes one outcome per binding. A later failure suppresses older successes. Only visible read-only bindings can earn additional declarations.
+
+The selector checks claimed human input first. Only short continuations reuse the latest substantive task within the window. A new task replaces the earlier guidance.
+
+Project checks read entry metadata only. A single recognized lockfile identifies the package manager unless the user names one. Without a project marker, selection uses the conversation alone. Automatic produces one system prompt and reuses the selection across tool steps. Tool permissions and approvals remain unchanged.
+
+Requests to inspect browser tabs, scroll up or down, hover over controls, open Codex or ChatGPT, or start a new chat include the full Computer Use declaration when available. Scrolling to read earlier messages omits file inspection unless the request also concerns code or files. Searching within open tabs or scrolling to the latest message does not by itself select public search tools. The selector reads the question before the Chrome attachment marker so text from a website cannot select tool descriptions.
 
 Adaptive PTC exposes one top-level tool, `run_code`. Its SDK includes `describe_tool` and the skill loader when available. Other visible bindings appear by name until relevant. Calling `tools.describe_tool({name})` within a program returns the binding’s description and input and output schemas. Returning that value from the program records it in the session. Restrictions and approvals apply to the underlying call.
 
@@ -52,7 +65,7 @@ The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-a
 
 ### What PTC mode requires
 
-Selecting `ptc` or `both` needs a composed PTC runtime (`ctx.ptcRuntime`) whose language has a registered SDK renderer — the TypeScript runtime ships via [`dsh-ptc-runtime-node`](../../ptc-runtime/ptc-runtime-node/README.md), and both the TypeScript and Python SDK renderers are built into `dsh-tools`. A preset that selects a PTC mode against a deployment composing no such runtime refuses to mount, naming this row, so the failure lands where the operator can act instead of at the session's first request.
+The `ptc` and `both` modes require a registered SDK renderer for the runtime language. Web and Desktop use the [Node runtime](../../ptc-runtime/ptc-runtime-node/README.md) for TypeScript. `dsh-tools` includes TypeScript and Python renderers.
 
 ### One presentation per agent
 
@@ -79,11 +92,12 @@ The tool registry cannot move into a preset: its consumers are all host-plane �
 | [`src/index.ts`](src/index.ts) | Plugin entry: `mode` config, `apply` wiring `ctx.tools.presentAs` for the mounting scope |
 | [`src/adaptive.ts`](src/adaptive.ts) | Resolves the current task and provides on-demand documentation. |
 | [`src/selection.ts`](src/selection.ts) | Matches project and task signals to SDK declarations. |
+| [`src/memory.ts`](src/memory.ts) | Resolves workspace preferences and ranks tool outcomes for related tasks. |
 | — | No runtime invariant companion is published because the tools registry owns visibility and dispatch. This plugin derives its selection from the registry, the session and project markers without storing a separate tool list. |
 
 ### Behavior notes
 
-`native` applies immediately. A PTC mode instead waits for `ctx.ptcRuntime`, a host-plane service: a preset selecting PTC mode against a deployment composing no runtime holds this row pending, and `dsh-agent-preset-registry` refuses the mount naming this id. `presentAs` is itself the effect, so the declaration unwinds with this row without a second wrapper owning it.
+Web and Desktop declare `ptcRuntime` and `sessionProjections` on the `tool-presentation` entry so the registry can report missing services at activation. A custom `native` entry needs no PTC runtime.
 
 </details>
 
@@ -105,11 +119,11 @@ The package-level contract is enough for most consumers; read these when you nee
 <a id="model-experience"></a>
 ## Model Experience
 
-Indirectly, through the tool runtime, the model receives the selected tool declarations and can look up the others by name.
+Indirectly, through one logged system prompt, the model receives the selected SDK declarations and any project hints.
 
 #### KV Cache effect
 
-The wire tool stays fixed. A change in the selected declarations updates the logged system prompt and may reduce prefix reuse. The same selection and schemas produce stable SDK text.
+The wire tool stays fixed. Changes to the declarations or project hints can reduce prefix reuse. The same selection and schemas produce stable SDK text.
 
 ## Known Limitations and Deferred Work
 

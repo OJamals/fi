@@ -17,7 +17,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import type { ChangeEvent, KeyboardEvent, MouseEvent } from 'react'
 import clsx from 'clsx'
 import {
-  IconPlusOutlineMedium, IconTriangleRightFillRegular, IconWarningOutlineRegular, Toast, Tooltip,
+  IconPlusOutlineMedium, IconTriangleRightFillRegular, IconWarningOutlineRegular, ShortcutKeys, Toast, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 // Type-only: the `plan` projection key merge (the TodoDock posture — the
 // composer reads a host-computed value; the domain owns the key).
@@ -303,6 +303,12 @@ export const InputBar = memo(function InputBar({
     toggleCommandMenu?.(keyboard.caretSpan())
   }
 
+  const startTrigger = (trigger: '/' | '@'): void => {
+    if (!editable || editor === null) return
+    focusDraftEditor(editor, revealSelection)
+    inputActions.insertText(trigger, inputActions.captureInsertion())
+  }
+
   // The no-session Workspace trigger: the resident editable div acts as the
   // picker trigger for keyboard users (no editor is bound in this state).
   const onWorkspaceKeyDown = (e: KeyboardEvent<HTMLDivElement>): void => {
@@ -360,6 +366,7 @@ export const InputBar = memo(function InputBar({
   // token draft). The translated per-command hint wins over the claim's own.
   const claimActive = (input?.phase === 'claimed' || input?.phase === 'submitting')
     && input.claim !== undefined && draft.startsWith(input.claim.token)
+  const showPlaceholder = draft === '' && attachments.length === 0 && !claimActive
   const rawHint = claimActive && input.claim.hint !== undefined
     && draft.slice(input.claim.token.length).trim() === ''
     ? input.claim.hint
@@ -448,7 +455,7 @@ export const InputBar = memo(function InputBar({
           workspacePickerOpen={workspacePickerOpen}
           onWorkspaceKeyDown={onWorkspaceKeyDown}
           hint={hint}
-          showPlaceholder={draft === '' && attachments.length === 0 && !claimActive}
+          showPlaceholder={showPlaceholder}
         />
         <div ref={rowRef} className={css.row}>
           <div className={css.tools} hidden={activity}>
@@ -533,6 +540,22 @@ export const InputBar = memo(function InputBar({
           </div>
         </div>
       </div>
+      {variant === 'hero' && toggleCommandMenu !== undefined && !locked && (
+        <div className={css.shortcuts} data-hidden={!showPlaceholder || !editable || activity}>
+          {(['/', '@'] as const).map(trigger => (
+            <button
+              key={trigger}
+              type="button"
+              className={css.shortcut}
+              onMouseDown={keepFocus}
+              onClick={() => { startTrigger(trigger) }}
+            >
+              <span aria-hidden="true"><ShortcutKeys keys={[trigger]} /></span>
+              {t(trigger === '/' ? 'hero.commands' : 'hero.references')}
+            </button>
+          ))}
+        </div>
+      )}
       <div className={css.dock}>
         {variant === 'composer' && input !== undefined && sessionId !== undefined
           ? renderSlot('conversation.composer.dock', {})

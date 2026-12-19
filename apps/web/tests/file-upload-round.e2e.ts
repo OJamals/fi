@@ -237,13 +237,21 @@ describe('web e2e: generic file upload through the real assembly', () => {
     await expect.poll(() => modelTrigger.getAttribute('aria-label'), { timeout: 10_000 })
       .toContain('DeepSeek-V4-Flash-Vision-Exp')
     if (MODE !== 'record') {
-      await modelTrigger.click()
-      await page.getByRole('menuitem', { name: /^Chat settings/ }).click()
+      const sidebar = page.getByRole('button', { name: 'Open sidebar', exact: true })
+      const collapsed = await sidebar.isVisible()
+      if (collapsed) await sidebar.click()
+      const row = page.locator('[data-row-key^="session:"][aria-selected="true"]')
+      await row.hover({ timeout: 5000 })
+      await row.getByRole('button', { name: 'New chat settings menu' }).click()
+      await page.getByRole('menuitem', { name: 'Chat settings' }).click()
       const dialog = page.getByRole('dialog', { name: 'Chat settings' })
-      await dialog.waitFor()
+      await dialog.getByLabel('Model instructions').waitFor()
       await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'chat-settings.expected.md'),
         await captureStableAria(page, '[role="dialog"][aria-label="Chat settings"]', scaffold.workspaceCwd), MODE)
       await dialog.getByRole('button', { name: 'Cancel' }).click()
+      if (collapsed && !await sidebar.isVisible()) {
+        await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click()
+      }
       expect(sessionEvents.some(event => event.type === 'model/options')).toBe(false)
     }
     const imageBytes = await readFile(IMAGE_FIXTURE)

@@ -9,20 +9,20 @@
   en: e3bfa19f60197528
   zh: c8e9adfb80141de2
 /deepseek-ai-dsh-agent-tool-presentation/summary:
-  en: 00ce44dc07f9bd8e
-  zh: 32eb2aee42a903c3
+  en: 36222c4f23b59efb
+  zh: 4ad4016c8bc56f9a
 /deepseek-ai-dsh-agent-tool-presentation/table-of-contents:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
 /deepseek-ai-dsh-agent-tool-presentation/use-this-package:
-  en: 1ff72cb4ac9c3e7b
-  zh: d3d3ad8a336a3bec
+  en: 6366b83e0270fb07
+  zh: 22a27c22c513ca48
 /deepseek-ai-dsh-agent-tool-presentation/use-this-package/add-the-row-to-a-preset:
-  en: 0da3da73eee98692
-  zh: e00d0e4b9f03bc8e
+  en: c692a51f192ff5dd
+  zh: 3021d3c71ccf383e
 /deepseek-ai-dsh-agent-tool-presentation/use-this-package/what-ptc-mode-requires:
-  en: e23deef6a3fa2584
-  zh: ded146d3828c73cd
+  en: 5bae53d48eca2b51
+  zh: 878800afe55142cc
 /deepseek-ai-dsh-agent-tool-presentation/use-this-package/one-presentation-per-agent:
   en: 46bf80f051175567
   zh: 8f5e1623da5d1520
@@ -33,20 +33,20 @@
   en: 6f8bb6bd853cbc13
   zh: 422fca4b20b79fbd
 /deepseek-ai-dsh-agent-tool-presentation/understand-the-implementation/source-map:
-  en: 5819f670199d27a4
-  zh: bc23c4ae58f1baa6
+  en: 4fc2ca2f7132aa61
+  zh: 87a1df320feefc47
 /deepseek-ai-dsh-agent-tool-presentation/understand-the-implementation/behavior-notes:
-  en: 562acace386b25ca
-  zh: 3eb362bd2730a64c
+  en: 0e91a7bdc939e2a8
+  zh: 9fc21bd081df52f9
 /deepseek-ai-dsh-agent-tool-presentation/further-exploration:
   en: 5129e69c0419f3af
   zh: d88bececc300b65c
 /deepseek-ai-dsh-agent-tool-presentation/model-experience:
-  en: dde4580616a608d4
-  zh: ee5f64040cdcde42
+  en: e2d7808bdc96eb27
+  zh: 9c697b63ce5a8202
 /deepseek-ai-dsh-agent-tool-presentation/model-experience/kv-cache-effect:
-  en: 5fc9255867a715ae
-  zh: 1ebddb1030373c90
+  en: d11d33a90d332e85
+  zh: 04726c0653fe1f7a
 /deepseek-ai-dsh-agent-tool-presentation/known-limitations-and-deferred-work:
   en: 17a0a213ec65c95f
   zh: ff96d985f6360338

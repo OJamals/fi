@@ -313,6 +313,8 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   PluginInstallLogChunk: 'boot.md',
   PluginInstallProgress: 'boot.md',
   PluginRegistries: 'boot.md',
+  ProfileMcpChange: 'boot.md',
+  ProfileMcpSettings: 'boot.md',
   InspectOptions: 'boot.md',
   BrowserUseProviderName: 'browser-use.md',
   ComputerUseProviderName: 'computer-use.md',

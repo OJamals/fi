@@ -159,7 +159,7 @@ describe('web e2e: the composer model switch is the default for later sessions',
       })), role)
     try {
       const picker = await openModelPicker()
-      expect(await picker.getByRole('menuitemradio').count()).toBe(0)
+      expect(await picker.getByRole('menuitemradio').allTextContents()).toEqual(['Origin Large'])
       await expandProviders(picker)
       const order = await readGroups(picker, 'menuitemradio')
       expect(order.map(group => group.label)).toEqual(['Acme Gateway', 'DeepSeek', 'Origin Gateway'])
@@ -198,7 +198,7 @@ describe('web e2e: the composer model switch is the default for later sessions',
       const picker = await openModelPicker()
       const search = picker.getByRole('searchbox', { name: '搜索模型' })
       expect(await search.evaluate(node => node === node.ownerDocument.activeElement)).toBe(true)
-      expect(await picker.getByRole('menuitemradio').count()).toBe(0)
+      expect(await picker.getByRole('menuitemradio').allTextContents()).toEqual(['Origin Large'])
       await expandProviders(picker)
       await expect.poll(() => picker.getByRole('menuitemradio').count()).toBe(4)
       await search.focus()
@@ -283,7 +283,7 @@ describe('web e2e: the composer model switch is the default for later sessions',
       await page.keyboard.press('Escape')
       const reopened = await openModelPicker()
       expect(await reopened.getByRole('searchbox', { name: '搜索模型' }).inputValue()).toBe('')
-      expect(await reopened.getByRole('menuitemradio').count()).toBe(0)
+      expect(await reopened.getByRole('menuitemradio').allTextContents()).toEqual(['Origin Large'])
       expect(await reopened.locator('[data-stuck]').count()).toBe(0)
     } finally {
       await page.keyboard.press('Escape')

@@ -937,24 +937,3 @@ describe('ModelSelect provider disclosure and search', () => {
       .toEqual(['Unique Last Model'])
   })
 })
-
-it('saves zero temperature, preserves literal instructions and resets the chat to provider defaults', async () => {
-  const directory = createSnapshotStore(state({ options: { maxTokens: 2048 } }))
-  const save = vi.fn().mockResolvedValue({ ok: true, value: undefined })
-  render(<ModelSelect locked={false} available directory={directory} load={vi.fn()} select={vi.fn()} setChatOptions={save} t={t} />)
-  const open = (): void => {
-    fireEvent.click(screen.getByRole('button', { name: /DeepSeek-V4-Flash/ }))
-    fireEvent.click(screen.getByText(zh['chat.title']))
-  }
-  open()
-  expect(screen.getByLabelText<HTMLInputElement>(zh['chat.output']).value).toBe('2048')
-  fireEvent.change(screen.getByLabelText(zh['chat.instructions']), { target: { value: '  Use {{text}}  ' } })
-  fireEvent.change(screen.getByLabelText(zh['chat.temperature']), { target: { value: '0' } })
-  fireEvent.click(screen.getByText(zh['chat.save']))
-  await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
-  expect(save).toHaveBeenCalledWith({ instructions: 'Use {{text}}', maxTokens: 2048, temperature: 0 })
-  open()
-  fireEvent.click(screen.getByText(zh['chat.reset']))
-  fireEvent.click(screen.getByText(zh['chat.save']))
-  await waitFor(() => { expect(save).toHaveBeenLastCalledWith({}) })
-})

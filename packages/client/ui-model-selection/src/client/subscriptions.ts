@@ -13,7 +13,7 @@ declare module '@deepseek-ai/cordis' {
 export class ModelSubscriptionProviders extends Service {
   /** Live provider ids; an open picker re-renders when contributions change. */
   readonly store: SnapshotStore<readonly string[]> = createSnapshotStore<readonly string[]>([])
-  private readonly entries = new Set<{ ids: readonly string[] }>()
+  private readonly entries = new Set<{ ids: readonly string[]; label: (id: string, name: string) => string }>()
 
   /** @param ctx - client root context. */
   constructor(ctx: Context) {
@@ -22,20 +22,32 @@ export class ModelSubscriptionProviders extends Service {
 
   /**
    * Register route ids for the bottom picker section. No Host catalog or selection is changed.
+   * @param label - optional presentation function for subscription profiles.
    * @param ids - non-empty provider route ids; blanks and duplicates fail at registration.
    * @returns disposer that removes this contribution from the visible section.
    */
-  register(ids: readonly string[]): () => void {
+  register(ids: readonly string[], label: (id: string, name: string) => string = (_id, name) => name): () => void {
     if (ids.some(id => id.trim().length === 0) || new Set(ids).size !== ids.length) {
       throw new Error('ui-model-selection: subscription provider ids must be non-empty and unique')
     }
-    const entry = { ids }
+    const entry = { ids, label }
     this.entries.add(entry)
     this.publish()
     return () => {
       this.entries.delete(entry)
       this.publish()
     }
+  }
+
+  /**
+   * Resolve the display name contributed for a subscription.
+   * @param id - provider route.
+   * @param name - directory label.
+   * @returns the provider name when no contribution owns the route.
+   */
+  label(id: string, name: string): string {
+    for (const entry of this.entries) if (entry.ids.includes(id)) return entry.label(id, name)
+    return name
   }
 
   private publish(): void {

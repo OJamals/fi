@@ -147,7 +147,7 @@ describe('web e2e: organized model picker and compact subscription control', () 
     const openRouter = picker.getByRole('menuitem', { name: 'OpenRouter', exact: true })
     const kilo = picker.getByRole('menuitem', { name: 'Kilo', exact: true })
     const subscriptions = picker.getByRole('group', { name: 'Subscriptions', exact: true })
-    const subscriber = subscriptions.getByRole('menuitem', { name: 'anthropic', exact: true })
+    const subscriber = subscriptions.getByRole('menuitem', { name: 'claude', exact: true })
     const antigravity = subscriptions.getByRole('menuitem', { name: 'antigravity', exact: true })
     await expect.poll(() => openRouter.getAttribute('aria-expanded'), { timeout: 5_000 }).toBe('true')
     await expect.poll(() => kilo.getAttribute('aria-expanded'), { timeout: 5_000 }).toBe('false')
@@ -155,7 +155,7 @@ describe('web e2e: organized model picker and compact subscription control', () 
     await expect.poll(() => antigravity.getAttribute('aria-expanded'), { timeout: 5_000 }).toBe('false')
     expect(await subscriptions.getByRole('menuitem', { name: 'Antigravity', exact: true }).count()).toBe(0)
     expect(await picker.getByRole('menuitem').allTextContents())
-      .toEqual(['DeepSeek', 'Kilo', 'OpenRouter', 'anthropic', 'antigravity'])
+      .toEqual(['DeepSeek', 'Kilo', 'OpenRouter', 'claude', 'antigravity'])
     const rowFill = (row: Locator) => row.evaluate(element => getComputedStyle(element).backgroundColor)
     const activeModel = picker.getByRole('menuitemradio', { checked: true })
     expect(await activeModel.textContent()).toBe('OpenRouter Model 000')
@@ -298,14 +298,26 @@ describe('web e2e: organized model picker and compact subscription control', () 
     await page.keyboard.press('Escape')
     await page.keyboard.press('Escape')
     const editChat = async (): Promise<Locator> => {
-      await trigger.click()
-      await page.getByRole('menuitem', { name: /^Chat settings/ }).click()
+      const row = page.locator('[data-row-key^="session:"][aria-selected="true"]')
+      await row.hover({ timeout: 5000 })
+      await row.getByRole('button', { name: 'New chat settings menu' }).click()
+      await page.getByRole('menuitem', { name: 'Chat settings' }).click()
       return page.getByRole('dialog', { name: 'Chat settings' })
     }
     const settings = await editChat()
+    expect(await settings.getByLabel('Output format').inputValue()).toBe('')
+    expect(await settings.getByLabel('Response detail').inputValue()).toBe('')
+    expect(await settings.getByLabel('Temperature value').inputValue()).toBe('')
+    expect(await settings.getByLabel('Max output tokens').inputValue()).toBe('')
+    await settings.getByRole('button', { name: 'Save' }).click()
+    await settings.waitFor({ state: 'hidden' })
+    expect(optionsEvents).toHaveLength(0)
+    await editChat()
     const instructions = 'Answer in short paragraphs. Label assumptions explicitly.'
     await settings.getByLabel('Model instructions').fill(instructions)
-    await settings.getByLabel('Temperature').fill('0')
+    await settings.getByRole('slider', { name: 'Temperature' }).press('Home')
+    await settings.getByLabel('Output format').selectOption('json')
+    await settings.getByLabel('Response detail').selectOption('concise')
     await settings.getByLabel('Max output tokens').fill('2048')
     if (MODE !== 'record') {
       await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'chat-settings.expected.md'),
@@ -314,11 +326,13 @@ describe('web e2e: organized model picker and compact subscription control', () 
     await page.screenshot({ path: join(artifactDir, 'chat-settings.png'), animations: 'disabled' })
     await settings.getByRole('button', { name: 'Save' }).click()
     await settings.waitFor({ state: 'hidden' })
-    await expect.poll(() => optionsEvents.at(-1)?.data).toEqual({ instructions, temperature: 0, maxTokens: 2048 })
+    await expect.poll(() => optionsEvents.at(-1)?.data).toEqual({ instructions, temperature: 0, maxTokens: 2048, outputFormat: 'json', detail: 'concise' })
     const saved = await editChat()
-    expect(await saved.getByLabel('Temperature').inputValue()).toBe('0')
+    expect(await saved.getByLabel('Temperature value').inputValue()).toBe('0')
+    expect(await saved.getByLabel('Output format').inputValue()).toBe('json')
+    expect(await saved.getByLabel('Response detail').inputValue()).toBe('concise')
     expect(await saved.getByLabel('Model instructions').inputValue()).toBe(instructions)
-    await saved.getByRole('button', { name: 'Reset to defaults' }).click()
+    await saved.getByRole('button', { name: 'Clear settings' }).click()
     await saved.getByRole('button', { name: 'Save' }).click()
     await saved.waitFor({ state: 'hidden' })
     await expect.poll(() => optionsEvents.at(-1)?.data).toEqual({})
@@ -393,7 +407,7 @@ describe('web e2e: organized model picker and compact subscription control', () 
     }
     await page.screenshot({ path: join(artifactDir, 'subscription-provider-light-desktop.png'), fullPage: true })
     const openRouterRow = dialog.getByRole('button', { name: 'Edit OpenRouter' }).locator('xpath=ancestor::li[1]')
-    const anthropicRow = dialog.getByRole('button', { name: 'Edit anthropic' }).locator('xpath=ancestor::li[1]')
+    const anthropicRow = dialog.getByRole('button', { name: 'Edit claude' }).locator('xpath=ancestor::li[1]')
     const antigravityRow = dialog.locator('li[class*="rowCard"]').filter({ hasText: /^antigravity/ })
     await expect.poll(async () => openRouterRow.evaluate((row, signIn) =>
       Boolean(row.compareDocumentPosition(signIn as Element) & Node.DOCUMENT_POSITION_FOLLOWING),
@@ -464,9 +478,9 @@ describe('web e2e: organized model picker and compact subscription control', () 
       managedDialog,
       managed,
       managedProvider: managed.getByRole('combobox', { name: 'Subscription provider' }),
-      managedSetup: managed.getByRole('button', { name: 'Set up Anthropic provider' }),
-      managedResign: managed.getByRole('button', { name: 'Sign in to Anthropic again' }),
-      managedRemove: managed.getByRole('button', { name: 'Remove Anthropic sign-in' }),
+      managedSetup: managed.getByRole('button', { name: 'Set up claude provider' }),
+      managedResign: managed.getByRole('button', { name: 'Sign in to claude again' }),
+      managedRemove: managed.getByRole('button', { name: 'Remove claude sign-in' }),
     })
     list.mockRestore()
     authorizationBegin.mockRestore()

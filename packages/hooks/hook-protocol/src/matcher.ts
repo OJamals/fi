@@ -63,3 +63,23 @@ export function matchesMatcher(matcher: string | undefined, query: string, mode:
   }
   return compileRegex(pattern)?.test(query) ?? false
 }
+
+const toolAliases = new Map([
+  ['bash', 'Bash'], ['read', 'Read'], ['write', 'Write'], ['edit', 'Edit'],
+  ['glob', 'Glob'], ['grep', 'Grep'], ['web_search', 'WebSearch'], ['web_fetch', 'WebFetch'],
+])
+
+/**
+ * Match a managed hook once, accepting both fi's tool ID and the plugin's spelling.
+ * @param matcher - configured tool name filter.
+ * @param tool - fi tool ID.
+ * @param mode - source dialect.
+ * @returns the name for stdin, or undefined when the hook does not apply.
+ */
+export function matchHookTool(matcher: string | undefined, tool: string, mode: MatcherMode): string | undefined {
+  const alias = toolAliases.get(tool)
+  if (alias && matchesMatcher(matcher, alias, mode)) return alias
+  if (matchesMatcher(matcher, tool, mode)) return tool
+  if (tool === 'apply_patch' && (matchesMatcher(matcher, 'Edit', mode) || matchesMatcher(matcher, 'Write', mode))) return tool
+  return undefined
+}

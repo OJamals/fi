@@ -8,8 +8,16 @@ struct AXReadNode {
 }
 
 enum AXTreeProjection {
+    /// Geometry is independent of accessibility order. A clipped parent can still contain visible descendants.
+    private static func intersects(_ node: AXTextNode, _ viewport: WindowBounds) -> Bool {
+        // Chromium reports offscreen content clamped to a one-point strip at a pane edge.
+        guard let b = node.bounds, b.width > 1, b.height > 1 else { return false }
+        return b.x < viewport.x + viewport.width && b.x + b.width > viewport.x
+            && b.y < viewport.y + viewport.height && b.y + b.height > viewport.y
+    }
+
     static func project(roots: AXObservedChildren, focusedWindowID: UInt32?, windowScoped: Bool,
-                        maxElements: Int, maxDepth: Int, includeMenus: Bool, details: Bool, numbered: Bool = false,
+                        maxElements: Int, maxDepth: Int, includeMenus: Bool, details: Bool, numbered: Bool = false, viewport: WindowBounds? = nil,
                         checkCancellation: () throws -> Void, read: (AXUIElement) throws -> AXReadNode) throws -> AXProjection {
         var visited: [CFHashCode: [AXUIElement]] = [:]
         var count = 0
@@ -18,6 +26,7 @@ enum AXTreeProjection {
         var menusCollapsed = false
         var hasUnreadableElements = roots.hasUnreadableElements
         var lines = ["AX scope=\(windowScoped ? "window" : "application") offsets=UTF-16\(details ? " bounds=global-points" : "")"]
+        if viewport != nil { lines[0] += " viewport=window-intersection" }
         if roots.parentIncomplete {
             lines.append(windowScoped ? AXTextFormatter.incompleteDiscovery : AXTextFormatter.unreadableChildLine(level: 0, positioned: false))
         }
@@ -46,7 +55,7 @@ enum AXTreeProjection {
                 continue
             }
             var node = observation.text
-            let transparent = node.omitted
+            let transparent = node.omitted || viewport.map { !intersects(node, $0) } == true
             if !transparent {
                 node.index = node.addressable ? (numbered ? treeLines.count : indexed.count) : nil
                 if numbered {

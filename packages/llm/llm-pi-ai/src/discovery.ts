@@ -71,8 +71,32 @@ interface ListingEntry {
   limit?: ListingLimit | null
   top_provider?: ListingTopProvider | null
   input_modalities?: unknown
+  input_types?: unknown
+  inputModalities?: unknown
+  input?: unknown
   architecture?: { input_modalities?: unknown } | null
   modalities?: { input?: unknown } | null
+  urouter?: { input_modalities?: unknown; image_input?: unknown } | null
+  capabilities?: { image_input?: unknown; vision?: unknown } | null
+  image_input?: unknown
+  supports_image_input?: unknown
+  supports_vision?: unknown
+}
+
+/** Prefer explicit input lists over capability flags. Output formats and model names cannot imply image input. */
+function listingInputs(entry: ListingEntry) {
+  for (const list of [entry.input_modalities, entry.inputModalities, entry.input_types, entry.architecture?.input_modalities,
+    entry.modalities?.input, entry.urouter?.input_modalities, entry.input]) {
+    if (!Array.isArray(list)) continue
+    const inputs = MODALITIES.filter(modality => list.includes(modality))
+    if (inputs.length > 0) return inputs
+  }
+  for (const flag of [entry.image_input, entry.supports_image_input, entry.supports_vision,
+    entry.capabilities?.image_input, entry.capabilities?.vision, entry.urouter?.image_input]) {
+    const supported = flag && typeof flag === 'object' && 'supported' in flag ? flag.supported : flag
+    if (typeof supported === 'boolean') return MODALITIES.filter(input => input === 'text' || supported)
+  }
+  return []
 }
 
 /** A positive integer field of a listing entry, or `undefined` when absent or unusable. */
@@ -207,8 +231,7 @@ function readListing(body: unknown): LlmDiscoveredModel[] {
       entry?.limit?.output,
       entry?.top_provider?.max_completion_tokens,
     )
-    const input = entry?.input_modalities ?? entry?.architecture?.input_modalities ?? entry?.modalities?.input
-    const inputModalities = Array.isArray(input) ? MODALITIES.filter(modality => input.includes(modality)) : []
+    const inputModalities = listingInputs(entry ?? {})
     models.push({
       id,
       name,

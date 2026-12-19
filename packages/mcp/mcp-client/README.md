@@ -60,6 +60,7 @@ Add one entry per server; nothing else is required. After the harness starts, th
 | `url` / `headers` | — | For Streamable HTTP, enter the final endpoint URL and any request headers. Connection tests and live requests reject redirects. |
 | `toolCallTimeoutMs` | `60,000` | Timeout per `tools/call` or resource request |
 | `toolLoading` | `eager` | Choose `on-demand` for a short catalog plus a loader tool. |
+| `disabledTools` | `[]` | Exclude the listed raw server tool names from registration, discovery in the on-demand catalog and loading, including after reconnection. |
 | `catalogDescriptionMaxLength` | `160` | Maximum characters per on-demand summary, at least four. |
 | `maxInstructionBytes` | `32,768` | Maximum UTF-8 bytes of server instructions including attribution; an oversized value rejects the connection |
 | `failOnStartupError` | `false` | Reject plugin activation when the initial connection or tool synchronization fails |
@@ -86,7 +87,7 @@ The model sees each tool under a stable server-qualified name: `mcp__<serverName
 
 When the model calls an MCP tool, the call runs against the remote server with a per-call timeout (default 60 seconds) and can be cancelled like any other tool call. The result comes back as ordinary text in block order; resource links appear as text with their name and URI. If the server reports an error, the call fails visibly — the model does not see a fake success.
 
-Images are supported when the current model accepts image input and the harness attachment feature is enabled; they then appear in the conversation like other images. Otherwise — and for audio or embedded resources — the model sees a clear diagnostic message instead of nothing.
+Images are supported when the adapter confirms image input for the current account and model and the harness attachment feature is enabled; they then appear in the conversation like other images. Otherwise — and for audio or embedded resources — the model sees a clear diagnostic message instead of nothing.
 
 ### Startup, updates, and reconnection
 

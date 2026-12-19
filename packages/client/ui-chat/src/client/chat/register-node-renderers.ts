@@ -36,17 +36,18 @@ export function registerChatNodeRenderers(
     },
     revise: async (revision) => {
       const navigation = ctx.layout.beginNavigation()
-      let created = false
+      let replacement: Promise<void> | undefined
       await ctx.sessions.fork({
-        sessionId, revision, increaseTitle: true,
+        sessionId, revision,
         onCreated: (child) => {
           if (!navigation.aborted) ctx.uiWorkspace.openSession(child)
-          created = true
+          replacement = ctx.uiWorkspace.replaceSession(sessionId, child)
         },
       }).catch((error: unknown) => {
         // A title update can fail after the Host has already started the revised turn.
-        if (!created) throw error
+        if (!replacement) throw error
       })
+      await replacement
     },
   })
   ctx.slots.inject('conversation.chat.node', () => ctx.slots.register(

@@ -440,6 +440,26 @@ describe('ModelsSection', () => {
       .toMatchFileSnapshot('./expected/api-provider-choices.txt')
   })
 
+  it('groups bridged OpenCode with subscriptions without changing the custom API editor or requiring native OAuth', async () => {
+    const scripted = scriptedFace()
+    const id = 'opencode-console'
+    const profile = { displayName: 'OpenCode', apiKeyEnv: 'BRIDGE_KEY', baseURL: 'http://127.0.0.1:8317/v1',
+      headers: { 'x-auth2api-provider': 'opencode' } }
+    const namespaces = wireNamespaces().map(view => view.ns === 'llm-pi-ai'
+      ? { ...view, value: { providers: { [id]: profile } }, user: { providers: { [id]: profile } } }
+      : view)
+    scripted.face.settings.describe.mockResolvedValue(remoteOk({ writable: true, hasDocument: true, namespaces }))
+    scripted.face.llm.listConfigurableProviders.mockResolvedValue(remoteOk([
+      { provider: id, displayName: 'OpenCode', settingsNs: 'llm-pi-ai', settingsPath: ['providers', id], active: true, declared: true },
+    ]))
+    await mountFace(scripted, stubRenderSlot(), [])
+    const section = within(screen.getByRole('region', { name: en.subscriptions }))
+    fireEvent.click(section.getByRole('button', { name: /Edit opencode .*opencode-console/i }))
+    expect(section.getByLabelText(en.keyInput)).toBeTruthy()
+    expect(section.getByDisplayValue(profile.baseURL)).toBeTruthy()
+    expect(scripted.face.settings.mutate).not.toHaveBeenCalled()
+  })
+
   it('places offered keyless routes below subscription sign-in while keeping API-key routes above', async () => {
     const scripted = scriptedFace()
     const namespaces = wireNamespaces().map(view => view.ns === 'llm-pi-ai'

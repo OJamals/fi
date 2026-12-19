@@ -1,27 +1,28 @@
 - dialog "Settings":
-  - navigation:
+  - navigation "Settings":
     - text: Settings
     - button "General"
     - button "Models"
     - button "Built-in plugins"
+    - button "Hooks"
+    - button "MCP servers"
     - button "Agent presets"
   - button "Open configuration file"
   - button "Close"
   - heading "Models" [level=2]
-  - paragraph: Enter your API keys to use models from the following providers.
-  - list
+  - paragraph: Use an API key or connect a custom endpoint.
   - button "Add model provider"
   - region "Subscriptions":
     - region "Sign in with your subscription":
       - heading "Sign in with your subscription" [level=3]
-      - paragraph: Connect an existing subscription, then add its models. Each provider offers its supported sign-in method.
+      - paragraph: Choose a provider to sign in and add its models.
       - text: Subscription provider
       - combobox "Subscription provider":
-        - option "anthropic"
-        - option "openai codex"
-        - option "xai"
+        - option "claude"
+        - option "codex"
+        - option "grok"
         - option "antigravity" [selected]
-        - option "opencode console"
+        - option "opencode"
         - option "ollama cloud"
         - option "github copilot"
         - option "cursor"
@@ -40,10 +41,10 @@
         - button "Edit antigravity": Edit
         - button "Delete antigravity": Delete
       - listitem:
-        - text: opencode-console
-        - button "Edit opencode-console": Edit
-        - button "Delete opencode-console": Delete
-        - text: opencode-console Display name
+        - text: opencode
+        - button "Edit opencode (opencode-console)": Edit
+        - button "Delete opencode (opencode-console)": Delete
+        - text: opencode opencode-console Display name
         - textbox "Display name":
           - /placeholder: opencode-console
           - text: My opencode-console

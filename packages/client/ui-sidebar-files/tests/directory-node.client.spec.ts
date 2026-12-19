@@ -157,6 +157,52 @@ describe('DirectoryNode', () => {
     expect(rootStream.signal.aborted).toBe(false)
   })
 
+  it('retries a failed read once for queued changes, without retrying the failure itself', async () => {
+    const pending = Promise.withResolvers<DirLevel | undefined>()
+    const load = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue(undefined)
+    const node = new DirectoryNode(ROOT, load, async function* () {}, vi.fn(), new AbortController().signal)
+    onTestFinished(() => node.close())
+    const reading = node.refresh()
+    void node.refresh()
+    void node.refresh()
+    pending.resolve(undefined)
+    await reading
+    expect(load).toHaveBeenCalledTimes(2)
+  })
+
+  it('drops the watch error if the directory closes during its fallback read', async () => {
+    const { node, script, failed } = mount()
+    const stream = await script.watches.forPath(ROOT)
+    stream.fail(new Error('obsolete watch'))
+    await script.waitForList(0)
+    const closing = node.close()
+    await script.settle({ ok: true, value: EMPTY })
+    await closing
+    expect(failed).not.toHaveBeenCalled()
+  })
+
+  it('aborts all removed siblings before awaiting any watch release', async () => {
+    const { node, script } = mount()
+    const docs = `${ROOT}/docs`
+    const stream = await listReady(node, script, {
+      entries: [{ name: 'src', type: 'directory' }, { name: 'docs', type: 'directory' }],
+      truncated: false,
+    })
+    const first = await listReady(node.expand(SRC)!, script, EMPTY)
+    const second = await listReady(node.expand(docs)!, script, EMPTY)
+    const release = first.holdRelease()
+    await stream.deliver('change')
+    await script.settle({ ok: true, value: EMPTY })
+    await first.releasing.promise
+    try {
+      expect(second.signal.aborted).toBe(true)
+      expect(node.children.size).toBe(0)
+    } finally {
+      release.resolve(undefined)
+    }
+    await second.released.promise
+  })
+
   it('coalesces notifications during a list into one subsequent read', async () => {
     const { node, script } = mount()
     const read = await watchedRead(node, script)

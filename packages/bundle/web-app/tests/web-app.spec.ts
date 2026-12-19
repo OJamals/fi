@@ -156,7 +156,7 @@ describe('web-app runtime glue', () => {
     const assembly = await ctx.systemPrompt.assemble()
     expect(assembly.sections.find(entry => entry.name === 'harness:source')?.text).toContain('DeepSeek Harness implementation checkout')
     const section = assembly.sections.find(entry => entry.name === 'app:web-surface')
-    expect(section?.text).toContain('http://127.0.0.1:4567')
+    expect(section?.text).toContain('fi’s web app at http://127.0.0.1:4567')
     // The single update contract: the receiver is always on; no-refresh
     // reloads additionally need the rebuild watcher.
     expect(section?.text).toContain('pnpm run dev:web')
@@ -165,9 +165,10 @@ describe('web-app runtime glue', () => {
     await ctx.fiber.dispose()
   })
 
-  it('publishes no readiness side effect when printing and browser opening are disabled', async () => {
+  it('describes Desktop without checkout instructions or browser handoff', async () => {
     stageDist()
     const ctx = new Context()
+    ctx.provide('profileContext', { name: 'desktop' } as never)
     ctx.provide('webServer', fakeHttpServer().server)
     provideConnection(ctx)
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
@@ -179,8 +180,11 @@ describe('web-app runtime glue', () => {
     expect(log).not.toHaveBeenCalled()
     expect(openBrowser).not.toHaveBeenCalled()
     const assembly = await ctx.systemPrompt.assemble()
-    expect(assembly.sections.find(entry => entry.name === 'app:web-surface')?.text)
-      .toContain('rebuilding the affected Web artifacts')
+    const surface = assembly.sections.find(entry => entry.name === 'app:web-surface')?.text
+    expect(surface).toContain('fi desktop app')
+    expect(surface).toContain('DSH_WEB_URL')
+    expect(surface).not.toContain('dev:web')
+    expect(assembly.sections.some(entry => entry.name === 'harness:source')).toBe(false)
     await ctx.fiber.dispose()
   })
 

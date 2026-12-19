@@ -1,0 +1,10 @@
+version: 1
+scenario: cua-browser-tab
+profile: headless
+composition: cua-browser-tab
+recording: authored
+header:
+  class: cua-browser-tab
+  pin: true
+replay:
+  override: true

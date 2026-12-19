@@ -1155,6 +1155,32 @@ describe('UiWorkspaceService', () => {
     expect(b.selectPanel).toHaveBeenCalledTimes(2)
   })
 
+  it('deletes each superseded version without archiving and transfers the pin across edits', async () => {
+    const ids = [sid('original'), sid('first'), sid('second')]
+    const b = bench({
+      workspaces: workspaceState([workspace(wid('a'), ids)]),
+      sessions: sessionState(ids.map(id => summary(id))),
+    })
+    b.sessions.delete.mockResolvedValue(undefined)
+    await b.uiWorkspace.pinSession(sid('original'))
+    for (const [before, after] of [['original', 'first'], ['first', 'second']] as const) {
+      b.uiWorkspace.openSession(sid(after))
+      await b.uiWorkspace.replaceSession(sid(before), sid(after))
+      expect(b.sessions.retained.at(-1)!.release).not.toHaveBeenCalled()
+    }
+    expect(b.sessions.delete.mock.calls).toEqual([['original'], ['first']])
+    expect(b.workspaces.archiveCalls).toEqual([])
+    expect(b.workspaces.pinCalls).toEqual(ids)
+  })
+
+  it('reports a failed deletion separately from the accepted edit', async () => {
+    const b = bench()
+    b.sessions.delete.mockRejectedValue(new Error('disconnected'))
+    await b.uiWorkspace.replaceSession(sid('original'), sid('edited'))
+    expect(b.workspaces.archiveCalls).toEqual([])
+    expect(b.notify).toHaveBeenCalledExactlyOnceWith({ kind: 'revisionDeleteFailed' })
+  })
+
   it('forwards archive commands and preserves failures', async () => {
     const idle = sid('idle')
     const b = bench()

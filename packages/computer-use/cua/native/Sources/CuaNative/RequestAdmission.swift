@@ -2,7 +2,8 @@
 import Foundation
 
 struct RequestParameters: Sendable {
-    static let fields = NativeProtocol.fields
+    // The bundled macOS helper supports turn cleanup and filtering by window geometry.
+    static let fields = NativeProtocol.fields.merging(["dismissControlOverlay": [], "getState": ["viewport"]]) { $0.union($1) }
     let values: [String: JSONValue]
     let usesAppKeyboard: Bool
     init(_ request: NativeRequest) throws {

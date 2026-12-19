@@ -35,6 +35,10 @@ export function desktopRuntimeFileExclusion(
   if (name === '@mixmark-io/domino' && (entry === '.yarn' || entry.startsWith('.yarn/'))) return 'Domino build tooling'
   // Google selects dist/node for import and require. Keep the explicit web and tokenizer subpaths.
   if (name === '@google/genai' && (entry === 'dist/index.mjs' || entry === 'dist/index.cjs')) return 'Google SDK non-Node fallback'
+  // Node selects Fontkit's main and module bundles. Pako and protobufjs load their unbundled modules.
+  if (name === 'fontkit' && (entry === 'dist/browser.cjs' || entry === 'dist/browser-module.mjs')) return 'Fontkit browser bundles'
+  if (name === 'pako' && /^dist\/pako(?:_deflate|_inflate)?(?:\.min)?\.js$/u.test(entry)) return 'Pako browser bundles'
+  if (name === 'protobufjs' && /^dist\/(?:(?:light|minimal)\/)?protobuf(?:\.min)?\.js$/u.test(entry)) return 'Protobuf.js browser bundles'
   // All Node entry points, including fetch-blob's ponyfill fallback, use the unminified .js builds.
   if (name === 'web-streams-polyfill' && /^dist\/(?:polyfill|ponyfill)(?:\.es(?:6|2018))?\.(?:mjs|min\.js)$/u.test(entry)) {
     return 'Web Streams browser and bundler outputs'
@@ -42,6 +46,7 @@ export function desktopRuntimeFileExclusion(
   // Node resolves the default build/src entry. The other trees target bundlers with custom conditions.
   if (name.startsWith('@opentelemetry/') && /^build\/(?:esm|esnext)(?:\/|$)/u.test(entry)) return 'OpenTelemetry bundler outputs'
   if (name === 'zod' && /^src\/.*\/(?:tests|__tests__)(?:\/|$)/u.test(entry)) return 'Zod test sources'
+  if (name === '@agentclientprotocol/sdk' && entry.startsWith('dist/') && file.endsWith('.test.js')) return 'ACP SDK tests'
   if (name === 'gaxios' && /^build\/(?:cjs|esm)\/test(?:\/|$)/u.test(entry)) return 'Gaxios test fixtures'
   if (name === 'fast-uri' && (entry === 'test' || entry.startsWith('test/'))) return 'fast-uri test fixtures'
   if (name === '@deepseek-ai/dsh' && entry === 'lib/bin.js') return 'standalone CLI dispatcher'
@@ -65,5 +70,7 @@ export function desktopRuntimeFileExclusion(
     if (file.endsWith('.pdb')) return 'node-pty debug symbols'
   }
   if (name === '@koromix/koffi-win32-x64' && entry === 'win32_x64/koffi.lib') return 'Koffi import library'
+  // Koffi loads a prebuilt addon through JavaScript under src/koffi. Its vendored headers have separate licenses.
+  if (name === 'koffi' && /\.(?:cc|hh|h|inc|S|asm|def)$/u.test(file)) return 'Koffi native build inputs'
   return undefined
 }

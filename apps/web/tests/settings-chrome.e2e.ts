@@ -217,6 +217,31 @@ describe('web e2e: settings modal and General preferences', () => {
     expect(tripwire.pageErrors).toEqual([])
   }, 60_000)
 
+  it('keeps narrow settings navigation on one line and reveals the chosen section', async () => {
+    const phone = await browser.newPage({ viewport: { width: 390, height: 690 }, locale: 'en-US' })
+    try {
+      await phone.goto(scaffold.authenticatedUrl)
+      await openSettings(phone, 'en')
+      const dialog = phone.getByRole('dialog', { name: 'Settings' })
+      const nav = dialog.getByRole('navigation', { name: 'Settings' })
+      const list = nav.locator('[class*="_navList"]')
+      expect(await list.evaluate(el => el.scrollWidth > el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true)
+      const last = nav.getByRole('button').last()
+      await last.focus()
+      await phone.keyboard.press('Enter')
+      await expect.poll(() => last.getAttribute('aria-current')).toBe('true')
+      expect(await last.evaluate(el => el.getBoundingClientRect().right <= window.innerWidth)).toBe(true)
+      await phone.setViewportSize({ width: 980, height: 690 })
+      await expect.poll(() => list.evaluate(el => el.scrollLeft)).toBe(0)
+      await phone.setViewportSize({ width: 350, height: 690 })
+      await expect.poll(() => last.evaluate(el => el.getBoundingClientRect().right <= window.innerWidth)).toBe(true)
+      await phone.keyboard.press('Escape')
+      await dialog.waitFor({ state: 'hidden' })
+    } finally {
+      await phone.close()
+    }
+  })
+
   it('scrolls overflowing section navigation independently of the title and settings content', async () => {
     const overflowPage = await browser.newPage({ viewport: { width: 1280, height: 768 }, locale: ZH_BROWSER_LOCALE })
     onTestFinished(() => overflowPage.close())
@@ -966,7 +991,7 @@ describe('web e2e: browser-local collapse timing preference', () => {
     {
       locale: 'en', browserLocale: 'en-US', theme: 'light',
       settings: 'Settings', close: 'Close', details: 'Work details', compact: 'Compact', detailed: 'Detailed',
-      title: 'When to Collapse Work Details', completion: 'On completion', nextInput: 'On next message',
+      title: 'Collapse work details', completion: 'On completion', nextInput: 'On next message',
       description: 'Choose when to automatically collapse work details',
     },
   ] as const)('keeps $locale collapse timing on $theme only for the current Client', async (copy) => {

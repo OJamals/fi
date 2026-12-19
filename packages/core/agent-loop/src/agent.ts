@@ -423,7 +423,7 @@ export class ReactLoopAgent implements Agent {
       const { config, preparedCall } = await this.prepareRequest(turn, step, signal, assembly.modelSelection)
       const startsRequestSeries = firstAttempt && decision.startsRequestSeries === true
       const commits = this.systemPrompt.project(renderedPrompt, {
-        inHistory: preparedCall?.systemPromptUpdate === 'in-history',
+        inHistory: !assembly.replaceSystemPrompt && preparedCall?.systemPromptUpdate === 'in-history',
         startsSeries: startsRequestSeries
           || this.requestSurfaceGeneration !== this.session.surface.contentGeneration
           || (preparedCall?.toolUpdate === undefined && this.toolsChanged(assembly.tools)),

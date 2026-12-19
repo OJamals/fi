@@ -6,6 +6,9 @@
  * @module @deepseek-ai/dsh-hook-protocol/runner
  */
 
+import type { Context } from '@deepseek-ai/cordis'
+import type { Session } from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type { ShellExecutor } from '@deepseek-ai/dsh-shell'
 import { parseHookOutput } from './codec.ts'
 import type { CommandHook, HookOutput } from './types.ts'
@@ -21,6 +24,8 @@ export const DEFAULT_HOOK_TIMEOUT_MS = 600_000
 
 /** Everything a single hook invocation needs beyond its command line. */
 export interface RunHookOptions {
+  /** Resolve the active session's workspace and permission level at invocation time. */
+  scope?: { ctx: Context; session: Session }
   /** The JSON payload object written to the hook's stdin (the bridge builds it). */
   payload: unknown
   /** Extra env vars for the hook process (`CLAUDE_PROJECT_DIR`, …); the bridge builds these. */
@@ -74,21 +79,21 @@ export async function runHook(
   const timeoutMs = hook.timeoutSec !== undefined ? hook.timeoutSec * 1000 : options.defaultTimeoutMs
   const stdin = JSON.stringify(options.payload) + (options.trailingNewline ? '\n' : '')
 
-  const request = {
-    command: hook.command,
-    timeoutMs,
-    stdin,
-    signal: options.signal,
-    ...options.cwd !== undefined ? { workdir: options.cwd } : {},
-    ...options.env !== undefined ? { env: options.env } : {},
-  }
-
   try {
+    const request = {
+      command: hook.command,
+      ...options.scope && { sandboxPolicy: options.scope.ctx.get('sandboxPolicy')?.resolve({ session: options.scope.session }) },
+      timeoutMs,
+      stdin,
+      signal: options.signal,
+      ...options.cwd !== undefined ? { workdir: options.cwd } : {},
+      ...options.env !== undefined ? { env: options.env } : {},
+    }
     const result = await (await bash.execute(bash.resolve(request))).result()
     // ShellRunResult.exitCode is `number | null` (null = died by signal); the
     // protocol's exit-code contract is numeric, so a signal death maps to
     // `undefined` (a non-blocking error — no clean exit code to act on).
-    const exitCode = result.exitCode ?? undefined
+    const exitCode = result.timedOut || result.aborted ? undefined : result.exitCode ?? undefined
     return {
       output: parseHookOutput(exitCode, result.stdout.text, result.stderr.text, options.expectedEventName),
       durationMs: now() - started,

@@ -121,8 +121,8 @@ describe('Ollama authorization', () => {
     script(() => Response.json(catalog))
     await live.update({ providers: { 'ollama-cloud': {} } })
     expect((await ctx.llm.listModels('ollama-cloud')).map(model => model.id)).toEqual(['test-model'])
-    expect(await ctx.llm.discoverModels('fi-ollama', { baseURL: 'https://ollama.com' })).toEqual([{ id: 'test-model', name: 'test-model' }])
-    expect(await ctx.llm.discoverModels('fi-ollama', { provider: 'ollama-cloud' })).toEqual([{ id: 'test-model', name: 'test-model' }])
+    expect(await ctx.llm.discoverModels('fi-ollama', { baseURL: 'https://ollama.com' })).toEqual([{ id: 'test-model', name: 'test-model', inputModalities: ['text'] }])
+    expect(await ctx.llm.discoverModels('fi-ollama', { provider: 'ollama-cloud' })).toEqual([{ id: 'test-model', name: 'test-model', inputModalities: ['text'] }])
     await live.update({ providers: { 'ollama-cloud': { models: [], displayName: 'Mine' } } })
     expect(await ctx.llm.listModels('ollama-cloud')).toEqual([])
     expect(ctx.llm.listProviders()).toContainEqual(expect.objectContaining({ name: 'Mine' }))
@@ -304,4 +304,35 @@ describe('Ollama inference', () => {
     await expect(collect(adapter.stream({ ...input, stop: ['END'] }))).rejects.toThrow('not supported')
     await expect(collect(adapter.stream({ ...input, tools: [{ name: 'read', description: 'Read', parameters: {} }] }))).rejects.toThrow('does not support tools')
   })
+})
+
+it('uses the Ollama vision capability for discovery and checks the current model before sending an image', async () => {
+  const capabilities = ['completion', 'vision']
+  const data = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADElEQVQImWNgZGIGAAAOAAeCcsnOAAAAAElFTkSuQmCC', 'base64')
+  const attachment = { attachmentId: ('sha256:' + 'a'.repeat(64)) as never, width: 1, height: 1, mediaType: 'image/png' as const, bytes: data.length }
+  const images = { attachments: {
+    imageHostPath: () => undefined,
+    readImageRequest: async () => ({ ...attachment, attachment, data, variantId: 'sha256:' + 'b'.repeat(64) }),
+  } as never, resolveImageAccess: () => undefined }
+  const messages = [{ role: 'user' as const, content: [{ type: 'image' as const, attachment }] }]
+  let vision = true
+  const requests: string[] = []
+  script(async (request) => {
+    const path = new URL(request.url).pathname
+    if (path === '/api/tags') return Response.json({ models: [{ model: input.model, capabilities }] })
+    if (path === '/api/show') return Response.json(vision ? { ...detail, capabilities } : detail)
+    requests.push(await request.text())
+    return sse()
+  })
+  const adapter = new OllamaAdapter(() => config, async () => seed, () => undefined, () => images)
+  expect((await adapter.listModels(input.provider))[0]?.inputModalities).toEqual(['text', 'image'])
+  const call = await adapter.prepareCall(input.provider, input.model)
+  expect(call.model.inputModalities).toEqual(['text', 'image'])
+  expect((await collect(call.stream({ ...input, messages }))).at(-1)).toMatchObject({ reason: { kind: 'stop' } })
+  expect(requests[0]).toContain('data:image/png;base64,' + data.toString('base64'))
+  const missing = new OllamaAdapter(() => config, async () => seed, () => undefined)
+  await expect(collect(missing.stream({ ...input, messages }))).rejects.toThrow('attachment')
+  vision = false
+  await expect(collect(adapter.stream({ ...input, messages }))).rejects.toMatchObject({ code: 'UNSUPPORTED_CONTENT' })
+  expect(requests).toHaveLength(1)
 })

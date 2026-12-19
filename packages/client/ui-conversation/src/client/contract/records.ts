@@ -138,6 +138,8 @@ export interface TurnErrorNode {
   message: string
   /** Stable provider failure code, when recorded. */
   code?: string
+  /** Known usage tier and provider retry time in Unix milliseconds, without the response body. */
+  quota?: { tier?: 'free' | 'subscription'; retryAt?: number }
 }
 
 /** Durable notice for a turn ended by the per-request output-token cap. */

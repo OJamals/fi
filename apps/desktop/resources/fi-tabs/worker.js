@@ -1,7 +1,11 @@
 /* global chrome */
-// Dispatch the toolbar click to the extension so Chrome grants activeTab before the panel opens.
 void chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false })
-chrome.action.onClicked.addListener(tab => { void chrome.sidePanel.open({ windowId: tab.windowId }) })
+const panelPath = tabId => 'popup.html?tabId=' + tabId
+chrome.action.onClicked.addListener(({ id: tabId }) => {
+  // Waiting for setOptions would lose the toolbar gesture required by open.
+  void chrome.sidePanel.setOptions({ tabId, path: panelPath(tabId), enabled: true })
+  void chrome.sidePanel.open({ tabId })
+})
 
 // Session IDs distinguish our group from a similarly named personal or shared group.
 async function groupFor(windowId) {
@@ -14,8 +18,10 @@ async function groupFor(windowId) {
 }
 
 async function operate(action, expected) {
-  const [current] = await chrome.tabs.query({ active: true, lastFocusedWindow: true })
-  if (!current || current.incognito || (expected !== undefined && expected !== current.id)) throw Error()
+  const current = expected === undefined
+    ? (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0]
+    : await chrome.tabs.get(expected)
+  if (!current?.active || current.incognito) throw Error()
   const { windowId } = current
   const groupId = await groupFor(windowId)
   const cycle = action === 'next' && groupId !== undefined ? await chrome.tabs.query({ windowId, groupId }) : undefined
@@ -65,9 +71,10 @@ chrome.commands.onCommand.addListener(command => {
   if (command === 'new-fi-tab') void enqueue('new')
   if (command === 'next-fi-tab') void enqueue('next')
 })
-chrome.windows.onRemoved.addListener(id => { void chrome.storage.session.remove([String(id), 'chat-' + id]) })
+chrome.windows.onRemoved.addListener(id => { void chrome.storage.session.remove(String(id)) })
+chrome.tabs.onRemoved.addListener(id => { void chrome.storage.session.remove('chat-tab-' + id) })
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
-  if (sender.url !== chrome.runtime.getURL('popup.html')) return false
+  if (!Number.isInteger(message?.id) || sender.url !== chrome.runtime.getURL(panelPath(message.id))) return false
   enqueue(message.action, message.id).then(data => reply(data ?? { ok: true }), () => reply({ failed: true }))
   return true
 })

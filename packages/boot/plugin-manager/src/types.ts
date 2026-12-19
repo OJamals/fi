@@ -8,6 +8,31 @@ import type { PluginEntryId } from '@deepseek-ai/dsh-host-plugin-inventory/types
 /** Reasons a profile control cannot modify its target. */
 export type ReadOnlyReason = 'management-required' | 'unaddressable'
 
+/** Opaque identity of the exact profile server configuration shown for review. */
+export type ProfileMcpKey = Branded<'ProfileMcpKey'>
+
+/** Profile server controls omit the command, arguments, endpoint and credentials. */
+export interface ProfileMcpServer {
+  key: ProfileMcpKey
+  serverName: string
+  transport: 'stdio' | 'streamable-http'
+  toolLoading: 'eager' | 'on-demand'
+  enabled: boolean
+  removable: boolean
+}
+
+/** One action on a reviewed server, including a server with no live connection. */
+export interface ProfileMcpChange {
+  key: ProfileMcpKey
+  action: 'enable' | 'disable' | 'remove'
+}
+
+/** Current profile choices and the application outcome of an optional edit. */
+export interface ProfileMcpSettings {
+  servers: ProfileMcpServer[]
+  application?: ChangeResult['application']
+}
+
 /** A package whose declared DSH peers reject the running DSH version, without an exemption for the exact pair. */
 export interface IncompatiblePlugin {
   name: string

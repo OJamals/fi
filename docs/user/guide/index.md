@@ -22,6 +22,8 @@ Start a session and send:
 
 The agent can read and edit workspace files, run commands, delegate work, and maintain a plan. The Web UI asks before operations that require approval under the active permission policy.
 
+Send “keep going” to continue, or describe a different task. [Automatic Cordis](../../agent-presets.md) updates the tool guidance and can reuse relevant preferences across chats in this project.
+
 ## Continue
 
 - [Configure models](./providers.md)

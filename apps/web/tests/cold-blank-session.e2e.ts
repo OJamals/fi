@@ -15,7 +15,7 @@ const SESSION_ID = SessionId('cold-inbox-web-e2e')
 const PENDING_TEXT = 'Accepted before the Host restarted'
 const EXPECTED = fileURLToPath(new URL('./expected/cold-blank-session/queue.expected.md', import.meta.url))
 
-describe('web e2e: cold Inbox recovery', () => {
+describe.each([false, true])('web e2e: cold Inbox recovery (previously loaded: %s)', (loaded) => {
   let scaffold: WebScaffold
   let browser: Browser
   let page: Page
@@ -37,6 +37,11 @@ describe('web e2e: cold Inbox recovery', () => {
       }])
     } finally {
       await handle.close()
+    }
+    if (loaded) {
+      // An idle Host can load a pending prompt and shut down before the next send.
+      const resumed = await scaffold.ctx.agents.resume({ resumeSessionId: SESSION_ID })
+      await resumed.dispose()
     }
     expect(scaffold.ctx.agents.get(SESSION_ID)).toBeUndefined()
     expect(scaffold.ctx.sessions.get(SESSION_ID)).toBeUndefined()

@@ -1,12 +1,15 @@
 - dialog "设置":
-  - navigation:
+  - navigation "设置":
     - text: 设置
     - button "通用设置"
     - button "模型"
     - button "内置插件"
+    - button "钩子"
+    - button "MCP 服务器"
     - button "Agent 预设"
   - button "打开配置文件"
   - button "关闭"
+  - heading "基本偏好" [level=2]
   - text: 权限 选择新会话的默认权限模式
   - button "工作区内修改"
   - text: 语言
@@ -20,6 +23,7 @@
   - button "减小字号"
   - text: px
   - button "更多字体设置"
+  - heading "对话" [level=2]
   - text: 工作步骤展示 选择希望看到多少工具调用细节
   - button "标准"
   - text: 工作步骤收起时机 选择何时自动收起工作步骤
@@ -33,6 +37,7 @@
   - button "排队发送"
   - text: 性能与用量 选择性能与用量信息展示的详细程度
   - button "详细"
+  - heading "应用与隐私" [level=2]
   - text: 在使用官方模型 API 时上传 Session Log 帮助改进 DeepSeek 模型与产品
   - switch "在使用官方模型 API 时上传 Session Log"
   - text: 当前版本：{{version}}

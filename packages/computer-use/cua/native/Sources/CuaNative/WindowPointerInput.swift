@@ -76,21 +76,28 @@ final class WindowPointerInput {
             : "Call app.activate(), then observe again"
     }
 
-    /// Accessibility hover fails either because no element was resolved at the coordinate or because the resolved
-    /// element and its ancestors lack alternate UI actions; a window on another Space keeps that choice with the user.
-    static func hoverUnavailableMessage(windowID: UInt32, foundElement: Bool, onCurrentSpace: Bool?) -> String {
-        let outcome = "No input was sent and the pointer did not move."
-        if !foundElement {
-            if onCurrentSpace == false {
-                return "Accessibility has no element at this point because window \(windowID) is on another Space. \(outcome) Use a window on the current Space, or ask the user to switch to the Space of window \(windowID)."
-            }
-            return "Accessibility has no element at this point in window \(windowID), or the point is outside every window of the app on the current Space. \(outcome) If window \(windowID) is on another Space, use a window on the current Space or ask the user to switch to the Space of window \(windowID); otherwise use mouseMove with an elementId of an available control, or use click or drag."
-        }
-        let missingActions = "No enabled element at this target or in its ancestors offers both AXShowAlternateUI and AXShowDefaultUI."
+    /// Inactive applications may discard window-local tracking events without reporting an error.
+    static func validateHoverTarget(windowID: UInt32, onCurrentSpace: Bool?, appInFront: Bool) throws {
         if onCurrentSpace == false {
-            return "\(missingActions) \(outcome) Window \(windowID) is on another Space; use a window on the current Space or ask the user to switch to the Space of window \(windowID)."
+            throw NativeFailure(code: "HOVER_UNAVAILABLE", message: "Window \(windowID) is on another Space. Use a window on the current Space or ask the user to switch Spaces.")
         }
-        return "\(missingActions) \(outcome) Use click on an available control or performAction with an action from listActions."
+        guard appInFront else {
+            throw NativeFailure(code: "FOREGROUND_REQUIRED", message: "Window hover needs the app in front. No input was sent. Call activate with appHandle, read fresh state and hover the row again.")
+        }
+    }
+
+    /// A window move uses the same local event as scroll, without posting any wheel or button input.
+    func hoverEvent(in route: WindowRoute, at point: WindowPoint, source: CGEventSource) throws -> CGEvent {
+        try Self.validate(point, in: route)
+        return try mouseEvent(source: source, route: route, screen: Self.screenPoint(point, in: route), local: point,
+                              type: .mouseMoved, button: .left, clickState: 0, subtype: 3, group: Self.clickGroup())
+    }
+
+    func hover(in route: WindowRoute, at point: WindowPoint) throws {
+        let event = try hoverEvent(in: route, at: point, source: CGEventSource.agentInput())
+        try Self.validateWindow(route)
+        try checkCancellation()
+        poster.post(event, to: route.owner.pid)
     }
 
     /// A button press at the current pointer position that passed every check made before it; `post` sends its down event.
@@ -219,10 +226,7 @@ final class WindowPointerInput {
         try Self.validateScroll(in: route, at: point, deltaLinesX: deltaLinesX, deltaLinesY: deltaLinesY)
         let source = try CGEventSource.agentInput()
         let screen = Self.screenPoint(point, in: route)
-        let move = try mouseEvent(
-            source: source, route: route, screen: screen, local: point,
-            type: .mouseMoved, button: .left, clickState: 0, subtype: 3, group: Self.clickGroup()
-        )
+        let move = try hoverEvent(in: route, at: point, source: source)
         guard let wheel = CGEvent(
             scrollWheelEvent2Source: source, units: .line, wheelCount: 2,
             wheel1: deltaLinesY, wheel2: deltaLinesX, wheel3: 0

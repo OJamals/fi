@@ -6,6 +6,7 @@
  * @module @deepseek-ai/dsh-hook-protocol/events
  */
 
+import type { Context } from '@deepseek-ai/cordis'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { HookDialect, HookOutput } from './types.ts'
 
@@ -101,4 +102,37 @@ export function appendHookResult(session: Session, record: HookResultRecord): vo
     ...stderrSummary !== undefined ? { stderrSummary } : {},
     durationMs: record.durationMs,
   })
+}
+
+/**
+ * Capture only visible assistant text for Stop hooks and track continuations per session and turn.
+ * @param ctx - bridge scope that owns the event listener.
+ * @returns payload fields for the current turn and a marker for a hook-requested continuation.
+ */
+export function trackStopHooks(ctx: Context): {
+  payload(session: Session, turn: number): { stop_hook_active: boolean; last_assistant_message: string | null }
+  mark(session: Session, turn: number): void
+} {
+  const replies = new WeakMap<Session, { turn: number; text: string }>()
+  const continued = new WeakMap<Session, number>()
+  ctx.on('session/event', (session, event) => {
+    if (event.type === 'assistant/message') {
+      const { turn, message } = event.data
+      const text = message.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('')
+      replies.set(session, { turn, text })
+    } else if (event.type === 'turn/end') {
+      replies.delete(session)
+      continued.delete(session)
+    }
+  })
+  return {
+    payload(session: Session, turn: number) {
+      const reply = replies.get(session)
+      return {
+        stop_hook_active: continued.get(session) === turn,
+        last_assistant_message: reply?.turn === turn ? reply.text : null,
+      }
+    },
+    mark(session: Session, turn: number) { continued.set(session, turn) },
+  }
 }

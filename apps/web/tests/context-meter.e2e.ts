@@ -26,9 +26,10 @@ describe.skipIf(webSnapshotMode() === 'record')('web e2e: context details placem
         await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
         await connectFreshWorkspace(page, scaffold.workspaceCwd)
         const card = page.locator('[data-composer-card]')
-        expect(await card.evaluate(element =>
-          element.parentElement!.getBoundingClientRect().bottom - element.getBoundingClientRect().bottom,
-        )).toBe(0)
+        const shortcuts = page.getByRole('button', { name: 'Commands', exact: true })
+        await shortcuts.waitFor()
+        expect(await shortcuts.evaluate(button => button.parentElement!.getBoundingClientRect().bottom
+          - button.parentElement!.parentElement!.getBoundingClientRect().bottom)).toBe(0)
         const prompts = fixtureUserPrompts(await readFile(fixture, 'utf8'))
         expect(prompts).toHaveLength(1)
         const settled = scaffold.whenTurnSettled()

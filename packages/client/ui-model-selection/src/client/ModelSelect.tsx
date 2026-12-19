@@ -27,7 +27,6 @@ import {
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ModelSelectInjected } from './slots.ts'
 import css from './ModelSelect.module.css'
-import { ChatSettings } from './ChatSettings.tsx'
 import { orderModelProviders } from './provider-order.ts'
 
 type Pane = 'root' | 'model' | 'effort'
@@ -67,7 +66,7 @@ type FocusIntent = 'model-search' | 'root-model' | 'root-effort' | 'effort'
  * @returns the trigger and, while open, the root menu or drilled pane.
  */
 export function ModelSelect(
-  { locked, available, directory, load, select, setChatOptions, subscriptionProviders, t }:
+  { locked, available, directory, load, select, subscriptionProviders, subscriptionLabel, t }:
   ModelSelectInjected & { locked: boolean } & PropsLocale<'model'>,
 ) {
   const state = useSyncExternalStore(
@@ -79,7 +78,6 @@ export function ModelSelect(
     fn => subscriptionStore.subscribe(fn),
     () => subscriptionStore.getSnapshot(),
   )
-  const [settings, setSettings] = useState(false)
   const [open, setOpen] = useState(false)
   const [pane, setPane] = useState<Pane>('root')
   const [modelQuery, setModelQuery] = useState('')
@@ -102,7 +100,9 @@ export function ModelSelect(
   const [menuPos, setMenuPos] = useState<CSSProperties | null>(null)
   const id = useId()
 
-  const groups = useMemo(() => orderModelProviders(state.groups), [state.groups])
+  const groups = useMemo(() => orderModelProviders(state.groups).map(group =>
+    subscriptionLabel && subscriptionIds.includes(group.id)
+      ? { ...group, name: subscriptionLabel(group.id, group.name) } : group), [state.groups, subscriptionIds, subscriptionLabel])
   const currentGroup = groups.find(group => group.id === state.current?.provider)
   const currentChoice = useMemo(() => currentGroup?.models.find(model => model.id === state.current?.model),
     [currentGroup, state.current?.model])
@@ -576,15 +576,6 @@ export function ModelSelect(
                   <IconChevronRightOutlineRegular className={css.cellChevron} />
                 </button>
               )}
-              {setChatOptions !== undefined && (
-                <button type="button" role="menuitem" data-model-menu-nav="true" className={css.cell}
-                  onClick={() => { triggerRef.current?.focus(); close(); setSettings(true) }}>
-                  <span className={css.cellLabel}>{t('chat.title')}</span>
-                  <span className={css.cellValue}>{state.options !== undefined && Object.keys(state.options).length > 0
-                    ? t('chat.custom') : t('effort.providerDefault')}</span>
-                  <IconChevronRightOutlineRegular className={css.cellChevron} />
-                </button>
-              )}
             </>
           )}
 
@@ -682,9 +673,6 @@ export function ModelSelect(
   return (
     <>
       {seat}
-      {settings && setChatOptions !== undefined && (
-        <ChatSettings t={t} options={state.options ?? {}} save={setChatOptions} close={() => { setSettings(false) }} />
-      )}
     </>
   )
 }

@@ -1,6 +1,6 @@
 /** Read-only compatibility scanner for local Claude Code and Codex plugins. */
 import { createHash } from 'node:crypto'
-import { closeSync, constants, fstatSync, lstatSync, opendirSync, openSync, readSync, realpathSync, statSync, type Dir, type Dirent } from 'node:fs'
+import { closeSync, constants, existsSync, fstatSync, lstatSync, opendirSync, openSync, readSync, realpathSync, statSync, type Dir, type Dirent } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 
@@ -58,6 +58,8 @@ export interface PluginMcpServer {
 
 /** Validated command hook retained for activation. */
 export interface PluginHook {
+  /** Original command for display and shell expansion without interpolating paths as code. */
+  readonly template?: string
   readonly id: string
   readonly event: string
   readonly matcher?: string
@@ -398,8 +400,9 @@ function parseMcp(
     const declaredTransport = entry.type ?? entry.transport
     const transportMatches = hasCommand ? declaredTransport === undefined || declaredTransport === 'stdio' : declaredTransport === undefined || declaredTransport === 'http' || declaredTransport === 'streamable-http'
     if (!transportMatches) { diagnostics.push({ code: 'unsupported-mcp-transport', severity: 'error', path: sourcePath, message: `MCP server ${name} transport does not match its command or url fields` }); return [] }
-    if (entry.auth !== undefined || entry.oauth !== undefined) { diagnostics.push({ code: 'unsupported-mcp-auth', severity: 'error', path: sourcePath, message: `MCP server ${name} declares unsupported authentication` }); return [] }
-    const allowed = hasCommand ? new Set(['command', 'args', 'env', 'cwd', 'transport', 'type']) : new Set(['url', 'headers', 'transport', 'type'])
+    if (entry.auth !== undefined || (entry.oauth !== undefined && (!hasUrl || !object(entry.oauth)))
+      || (entry.oauth_resource !== undefined && (!hasUrl || entry.oauth_resource !== entry.url))) { diagnostics.push({ code: 'unsupported-mcp-auth', severity: 'error', path: sourcePath, message: `MCP server ${name} declares unsupported authentication` }); return [] }
+    const allowed = hasCommand ? new Set(['command', 'args', 'env', 'cwd', 'transport', 'type']) : new Set(['url', 'headers', 'transport', 'type', 'oauth', 'oauth_resource'])
     const unsupported = Object.keys(entry).filter(key => !allowed.has(key))
     if (unsupported.length > 0) { diagnostics.push({ code: 'unsupported-mcp-field', severity: 'error', path: sourcePath, message: `MCP server ${name} declares unsupported fields: ${unsupported.join(', ')}` }); return [] }
     if (hasUrl) {
@@ -427,14 +430,21 @@ function parseHooks(
   sourcePath: string,
   dialect: PluginDialect,
   vars: Readonly<Record<string, string | undefined>>,
+  files: Set<string>,
 ): PluginHook[] {
   const { root, diagnostics } = state
-  if (Array.isArray(value)) return value.flatMap((item, index) => parseHooks(item, state, `${sourcePath}[${index}]`, dialect, vars))
+  if (Array.isArray(value)) return value.flatMap((item, index) => parseHooks(item, state, `${sourcePath}[${index}]`, dialect, vars, files))
   if (typeof value === 'string') {
     const path = safePath(root, value, diagnostics, sourcePath)
     if (path === undefined) return []
+    if (files.has(path)) return []
+    files.add(path)
     const loaded = jsonFile(state, path)
-    return loaded.value === undefined ? [] : parseHooks(loaded.value, state, path, dialect, vars)
+    if (typeof loaded.value === 'string' || Array.isArray(loaded.value)) {
+      diagnostics.push({ code: 'invalid-hooks', severity: 'error', path, message: 'expected a hook event map' })
+      return []
+    }
+    return loaded.value === undefined ? [] : parseHooks(loaded.value, state, path, dialect, vars, files)
   }
   const record = object(value)
   const hooksMap = object(record?.hooks) ?? record
@@ -449,6 +459,12 @@ function parseHooks(
     groups.forEach((rawGroup, groupIndex) => {
       const group = object(rawGroup)
       if (group === undefined || !Array.isArray(group.hooks)) { diagnostics.push({ code: 'invalid-hook-group', severity: 'error', path: sourcePath, message: `invalid matcher group ${event}[${groupIndex}]` }); return }
+      if (typeof group.matcher === 'string' && group.matcher !== '*' && event !== 'UserPromptSubmit' && event !== 'Stop') {
+        try { new RegExp(group.matcher) } catch (_error) {
+          diagnostics.push({ code: 'invalid-hook-matcher', severity: 'warning', path: sourcePath, message: `Skipped invalid matcher on ${event}[${groupIndex}]` })
+          return
+        }
+      }
       group.hooks.forEach((rawHook, hookIndex) => {
         const hook = object(rawHook)
         if (hook === undefined) { diagnostics.push({ code: 'invalid-hook', severity: 'error', path: sourcePath, message: `hook at ${event}[${groupIndex}][${hookIndex}] must be an object` }); return }
@@ -462,7 +478,12 @@ function parseHooks(
         if (timeoutValue !== undefined && (typeof timeoutValue !== 'number' || !Number.isFinite(timeoutValue) || timeoutValue < 0)) { diagnostics.push({ code: 'invalid-hook-timeout', severity: 'error', path: sourcePath, message: `timeout at ${event}[${groupIndex}][${hookIndex}] must be a finite non-negative number` }); return }
         if (group.matcher !== undefined && typeof group.matcher !== 'string') { diagnostics.push({ code: 'invalid-hook-matcher', severity: 'error', path: sourcePath, message: `matcher at ${event}[${groupIndex}] must be a string` }); return }
         const timeout = typeof timeoutValue === 'number' ? timeoutValue : undefined
-        hooks.push({ id: `hook:${event}:${groupIndex}:${hookIndex}`, event, ...(typeof group.matcher === 'string' ? { matcher: group.matcher } : {}), command: substitute(hook.command, vars) as string, ...(timeout === undefined ? {} : { timeoutSec: timeout }), sourcePath })
+        hooks.push({
+          id: `hook:${event}:${groupIndex}:${hookIndex}`, event,
+          ...typeof group.matcher === 'string' && event !== 'UserPromptSubmit' && event !== 'Stop' && { matcher: group.matcher },
+          template: hook.command, command: substitute(hook.command, vars) as string,
+          ...timeout !== undefined && { timeoutSec: timeout }, sourcePath,
+        })
       })
     })
   }
@@ -551,8 +572,27 @@ export function scanPluginRoot(options: ScanPluginOptions): PluginInventory {
   if (mcpValue !== undefined) mcpServers.push(...parseMcp(mcpValue, state, manifestPath ?? '.mcp.json', vars))
   for (const server of mcpServers) addCapability(capabilities, ids, { id: server.id, kind: 'mcp', status: 'supported' }, diagnostics)
   const hooks: PluginHook[] = []
-  const hooksValue = manifest?.hooks ?? (() => { const path = join(root, 'hooks/hooks.json'); try { realpathSync(path); const checked = safePath(root, './hooks/hooks.json', diagnostics, 'hooks/hooks.json'); return checked === undefined ? undefined : jsonFile(state, checked).value } catch {} return undefined })()
-  if (hooksValue !== undefined) hooks.push(...parseHooks(hooksValue, state, manifestPath ?? 'hooks/hooks.json', options.dialect, vars))
+  const hookFiles = new Set<string>()
+  if (manifest?.hooks !== undefined && manifestPath !== undefined) {
+    hooks.push(...parseHooks(manifest.hooks, state, manifestPath, options.dialect, vars, hookFiles))
+  }
+  if ((options.dialect === 'claude' || manifest?.hooks === undefined) && !hookFiles.has(join(root, 'hooks/hooks.json'))) {
+    const path = join(root, 'hooks/hooks.json')
+    if (existsSync(path)) {
+      const checked = safePath(root, './hooks/hooks.json', diagnostics, 'hooks/hooks.json')
+      if (checked) {
+        const value = jsonFile(state, checked).value
+        if (value !== undefined) hooks.push(...parseHooks(value, state, 'hooks/hooks.json', options.dialect, vars, hookFiles))
+      }
+    }
+  }
+  // Preserve existing IDs for the first declaration and disambiguate additional files.
+  const occurrences = new Map<string, number>()
+  for (const [index, hook] of hooks.entries()) {
+    const count = occurrences.get(hook.id) ?? 0
+    occurrences.set(hook.id, count + 1)
+    if (count) hooks[index] = { ...hook, id: `${hook.id}:${count}` }
+  }
   for (const hook of hooks) addCapability(capabilities, ids, { id: hook.id, kind: 'hook', status: 'supported', path: hook.sourcePath }, diagnostics)
   for (const [key, kind] of [['agents', 'component'], ['commands', 'component'], ['lspServers', 'component'], ['apps', 'component'], ['workflows', 'component'], ['outputStyles', 'component'], ['channels', 'component'], ['dependencies', 'component'], ['userConfig', 'component'], ['defaultEnabled', 'component'], ['experimental', 'component']] as const) {
     if (manifest?.[key] !== undefined) {
@@ -561,6 +601,7 @@ export function scanPluginRoot(options: ScanPluginOptions): PluginInventory {
     }
   }
   for (const [name, id] of [['agents', 'component:agents'], ['commands', 'component:commands'], ['.lsp.json', 'component:lspServers'], ['.app.json', 'component:apps']] as const) {
+    if (ids.has(id)) continue
     const path = join(root, name)
     try {
       if (lstatSync(path).isDirectory() || lstatSync(path).isFile()) {

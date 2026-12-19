@@ -14,6 +14,8 @@ On Linux, `--with-deps` installs dependencies through the system package manager
 
 Ordinary scenarios begin with no registered Workspace or Session and a durable marker recording a removed default Workspace, so explicit folder-selection scenarios retain control of their cwd. `launchWebScaffold({ firstUse: true })` leaves initialization eligible for startup scenarios.
 
+The fi for Chrome tests load the unpacked extension in fresh Chromium profiles without a provider or Desktop pairing. The [side panel tests](fi-tabs.e2e.ts) use local pages and simulated Desktop replies to check pairing, keyboard focus in the model picker during chat updates, reading position, copying and page actions. The [draft tests](fi-tabs-draft.e2e.ts) check destinations and model choices across chat switches and reconnects. The [page capture test](fi-tabs-page.e2e.ts) checks that hidden sections do not crowd out visible text and controls and that changing a referenced label invalidates a pending action.
+
 ## Completion observations
 
 State-sensitive cases use Workspace, admission, attachment, and model-stream barriers to separate visible intermediate states from completed operations. Model-picker persistence assertions wait for the saved default, independently of menu closure. Details close waits for frame transitions; archive verification assigns an explicit title to the seeded Session and follows that identity across reload. See the [CI fixture synchronization decision](../../../.agents/notes/implemented/testing/2026-09-08-ci-completion-observations.md).

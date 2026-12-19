@@ -336,7 +336,7 @@ describe('callAntigravityGeminiNative', () => {
     const chat = await pendingChat
     vi.useRealTimers()
     expect(chat.headers.has('retry-after')).toBe(false)
-    expect(await chat.text()).toBe('{"error":{"message":"Antigravity upstream answered 429","type":"upstream_error"}}')
+    expect(await chat.text()).toBe('{"error":{"message":"Antigravity rejected the request (429). Google supplied no quota reset or retry time.","type":"upstream_error"}}')
     expect(fetchSpy.mock.calls.every(([, init]) => (init as RequestInit).redirect === 'error')).toBe(true)
     expect(nativeCancelled).toHaveBeenCalledOnce()
     expect(chatCancelled).toHaveBeenCalledOnce()
@@ -687,7 +687,7 @@ describe('failure retry hints', () => {
     expect(response.status).toBe(429)
     expect(response.headers.get('retry-after')).toBe('53')
     const text = await response.text()
-    expect(text).toBe('{"error":{"message":"Antigravity upstream answered 429","type":"upstream_error"}}')
+    expect(text).toBe('{"error":{"message":"Antigravity rate limit reached (429). Try again in 53 seconds.","type":"upstream_error"}}')
   })
 
   it('hands it to native callers beside the request id, and through image calls', async () => {

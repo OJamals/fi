@@ -174,7 +174,7 @@ it.each([
   expect(Request.safeParse({ method: 'mouseMove', params }).success).toBe(false)
 })
 
-it('rejects the retired hover operation name', () => {
+it('keeps the tool alias hover out of native requests', () => {
   expect(Request.safeParse({ method: 'hover', params: { appHandle: 'app', snapshotId: 'snapshot', elementId: '0' } }).success).toBe(false)
 })
 
@@ -356,5 +356,19 @@ it.each([true, false])('admits showDiff=%s and rejects non-boolean values', (sho
   expect(Request.parse({ method: 'getState', params })).toEqual({ method: 'getState', params })
   for (const invalid of ['true', 1, null]) {
     expect(Request.safeParse({ method: 'getState', params: { ...params, showDiff: invalid } }).success).toBe(false)
+  }
+})
+
+it('maps named wheel directions and admits single-axis deltas without mixing coordinate modes', () => {
+  const target = { appHandle: 'app', windowId: '7' }
+  const scroll = (params: Record<string, unknown>) => Request.parse({ method: 'scroll', params: { ...target, ...params } }).params
+  expect(scroll({ direction: 'up' })).toEqual({ ...target, relative: true, x: 500, y: 500, deltaLinesX: 0, deltaLinesY: 1 })
+  expect(scroll({ direction: 'down', lines: 10 })).toMatchObject({ deltaLinesX: 0, deltaLinesY: -10 })
+  expect(scroll({ direction: 'left', lines: 3 })).toMatchObject({ deltaLinesX: 3, deltaLinesY: 0 })
+  expect(scroll({ direction: 'right', lines: 3 })).toMatchObject({ deltaLinesX: -3, deltaLinesY: 0 })
+  expect(scroll({ x: 2, y: 3, deltaLinesY: 4 })).toEqual({ ...target, x: 2, y: 3, deltaLinesX: 0, deltaLinesY: 4 })
+  for (const params of [{ deltaLinesY: -3000 }, { deltaLinesY: 0 }, { direction: 'up', deltaLinesX: 1 },
+    { direction: 'up', lines: 11 }, { direction: 'down', lines: 0 }, { direction: 'up', relative: true, x: 600 }]) {
+    expect(() => scroll(params)).toThrow()
   }
 })

@@ -25,7 +25,7 @@ kind: "package-reference"
 
 `deviceName` 标识公钥授权请求。`authTimeoutMs`、`pollIntervalMs` 和 `requestTimeoutMs` 限制授权及轮询；取消或失败保留原有凭证。移除登录会删除 FI 本地凭证。要远程撤销，请在 Ollama 账户中撤销相应设备。私钥不会进入浏览器状态或推理请求体。
 
-请求使用 Ollama 的 SSH 公钥编码和 Node 的 Ed25519 实现，对方法及带时间戳的请求 URI 签名。仅允许固定 HTTPS 云端账户、目录、模型信息及聊天补全端点，拒绝重定向。发现功能读取 `/api/tags`；准备请求时读取 `/api/show` 中的上下文容量和工具支持。仅在元数据缺少容量时使用 `defaultContextWindow`。`defaultMaxTokens` 限制输出，`streamIdleTimeoutMs` 限制停滞流。准备好的调用保留同一代凭证和配置。
+请求使用 Ollama 的 SSH 公钥编码和 Node 的 Ed25519 实现，对方法及带时间戳的请求 URI 签名。仅允许固定 HTTPS 云端账户、目录、模型信息及聊天补全端点，拒绝重定向。发现功能读取 `/api/tags`。每次请求通过 `/api/show` 检查上下文容量、工具支持和 `vision` 能力。若模型详情缺少能力列表且目录没有 `vision`，fi 会用合成图片检查。通过检查或声明 `vision` 的模型从持久附件存储接收用户和工具提供的图像。仅在元数据缺少容量时使用 `defaultContextWindow`。`defaultMaxTokens` 限制输出，`streamIdleTimeoutMs` 限制停滞流。准备好的调用保留同一代凭证和配置。
 
 <a id="protocol-sources"></a>
 ## 协议来源
@@ -54,7 +54,7 @@ kind: "package-reference"
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-- 仅提供文本输入。不开放图像输入、原生搜索、推理强度覆盖或停止序列覆盖。云端可用性和订阅限制由 Ollama 决定；登录或目录发现成功不保证模型访问。本地删除凭证不会远程撤销设备。真实授权和推理需要 Ollama 账户。
+- 不开放原生搜索、推理强度覆盖或停止序列覆盖。云端可用性和订阅限制由 Ollama 决定；登录或目录发现成功不保证模型访问。本地删除凭证不会远程撤销设备。真实授权和推理需要 Ollama 账户。
 
 **运行时不变量：** 不发布 companion。凭证存储拥有修改操作；准备好的调用捕获不可变身份和模型元数据，没有独立的注册镜像。
 

@@ -106,6 +106,10 @@ export type PromptContentPart =
 export interface ChatOptions {
   /** Literal instructions appended to the assembled prompt. */
   readonly instructions?: string
+  /** Preferred response format requested through the prompt. */
+  readonly outputFormat?: 'text' | 'markdown' | 'json' | 'csv'
+  /** Requested level of detail in the answer. */
+  readonly detail?: 'concise' | 'detailed'
   /** Sampling temperature for providers that support it. */
   readonly temperature?: number
   /** Upper bound on generated tokens per request. */
@@ -355,7 +359,7 @@ export interface SessionRewindPreview {
   readonly paths: readonly string[]
 }
 
-/** Resubmit a durable human input with an optional review of Git changes. */
+/** Resubmit a durable human input using the source chat’s current model, optionally restoring reviewed Git changes. */
 export interface SessionRevision {
   readonly messageSeq: number
   /** Original or edited message text. Attachments come from the source log. */

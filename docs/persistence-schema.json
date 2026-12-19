@@ -10612,7 +10612,7 @@
       "kind": "event",
       "event": "model/options",
       "surface": false,
-      "digest": "4f675bba88f7bdfd4efd9b850e44124d4a04c051ee3119c0418960e929222d7a",
+      "digest": "cc1fa3f2b992bc5afc974bd8886a86d77b45f96b8ecbd145b661152dcbca5d58",
       "schema": {
         "root": 0,
         "nodes": [
@@ -10626,22 +10626,22 @@
               },
               {
                 "name": "ignorable",
-                "type": 4,
+                "type": 12,
                 "optional": true
               },
               {
                 "name": "seq",
-                "type": 3,
+                "type": 6,
                 "optional": false
               },
               {
                 "name": "time",
-                "type": 3,
+                "type": 6,
                 "optional": false
               },
               {
                 "name": "type",
-                "type": 5,
+                "type": 13,
                 "optional": false
               }
             ],
@@ -10651,22 +10651,47 @@
             "kind": "object",
             "properties": [
               {
-                "name": "instructions",
+                "name": "detail",
                 "type": 2,
                 "optional": true
               },
               {
+                "name": "instructions",
+                "type": 5,
+                "optional": true
+              },
+              {
                 "name": "maxTokens",
-                "type": 3,
+                "type": 6,
+                "optional": true
+              },
+              {
+                "name": "outputFormat",
+                "type": 7,
                 "optional": true
               },
               {
                 "name": "temperature",
-                "type": 3,
+                "type": 6,
                 "optional": true
               }
             ],
             "indices": []
+          },
+          {
+            "kind": "union",
+            "types": [
+              3,
+              4
+            ]
+          },
+          {
+            "kind": "literal",
+            "value": "concise"
+          },
+          {
+            "kind": "literal",
+            "value": "detailed"
           },
           {
             "kind": "primitive",
@@ -10675,6 +10700,31 @@
           {
             "kind": "primitive",
             "type": "number"
+          },
+          {
+            "kind": "union",
+            "types": [
+              8,
+              9,
+              10,
+              11
+            ]
+          },
+          {
+            "kind": "literal",
+            "value": "csv"
+          },
+          {
+            "kind": "literal",
+            "value": "text"
+          },
+          {
+            "kind": "literal",
+            "value": "json"
+          },
+          {
+            "kind": "literal",
+            "value": "markdown"
           },
           {
             "kind": "literal",
@@ -22329,6 +22379,11 @@
       "sources": []
     },
     {
+      "digest": "1d71d852c1da828a75a5fc1915e83b6ca7a7f067eaab98ab7107bdd15f16485d",
+      "names": [],
+      "sources": []
+    },
+    {
       "digest": "1d76406cbb2ddadb0dbbb51e9d8bc6cf678fed455cf8eb512f36f7c86d37a62f",
       "names": [],
       "sources": [
@@ -22463,6 +22518,11 @@
       "sources": []
     },
     {
+      "digest": "23e95d0b0fc5601d8918274d891eddfb5ab6afb2b1587312d13a9692d4042286",
+      "names": [],
+      "sources": []
+    },
+    {
       "digest": "24b10f7cdae64928f89c49afc2eca0af9eb4a2f135e16f3416e6b8461fef1748",
       "names": [],
       "sources": []
@@ -22563,6 +22623,15 @@
       "digest": "2aed07493b1c65b6d00de5586da1e743cf501684b9ad43a1765fb4007d4ea456",
       "names": [],
       "sources": []
+    },
+    {
+      "digest": "2bcf949c351ee04f7257c9acc05e3e6e5efaf1c498582d7080118cfcfcb102ec",
+      "names": [
+        "packages/api/session-controller/src/types.ts#ChatOptions"
+      ],
+      "sources": [
+        "packages/api/session-controller/src/types.ts:106"
+      ]
     },
     {
       "digest": "2c4c21f19f426a58f2dac914e34313aa43f8408972de857a486d1f086d5adb6c",
@@ -22807,7 +22876,7 @@
         "packages/core/tools/src/index.ts#ToolRestriction"
       ],
       "sources": [
-        "packages/core/tools/src/index.ts:705"
+        "packages/core/tools/src/index.ts:707"
       ]
     },
     {
@@ -22910,6 +22979,11 @@
       "sources": [
         "packages/interaction/user-approval/src/types.ts:44"
       ]
+    },
+    {
+      "digest": "472c32c7b4be2a46925021ce96408e853ba4531cc189577b65f0e4930253668e",
+      "names": [],
+      "sources": []
     },
     {
       "digest": "477614bca595a9e7adb5a1870be446b9a8684f3ba8950259d6289f2d3b74f028",
@@ -23036,7 +23110,7 @@
         "packages/workflow/workflow/src/types.ts#WorkflowRunId"
       ],
       "sources": [
-        "packages/api/session-controller/src/types.ts:449",
+        "packages/api/session-controller/src/types.ts:453",
         "packages/attachment/attachment/src/brand.ts:6",
         "packages/compaction/compaction/src/brand.ts:4",
         "packages/core/session/src/types.ts:20",
@@ -23097,11 +23171,6 @@
     },
     {
       "digest": "4f507598cf476214aa7646ce7841a7064a9dcb05d0a1eaaefaf79c2b738f160f",
-      "names": [],
-      "sources": []
-    },
-    {
-      "digest": "4f675bba88f7bdfd4efd9b850e44124d4a04c051ee3119c0418960e929222d7a",
       "names": [],
       "sources": []
     },
@@ -23385,6 +23454,11 @@
       "sources": []
     },
     {
+      "digest": "62a6ee3797bdc653e8194a5fffec842c64ff0c8cf83b2d3e26478b193455db24",
+      "names": [],
+      "sources": []
+    },
+    {
       "digest": "62e6a429ff3f390a46ac39fb468692032f42936ca0db19b53454184189401379",
       "names": [],
       "sources": []
@@ -23484,7 +23558,7 @@
       "digest": "6a4f72e2e179e17b922f2a9392c0e1c8f8c707f32494372454850a3eb184a6e7",
       "names": [],
       "sources": [
-        "packages/api/session-controller/src/types.ts:454"
+        "packages/api/session-controller/src/types.ts:458"
       ]
     },
     {
@@ -23729,6 +23803,11 @@
       ]
     },
     {
+      "digest": "7dbd32b3cc7f3de2857ce678b5cec2086579fb202ca91042eb32de4cc79f8759",
+      "names": [],
+      "sources": []
+    },
+    {
       "digest": "7df62978a2b7de8540e714152297743e0a622209a46a5ac9513fc0fad73ca23b",
       "names": [],
       "sources": []
@@ -23934,16 +24013,12 @@
       "sources": []
     },
     {
-      "digest": "8a5308bb017d409284320b5e772d222e641b52ba4ef6285a167b03cec4aa87bc",
-      "names": [
-        "packages/api/session-controller/src/types.ts#ChatOptions"
-      ],
-      "sources": [
-        "packages/api/session-controller/src/types.ts:106"
-      ]
+      "digest": "8a6e1ec9e8db346b0e02f027db73c07a94f067a26d40c1aef1abd09c47ce7ba0",
+      "names": [],
+      "sources": []
     },
     {
-      "digest": "8a6e1ec9e8db346b0e02f027db73c07a94f067a26d40c1aef1abd09c47ce7ba0",
+      "digest": "8a8fe125576dcdfa3cd1503250005e3326f98c566f81cc54aaba52a9f53fa9c6",
       "names": [],
       "sources": []
     },
@@ -24590,6 +24665,11 @@
       "sources": []
     },
     {
+      "digest": "b4f7275ccf53d7bd64bc8a90c0d2fb4184276727410523e00da5b40ffaf4fe67",
+      "names": [],
+      "sources": []
+    },
+    {
       "digest": "b5086d249e8502e9ead1d39156bb8d559bde7951cac0f14ce150345b4e42a2bf",
       "names": [],
       "sources": []
@@ -24896,6 +24976,11 @@
     },
     {
       "digest": "cbca49bde16b656d5b8fbe4a8a507769f7b594c6287782b809c03814941bc5e3",
+      "names": [],
+      "sources": []
+    },
+    {
+      "digest": "cc1fa3f2b992bc5afc974bd8886a86d77b45f96b8ecbd145b661152dcbca5d58",
       "names": [],
       "sources": []
     },
@@ -25295,7 +25380,7 @@
         "packages/api/session-controller/src/types.ts#ModelSelection"
       ],
       "sources": [
-        "packages/api/session-controller/src/types.ts:122"
+        "packages/api/session-controller/src/types.ts:126"
       ]
     },
     {

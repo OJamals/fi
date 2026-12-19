@@ -23,12 +23,15 @@ struct AXTreeReadOptions: Equatable {
     let maxDepth: Int
     let includeMenus: Bool
     let details: Bool
+    let viewport: Bool
 
     init(_ params: RequestParameters) throws {
         maxElements = try params.integer("maxElements", in: NativeProtocol.elementRange)
         maxDepth = try params.integer("maxDepth", in: NativeProtocol.depthRange)
         includeMenus = try params.optionalBoolean("includeMenus") ?? false
         details = try params.optionalBoolean("details") ?? false
+        viewport = try params.optionalBoolean("viewport") ?? false
+        if viewport && !params.contains("windowId") { throw RequestParameters.invalid("A viewport read requires windowId") }
     }
 }
 
@@ -48,12 +51,52 @@ struct AXTreeBaseline {
             if let text = line.selectedText, !text.isEmpty { return "\nSelected text: " + String(reflecting: text) }
             return "\nThe focused UI element is \(line.id) \(line.body)"
         }
-        projection.tree += focusSummary(lines)
-        guard !projection.truncated, !projection.hasUnreadableElements else { return nil }
-        guard let previous, options == previous.options, projection.frame == previous.frame else {
+        let complete = !projection.truncated && !projection.hasUnreadableElements
+        guard complete, let previous, options == previous.options, projection.frame == previous.frame else {
+            projection.tree += focusSummary(lines)
+            guard complete else { return nil }
             return AXTreeBaseline(frame: projection.frame, options: options, lines: lines)
         }
 
+        let unchangedStructure = try lines.count == previous.lines.count && lines.elementsEqual(previous.lines) { current, prior in
+            try checkCancellation()
+            return current.element == prior.element && current.parent == prior.parent
+        }
+        let changes: [String], deleted: [Int]
+        if unchangedStructure {
+            // A text or focus edit needs no sibling matching. IDs can still be sparse after an earlier removal.
+            var edits: [String] = []
+            var needsRemap = false
+            for i in lines.indices {
+                try checkCancellation()
+                let before = previous.lines[i]
+                if lines[i].id != before.id {
+                    lines[i].id = before.id
+                    needsRemap = true
+                }
+                if !before.body.utf8.elementsEqual(lines[i].body.utf8) { edits.append("~" + lines[i].rendered) }
+            }
+            if needsRemap { remapActions(&projection, lines: lines) }
+            changes = edits
+            deleted = []
+        } else {
+            (changes, deleted) = try structuralChanges(previous: previous, lines: &lines, checkCancellation: checkCancellation)
+            remapActions(&projection, lines: lines)
+        }
+        let target = windowTitle.map { " for Window: " + String(reflecting: $0) } ?? ""
+        var delta = "There has been no change in the accessibility tree" + target + "."
+        if !deleted.isEmpty || !changes.isEmpty {
+            var output = ["The following is a diff from the previous accessibility tree" + target + "."]
+            output += changes
+            if !deleted.isEmpty { output.append("Removed element IDs: " + ranges(deleted)) }
+            delta = output.joined(separator: "\n")
+        }
+        projection.tree = delta + focusSummary(lines)
+        return AXTreeBaseline(frame: projection.frame, options: options, lines: lines)
+    }
+
+    private static func structuralChanges(previous: AXTreeBaseline, lines: inout [AXTreeLine],
+                                          checkCancellation: () throws -> Void) throws -> ([String], [Int]) {
         let old = Dictionary(uniqueKeysWithValues: previous.lines.map { ($0.element, $0) })
         let retained = try matches(before: previous.lines, after: lines, checkCancellation: checkCancellation)
         var changes: [String] = []
@@ -97,15 +140,10 @@ struct AXTreeBaseline {
             }
         }
         let deleted = previous.lines.compactMap { ids[$0.element] == nil ? $0.id : nil }.sorted()
-        let target = windowTitle.map { " for Window: " + String(reflecting: $0) } ?? ""
-        var delta = "There has been no change in the accessibility tree" + target + "."
-        if !deleted.isEmpty || !changes.isEmpty {
-            var output = ["The following is a diff from the previous accessibility tree" + target + "."]
-            output += changes
-            if !deleted.isEmpty { output.append("Removed element IDs: " + ranges(deleted)) }
-            delta = output.joined(separator: "\n")
-        }
+        return (changes, deleted)
+    }
 
+    private static func remapActions(_ projection: inout AXProjection, lines: [AXTreeLine]) {
         // Full observations number rows densely. Publish only the remapped IDs for actionable rows.
         var actions: [Int: AXUIElement] = [:]
         var actionIndex = 0
@@ -117,8 +155,6 @@ struct AXTreeBaseline {
             actionIndex += 1
         }
         projection.indexed = actions
-        projection.tree = delta + focusSummary(lines)
-        return AXTreeBaseline(frame: projection.frame, options: options, lines: lines)
     }
 
     /// Retain an ordered subsequence of each parent's children. Other surviving children need an explicit move.

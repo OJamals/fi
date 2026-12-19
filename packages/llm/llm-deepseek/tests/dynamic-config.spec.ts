@@ -227,7 +227,9 @@ describe('request-level dynamic configuration', () => {
       { kind: 'sse', events: textEvents },
       { kind: 'sse', events: textEvents },
     ])
-    const { ctx } = await boot(dir, { baseURL: server.url })
+    const { ctx } = await boot(dir, {
+      baseURL: server.url, models: [{ id: 'deepseek-flash', inputModalities: ['text', 'image'] }],
+    })
     await ctx.plugin(MappedFileSystem)
     const messages = [createUserMessage({
       content: [
@@ -300,7 +302,7 @@ describe('request-level dynamic configuration', () => {
     await expect(ctx.llm.listModels('deepseek-official')).rejects.toThrow('duplicate')
     await configurations.get(ctx)!.update({ models: [{ id: 'recovered' }] })
     await expect(ctx.llm.listModels('deepseek-official')).resolves.toEqual([
-      { provider: 'deepseek-official', id: 'recovered', name: 'recovered', inputModalities: ['text'] },
+      { provider: 'deepseek-official', id: 'recovered', name: 'recovered' },
     ])
   })
 

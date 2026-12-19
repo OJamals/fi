@@ -957,6 +957,15 @@ The abstract `llm` service: an adapter registry plus a streaming model-call API,
 
 ```ts cordis-catalog
 /**
+ * Check the current account before accepting an image. Undeclared routes receive a synthetic challenge on cache miss.
+ * @param provider - registered route.
+ * @param model - exact model id.
+ * @param signal - caller cancellation.
+ * @returns true for image support, false for refusal or undefined if the check was inconclusive.
+ */
+async resolveImageInput(provider: string, model: string, signal?: AbortSignal): Promise<boolean | undefined>
+
+/**
  * Register an adapter for the given provider routes. Throws `LlmError` with code
  * `DUPLICATE_ADAPTER` if any provider already has an adapter (all-or-nothing).
  * Disposed with the fiber.
@@ -1100,8 +1109,8 @@ async prepareCall( config: LlmCallConfig, signal?: AbortSignal, configure?: Conf
  * and the target provider. Final adapter selection remains fixed through
  * asynchronous exact-model resolution and dispatch. Adapter selection,
  * dispatch, and iteration failures become terminal `error` or `aborted`
- * finish chunks; middleware, nested-call, cleanup, and consumer failures
- * remain thrown.
+ * finish chunks. HTML error pages become API configuration guidance.
+ * Middleware, nested-call, cleanup, and consumer failures remain thrown.
  * @param options - the full request; `options.provider` selects the adapter.
  * @returns the chunk stream, possibly wrapped by `llm/stream` listeners.
  */

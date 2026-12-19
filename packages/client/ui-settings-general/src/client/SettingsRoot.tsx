@@ -1,6 +1,6 @@
 /**
  * Settings shell root: the sidebar-foot trigger row plus the centered modal
- * panel (figma 2552:26025, 760x500) with the section nav rail. The shell is
+ * panel with section navigation. The shell is
  * a pure composition face — slot-owned text (trigger label, panel title,
  * close label, sections) arrives from registrants through slots; accessible
  * names resolve from localized content (trigger: shell locale; dialog:
@@ -16,7 +16,7 @@ import clsx from 'clsx'
 import {
   ConnectionIndicator, Tooltip, useModalLayer,
   IconAgentPresetOutlineMedium, IconArchiveOutlineMedium, IconCloseOutlineRegular, IconDataOutlineMedium,
-  IconPersonalizationOutlineMedium, IconSettingsOutlineMedium, IconUserOutlineMedium,
+  IconBranchOutlineMedium, IconLinkOutlineMedium, IconPluginPinwheelOutlineMedium, IconSettingsOutlineMedium, IconUserOutlineMedium,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ConnectionIndicatorState } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { SettingsRootComponentProps, SettingsSectionRow } from './shell-contract.ts'
@@ -33,7 +33,9 @@ function navIcon(id: string) {
   if (id === 'account') return <IconUserOutlineMedium className={css.navIcon} size={16} />
   if (id === 'models') return <IconDataOutlineMedium className={css.navIcon} size={16} />
   if (id === 'agent-presets') return <IconAgentPresetOutlineMedium className={css.navIcon} size={16} />
-  if (id === 'plugins') return <IconPersonalizationOutlineMedium className={css.navIcon} size={16} />
+  if (id === 'plugins') return <IconPluginPinwheelOutlineMedium className={css.navIcon} size={16} />
+  if (id === 'hooks') return <IconBranchOutlineMedium className={css.navIcon} size={16} />
+  if (id === 'mcp') return <IconLinkOutlineMedium className={css.navIcon} size={16} />
   if (id === 'archived-sessions') return <IconArchiveOutlineMedium className={css.navIcon} size={16} />
   return <IconSettingsOutlineMedium className={css.navIcon} size={16} />
 }
@@ -57,6 +59,20 @@ function SettingsPanel({ rows, renderSlot, activeId, onSelect, onClose }: PanelP
   const active = rows.find(r => r.id === activeId)?.id ?? rows[0]?.id
   const titleId = useId()
 
+  const current = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    const revealCurrent = (): void => {
+      const button = current.current
+      const list = button?.parentElement
+      if (list && (list.scrollWidth > list.clientWidth || list.scrollHeight > list.clientHeight)) {
+        button.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      }
+    }
+    revealCurrent()
+    window.addEventListener('resize', revealCurrent)
+    return () => { window.removeEventListener('resize', revealCurrent) }
+  }, [active, rows])
+
   const panel = useRef<HTMLDivElement>(null)
   useModalLayer(panel, true, onClose)
 
@@ -68,13 +84,14 @@ function SettingsPanel({ rows, renderSlot, activeId, onSelect, onClose }: PanelP
     <div className={css.overlay} role="presentation">
       <div className={css.mask} aria-hidden="true" onClick={onClose} />
       <div ref={panel} tabIndex={-1} data-shortcut-modal="settings" className={css.panel} role="dialog" aria-modal="true" aria-labelledby={titleId}>
-        <nav className={css.nav}>
+        <nav className={css.nav} aria-labelledby={titleId}>
           <div className={css.navTitle} id={titleId} tabIndex={-1}
             data-modal-autofocus={active === undefined ? '' : undefined}>{renderSlot('settings.header', {})}</div>
           <div className={css.navList}>
             {rows.map(row => (
               <button
                 key={row.id}
+                ref={row.id === active ? current : undefined}
                 type="button"
                 className={clsx(css.navCell, row.id === active && css.active)}
                 aria-current={row.id === active ? 'true' : undefined}

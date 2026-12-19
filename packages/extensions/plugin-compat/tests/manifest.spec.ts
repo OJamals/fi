@@ -133,6 +133,21 @@ describe('local plugin manifest compatibility scanner', () => {
     expect(isPluginUnchanged(result)).toBe(true)
   })
 
+  it('merges Claude hook files once and keeps same-event commands independently selectable', () => {
+    const root = fixture('claude', { name: 'multi', hooks: ['./extra.json', './extra.json'] }, {
+      'extra.json': JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ command: 'echo extra' }] }] } }),
+      'hooks/hooks.json': JSON.stringify({ hooks: { SessionStart: [
+        { hooks: [{ command: 'echo standard' }] },
+        { matcher: '[', hooks: [{ command: 'echo skipped' }] },
+      ] } }),
+    })
+    const result = inspectLocalPlugin(root)
+    expect(result.valid).toBe(true)
+    expect(result.hooks.map(row => row.command)).toEqual(['echo extra', 'echo standard'])
+    expect(new Set(result.hooks.map(row => row.id)).size).toBe(2)
+    expect(result.diagnostics.map(row => row.code)).toContain('invalid-hook-matcher')
+  })
+
   it('scans Codex wrappers and reports known unsupported events/types and async hooks', () => {
     const root = fixture('codex', { name: 'codex-plugin', skills: './skills', hooks: './hooks.json' }, {
       'skills/review/SKILL.md': '---\nname: review\ndescription: Review code\n---\nReview.\n',

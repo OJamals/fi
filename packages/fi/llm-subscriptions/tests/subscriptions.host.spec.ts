@@ -56,14 +56,14 @@ function script(handler: (request: Request) => Response | Promise<Response>) {
 const models = { free: [{ id: 'cline-free/test' }], clinePass: [{ id: 'cline-pass/test' }] }
 it('resolves subscription picker metadata without repeating authenticated catalog requests', async () => {
   const grant = vi.fn(() => Promise.resolve(seed))
-  script(() => Response.json(models))
+  script(request => request.url.endsWith('/models') ? Response.json({ data: [] }) : Response.json(models))
   const adapter = new SubscriptionAdapter(() => options, grant, () => undefined)
   onTestFinished(() => adapter.dispose())
   const listed = await adapter.listModels('cline')
   expect(await Promise.all(listed.map(model => adapter.resolveModel('cline', model.id))))
-    .toEqual(listed.map(model => ({ ...model, context: { contextWindow: 32768 } })))
+    .toEqual(listed.map(({ provider, id, name }) => ({ provider, id, name, context: { contextWindow: 32768 } })))
   expect(grant).toHaveBeenCalledTimes(1)
-  expect(fetch).toHaveBeenCalledTimes(1)
+  expect(fetch).toHaveBeenCalledTimes(2)
 })
 it('lists all Kiro catalog pages using the same account and profile', async () => {
   const paths: string[] = []
@@ -225,6 +225,7 @@ it.each([
 ])('streams $model with truthful identity, output budget, and optional task tracking', async ({ model, sessionId, maxTokens }) => {
   script(async (request) => {
     if (request.url.endsWith('recommended-models')) return Response.json(models)
+    if (request.url.endsWith('/models')) return Response.json({ data: [] })
     expect(request.url).toBe('https://api.cline.bot/api/v1/chat/completions')
     expect(request.headers.get('x-client-type')).toBe('fi')
     expect(request.headers.get('x-client-version')).toBe(APP_IDENTITY.version)

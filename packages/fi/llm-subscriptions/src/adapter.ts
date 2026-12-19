@@ -1,7 +1,7 @@
 /** Subscription Cloud text, image, and tool streaming through maintained OpenAI conversion. */
 import type { Model, ModelThinkingLevel } from '@earendil-works/pi-ai'
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy'
-import { contentHasImage, IMAGE_OFFLOAD_REQUIRED_CODE, LlmAdapter, LlmError, ReasoningEffortId, requiredImageOffload } from '@deepseek-ai/dsh-llm'
+import { contentHasImage, imageProbeScope, IMAGE_OFFLOAD_REQUIRED_CODE, LlmAdapter, LlmError, ReasoningEffortId, requiredImageOffload } from '@deepseek-ai/dsh-llm'
 import type {
   GenerateOptions,
   ImageAttachmentAccessResolver,
@@ -22,12 +22,13 @@ import { checkRequestImages, omitUnsupportedImages, requestImageBudget, requestI
 import { labels } from './authorization.ts'
 import { CursorTurns } from './native/cursor-turns.ts'
 import { callKiro, kiroThinks } from './native/kiro-api.ts'
-import { clineHeaders, providerIds, withTimeoutSignal } from './protocol.ts'
+import { clineHeaders, providerIds } from './protocol.ts'
 import type { SubscriptionGrant, SubscriptionId, SubscriptionOptions } from './protocol.ts'
 
 interface PreparedSubscription {
   config: SubscriptionOptions
   grant: SubscriptionGrant
+  info: LlmResolvedModelInfo
   model: Model<'openai-completions'>
 }
 
@@ -70,9 +71,10 @@ function reasoningFor(provider: string, id: string): LlmModelReasoningInfo | und
   }
 }
 
-/** Offer image input unless the catalog states the model refuses it; an unstated capability stays allowed, as upstream. */
-function modalities(vision: boolean | undefined): ModelModality[] {
-  return vision === false ? ['text'] : ['text', 'image']
+/** Preserve the distinction between text-only and missing input metadata. */
+function modalities(vision: boolean | undefined): ModelModality[] | undefined {
+  if (vision === undefined) return undefined
+  return vision ? ['text', 'image'] : ['text']
 }
 
 function resolved(provider: string, id: string, contextWindow: number, input: readonly ModelModality[] | undefined): LlmResolvedModelInfo {
@@ -85,10 +87,6 @@ function resolved(provider: string, id: string, contextWindow: number, input: re
     context: { contextWindow },
     ...(reasoning === undefined ? {} : { reasoning }),
   }
-}
-
-function info(model: Model<'openai-completions'>): LlmResolvedModelInfo {
-  return resolved(model.provider, model.id, model.contextWindow, model.input)
 }
 
 /** Native account-signed adapter; every prepared request captures its own device identity. */
@@ -133,12 +131,14 @@ export class SubscriptionAdapter extends LlmAdapter {
    * @param provider - FI route identity.
    * @returns models with their accepted input; signed-out accounts expose no models.
    */
-  async discoverModels(provider: string): Promise<readonly (LlmModelInfo & { inputModalities: readonly ModelModality[] })[]> {
+  async discoverModels(provider: string): Promise<readonly LlmModelInfo[]> {
     const config = this.options()
     const grant = await this.grant(this.id(provider))
     if (grant === undefined) return []
-    return (await catalogModels(grant, config)).map(model =>
-      ({ provider, id: model.id, name: model.id, inputModalities: modalities(model.vision) }))
+    return (await catalogModels(grant, config)).map((model) => {
+      const inputModalities = modalities(model.vision)
+      return { provider, id: model.id, name: model.id, ...inputModalities && { inputModalities } }
+    })
   }
 
   private id(provider: string): SubscriptionId {
@@ -155,23 +155,26 @@ export class SubscriptionAdapter extends LlmAdapter {
     const entry = (await catalogModels(grant, config, signal)).find(model => model.id === id)
     if (entry === undefined)
       throw new LlmError('Model is not advertised by this subscription', 'MODEL_NOT_FOUND')
+    const input = modalities(entry.vision)
     const reasoning = reasoningFor(provider, id) !== undefined
     return {
       config,
       grant,
+      info: resolved(provider, id, config.defaultContextWindow, input),
       model: {
         provider,
         id,
         name: id,
         api: 'openai-completions',
         baseUrl: 'https://subscription.invalid/v1',
-        input: modalities(entry.vision),
+        input: input ?? ['text'],
         reasoning,
         // pi-ai offers xhigh and max only to models that map them.
         ...(reasoning ? { thinkingLevelMap: { xhigh: 'xhigh', max: 'max' } } : {}),
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
         contextWindow: config.defaultContextWindow,
-        maxTokens: config.defaultMaxTokens,
+        // pi-ai requires a model capacity even when the subscription only advertises an id.
+        maxTokens: config.defaultMaxTokens ?? config.defaultContextWindow,
         compat: {
           supportsStore: false,
           supportsDeveloperRole: false,
@@ -185,17 +188,25 @@ export class SubscriptionAdapter extends LlmAdapter {
 
   override resolveModel(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo> {
     signal?.throwIfAborted()
-    const id = this.id(provider)
-    // Copilot and Kiro image support is per catalog entry, so this catalog-free lookup leaves it unknown.
-    const input = id === 'cline' ? modalities(false) : id === 'cursor' ? modalities(true) : undefined
-    return Promise.resolve(resolved(provider, model, this.options().defaultContextWindow, input))
+    this.id(provider)
+    // Account-specific input formats are available when preparing the request.
+    return Promise.resolve(resolved(provider, model, this.options().defaultContextWindow, undefined))
   }
 
   // The standard adapter entry points share one account-frozen preparation path.
   /* jscpd:ignore-start */
   override async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall> {
     const prepared = await this.prepare(provider, model, signal)
-    return { model: info(prepared.model), stream: options => this.streamPrepared(prepared, options) }
+    return {
+      model: prepared.info,
+      stream: options => this.streamPrepared(prepared, options),
+      ...prepared.info.inputModalities === undefined ? {
+        imageProbeScope: imageProbeScope(provider, prepared.grant.accessToken),
+        streamWithImages: (options: GenerateOptions) => this.streamPrepared({
+          ...prepared, model: { ...prepared.model, input: ['text', 'image'] },
+        }, options),
+      } : {},
+    }
   }
 
   override async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
@@ -212,6 +223,8 @@ export class SubscriptionAdapter extends LlmAdapter {
     if (options.stop !== undefined || (options.reasoningEffort !== undefined && (!model.reasoning || effort === undefined)))
       throw new LlmError('Subscription reasoning effort and stop overrides are not supported', 'UNSUPPORTED_OPTION')
     const containsImage = options.messages.some(message => contentHasImage(message.content))
+    if (containsImage && !model.input.includes('image') && prepared.info.inputModalities === undefined)
+      throw new LlmError('Subscription model image input could not be verified', 'UNSUPPORTED_CONTENT')
     if (containsImage && !model.input.includes('image'))
       throw new LlmError(`Subscription model "${model.id}" does not accept image input`, 'UNSUPPORTED_CONTENT')
     let imageRequest: { attachments: SubscriptionAttachments; resolveImageAccess: ImageAttachmentAccessResolver } | undefined
@@ -258,8 +271,11 @@ export class SubscriptionAdapter extends LlmAdapter {
       const { transport, lastResponse } = observeResponses(model.api, async (input, init) => {
         const request = new Request(input, init)
         const body = z.record(z.string(), z.unknown()).parse(await request.json())
-        // Cline's catalog omits capacity; the fallback context estimate must not reduce its output budget.
-        if (grant.provider === 'cline') body.max_tokens = options.maxTokens ?? config.defaultMaxTokens
+        // pi-ai can estimate just one token of room. Native encoders use the smaller of both fields.
+        const maxTokens = options.maxTokens ?? config.defaultMaxTokens
+        delete body.max_completion_tokens
+        if (maxTokens === undefined) delete body.max_tokens
+        else body.max_tokens = maxTokens
         if (grant.provider === 'cursor' || grant.provider === 'kiro') {
           // The OpenAI tool role has no error flag; the native requests carry it per result.
           const failed = new Set(options.messages.flatMap(message =>
@@ -269,19 +285,18 @@ export class SubscriptionAdapter extends LlmAdapter {
               ? { ...message, is_error: failed.has(String(message.tool_call_id)) } : message)
         }
         // Refuse images the upstream would reject with a readable 400; a thrown error would surface as a connection failure.
-        if (grant.provider !== 'cline') {
-          try {
-            checkRequestImages(grant.provider, body)
-          } catch (error) {
-            return Response.json({ error: {
-              type: 'invalid_request_error',
-              code: 'unsupported_media_for_provider',
-              /* v8 ignore next -- the image checks throw only Error instances. */
-              message: error instanceof Error ? error.message : String(error),
-            } }, { status: 400 })
-          }
+        try {
+          checkRequestImages(grant.provider, body)
+        } catch (error) {
+          return Response.json({ error: {
+            type: 'invalid_request_error',
+            code: 'unsupported_media_for_provider',
+            /* v8 ignore next -- the image checks throw only Error instances. */
+            message: error instanceof Error ? error.message : String(error),
+          } }, { status: 400 })
         }
-        const callSignal = withTimeoutSignal(config.streamIdleTimeoutMs, request.signal)
+        // The watchdog resets on progress. A fixed deadline here also aborts healthy long replies.
+        const callSignal = AbortSignal.any([request.signal, watchdog.signal])
         const context = {
           body,
           request: { body },

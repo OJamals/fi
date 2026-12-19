@@ -5,11 +5,24 @@
   - text: Model instructions
   - textbox "Model instructions":
     - /placeholder: For example, lead with the answer and list your assumptions.
+  - text: Output format
+  - combobox "Output format":
+    - option "e.g. Markdown" [selected]
+    - option "Plain text"
+    - option "Markdown"
+    - option "JSON"
+    - option "CSV"
+  - text: Response detail
+  - combobox "Response detail":
+    - option "e.g. Concise" [selected]
+    - option "Concise"
+    - option "Detailed"
   - text: Temperature
-  - spinbutton "Temperature"
+  - slider "Temperature": "0.7"
+  - spinbutton "Temperature value"
   - text: Max output tokens
   - spinbutton "Max output tokens"
-  - paragraph: Leave fields blank for defaults. Temperature ranges from 0 to 2. Some models limit or ignore it.
-  - button "Reset to defaults"
+  - paragraph: Format and detail are instructions, so exact formatting can vary. Blank fields stay unset. Some models ignore temperature.
+  - button "Clear settings"
   - button "Cancel"
   - button "Save"

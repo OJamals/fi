@@ -59,7 +59,7 @@ function decodeImage(block: Extract<AcpContentBlock, { type: 'image' }>): SaveIm
   return { data, mediaType }
 }
 
-/** Resolve the exact current route and require explicit image input support. */
+/** Resolve the exact current route and verify support before admitting an image. */
 async function assertImageRoute(ctx: Context, route: ModelSelection | undefined, signal: AbortSignal): Promise<void> {
   const provider = route?.provider
   const model = route?.model
@@ -67,13 +67,13 @@ async function assertImageRoute(ctx: Context, route: ModelSelection | undefined,
   if (provider === undefined || model === undefined || llm === undefined) {
     throw new AcpContentError('the current model route could not be resolved for image input', 'invalid')
   }
-  let info: Awaited<ReturnType<typeof llm.resolveModelInfo>>
+  let supported: boolean | undefined
   try {
-    info = await llm.resolveModelInfo(provider, model, signal)
+    supported = await llm.resolveImageInput(provider, model, signal)
   } catch (error: unknown) {
     throw new AcpContentError('the current model route could not be verified for image input', 'internal', { cause: error })
   }
-  if (info.inputModalities === undefined || !info.inputModalities.includes('image')) {
+  if (!supported) {
     throw new AcpContentError(`model "${model}" does not declare image input`, 'invalid')
   }
 }
@@ -96,8 +96,7 @@ export async function supportsAcpImagePrompts(
   if (attachments === undefined || llm === undefined || provider === undefined || model === undefined) return false
   if (!attachments.imageLimits.mediaTypes.some(mediaType => IMAGE_MEDIA_TYPES.includes(mediaType))) return false
   try {
-    const info = await llm.resolveModelInfo(provider, model)
-    return info.inputModalities?.includes('image') === true
+    return await llm.resolveImageInput(provider, model) === true
   } catch {
     return false
   }

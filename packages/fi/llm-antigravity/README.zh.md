@@ -44,6 +44,10 @@ Antigravity OAuth 适配器与 Cloud Code 传输，为 fi 提供 Antigravity 登
 
 每条路由的 profile 接受 `displayName` 与模型 id 数组 `models`。省略数组时显示完整目录；空数组在选择器中隐藏所有模型。模型发现始终返回完整目录，因此编辑器可以恢复排除的模型。这些显示设置不限制显式模型解析，也不更改订阅账户。
 
+适配器从账户目录中读取请求模型的 `supportsImages` 字段，使用别名请求时亦然。值为 `true` 时，[计算机使用](../../computer-use/cua/README.zh.md)等工具可以向模型提供图片。值为 `false` 时，模型只接受文本输入。如果该字段缺失或无效，fi 会先用合成图片检查路由，再决定是否启用截图。
+
+适配器使用 Cloud Code 目录中请求模型的 `maxTokens` 作为上下文窗口大小，使用别名请求时亦然。切换模型和压缩上下文时会共用模型选择器的目录缓存。如果目录未提供有效的限制值，上下文窗口大小将保持未知，fi 无法判断现有对话是否能放入该窗口。独立的 `maxOutputTokens` 字段限制回复长度。
+
 OAuth 流程使用一个 Google 已安装应用 OAuth 客户端、回环重定向到 `127.0.0.1:54545`，以及五个 scope（含 `cloud-platform` 与 `cclog`）。回调监听器只结束一次，返回代码与 state 或错误，并在完成、超时或取消时关闭。交换后通过 `loadCodeAssist` 发现 `cloudaicompanionProject`，它成为每个推理请求所命名的计费项目。
 
 ### OAuth 客户端配置
@@ -56,9 +60,9 @@ OAuth 流程使用一个 Google 已安装应用 OAuth 客户端、回环重定�
 
 订阅能力消费者从包根调用 `resolveAntigravityGrant(ctx, signal)`，使令牌刷新继续由凭据存储串行处理。原生 Gemini 消费者从 `@fi/llm-antigravity/transport` 导入 `callAntigravityGeminiNative`；`action: "generateContent"` 返回汇总后的原生 Gemini JSON，`streamGenerateContent` 返回原生 SSE。同一传输还导出 `callAntigravityImageGenerations` 与 `callAntigravityImageEdits`，它们将 OpenAI Images 请求字段投影为原生 Gemini 请求，并在不增加第二套 SSE 解析器的情况下返回 OpenAI Images JSON。传输保留 `groundingMetadata` 等候选项元数据；网页搜索提供方负责依据验证与结果投影。原生请求若将 `googleSearch` 与 `functionDeclarations` 放在一起，会在任何 fetch 之前被 HTTP 400 拒绝：Cloud Code 会拒绝该组合，并忽略本可放行它的 `toolConfig.includeServerSideToolInvocations` 标志（2026-11-01 在每个 Gemini 模型上实测）。聊天投影只声明函数工具，因此从不发送 Google Search。
 
-每次上游 fetch 都拒绝重定向。原生请求、内联媒体、响应总量、SSE 行与 SSE 帧上限是正整数调用选项；省略原生请求、内联媒体与响应总量上限时使用捕获所得的 20 MiB 协议/安全上限，fi 图像投影则复用部署中已验证的附件策略。非成功响应和流内提供方错误只暴露状态诊断；取消操作或返回的流都会取消上游读取器。429 或 503 响应体唯一的贡献是其重试提示：`Retry-After` 头、Google `RetryInfo` 延迟或 `ErrorInfo` 配额重置，最多读取 64 KiB 且限时两秒，并以 `Retry-After` 秒数传递，适配器再将其作为 `providerRetryAfterMs` 交给重试层遵循。
+每次上游 fetch 都拒绝重定向。原生请求、内联媒体、响应总量、SSE 行与 SSE 帧上限是正整数调用选项；省略原生请求、内联媒体与响应总量上限时使用捕获所得的 20 MiB 协议/安全上限，fi 图像投影则复用部署中已验证的附件策略。取消操作或响应流会取消上游读取器。传输层不转发可能回显私有输入的提供方错误文本。对于 HTTP 429 和 503，传输层在两秒内最多读取 64 KiB，保留 `Retry-After`、Google `RetryInfo` 或 `ErrorInfo` 配额重置时间中最长的延迟。适配器通过 `providerRetryAfterMs` 传递此延迟。
 
-聊天请求在投影前验证工具参数、工具选择与响应格式。传输入口在解码前拒绝缺失或非 SSE 响应体。回放在投影前解析持久图像；生成图像的接收操作按输入顺序返回附件。
+聊天请求在投影前验证工具参数、工具选择与响应格式。传输入口在解码前拒绝缺失或非 SSE 响应体。工具结果沿用此前具有相同 ID 的函数调用名称，包括从原生片段回放的调用。回放在投影前解析持久图像；生成图像的接收操作按输入顺序返回附件。
 
 **运行时不变量：** 未发布 invariant companion。流程每次尝试的 PKCE verifier 与回环服务器在该次尝试自身的运行内创建并拆除；只有已提交的授权会持久保留。
 
@@ -100,7 +104,7 @@ OAuth 流程使用一个 Google 已安装应用 OAuth 客户端、回环重定�
 - OAuth 流程需要访问所显示的浏览器 URL 及其位于 `127.0.0.1:54545` 的回环回调；它不提供手动代码输入路径。
 - 原生 Gemini 传输返回提供方 JSON 与元数据；消费它的网页搜索包负责依据要求、引用与面向用户的投影。
 - Cloud Code 只把 Google Search 作为独立请求运行，因此 fi 从不将其与函数声明组合。模型侧搜索循环（一个由仅搜索请求应答的 `google_search` 函数）尚未实现，因为没有 fi 界面需要在一次生成中同时使用搜索与函数。
-- 请求前不预读配额。跳过已耗尽模型的目的是让代理转向另一个账户，而 fi 每条路由只使用一份授权；配额耗尽表现为带有提示延迟的上游 429。Cloud Code 的 `countTokens` 也未接入，因为 LLM seam 没有提供方 token 计数钩子。
+- 每条路由使用一份授权，不提前查询配额。收到 HTTP 429 时，如果 Google 的 `ErrorInfo` 指明 `QUOTA_EXHAUSTED`，聊天适配器会报告 `QUOTA`。否则它会报告 `RATE_LIMIT`，以便对同一模型进行[有限次重试](../../llm/llm-retry/README.zh.md)。如果 Google 既未说明配额已耗尽，也未提供等待时间，消息将说明 HTTP 请求被拒绝且未提供重试时间。如果提供方要求的等待时间超过策略上限，常规重试就会停止。LLM 服务没有提供方 token 计数钩子，因此无法使用 Cloud Code 的 `countTokens`。
 - Antigravity 兼容元数据仍固定于捕获结果。`@fi/provider-compat` 拥有端点与 CLI 指纹字段；更新该生成记录需要新的捕获证据。
 - Stealth 刻意保持最小：UA 字符串与发现请求中的 `ideType: "ANTIGRAVITY"` 是仅有的身份声明，均为捕获派生。
 

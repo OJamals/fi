@@ -24,7 +24,7 @@ import { SignInFooter } from './SignInFooter.tsx'
 import type { SignInFooterInjected } from './SignInFooter.tsx'
 import { AntigravityProviderEditor } from './AntigravityProviderEditor.tsx'
 import type { AntigravityProviderEditorInjected } from './AntigravityProviderEditor.tsx'
-import { SignInStore, SUBSCRIPTION_PROVIDER_IDS } from './store.ts'
+import { serviceName, SignInStore, SUBSCRIPTION_PROVIDER_IDS } from './store.ts'
 import { en, zh, type SignInKey } from './locales.ts'
 
 export type { SignInFooterInjected, SignInFooterProps } from './SignInFooter.tsx'
@@ -58,7 +58,7 @@ export const inject = ['slots', 'locale', 'remote', 'remote.authorization', 'rem
 export async function apply(ctx: ClientContext): Promise<() => Promise<void>> {
   ctx.inject(['modelSubscriptions'], (scope) => {
     scope.effect(
-      () => scope.modelSubscriptions.register(SUBSCRIPTION_PROVIDER_IDS),
+      () => scope.modelSubscriptions.register(SUBSCRIPTION_PROVIDER_IDS, serviceName),
       'fi-model-signin: subscription model grouping',
     )
   })
@@ -75,10 +75,12 @@ export async function apply(ctx: ClientContext): Promise<() => Promise<void>> {
         let disposeRoutes: () => void = () => {}
         const syncRoutes = (): void => {
           const ids = controller.store.getSnapshot().rows.map(row => row.provider)
+          // Models keeps API-key profiles in the main list even when a route also has a keyless entry.
+          if (ids.includes('opencode-console')) ids.push('opencode')
           if (ids.length === registeredIds.length && ids.every((id, index) => id === registeredIds[index])) return
           disposeRoutes()
           registeredIds = ids
-          disposeRoutes = scope.modelSettingsSubscriptions.register(ids)
+          disposeRoutes = scope.modelSettingsSubscriptions.register(ids, serviceName)
         }
         const unsubscribe = controller.store.subscribe(syncRoutes)
         syncRoutes()

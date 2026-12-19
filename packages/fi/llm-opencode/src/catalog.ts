@@ -59,6 +59,8 @@ const MAX_CACHED_CATALOGS = 8
 /** Frozen advertised model routing, keeping selection identity separate from wire identity. */
 export interface ConsoleModel {
   model: Model<ConsoleApi>
+  /** The SDK text default is provisional when neither catalog reports inputs. */
+  unknownInput?: true
   /** Wire format toward the Console, which differs from `model.api` for Google routes. */
   protocol: ConsoleProtocol
   wireId: string
@@ -163,10 +165,10 @@ function project(catalog: Catalog, provider: string, config: ConsoleOptions): Co
       const api = protocol === 'google-generative-ai' ? 'openai-completions' : protocol
       result.push({
         protocol, wireId: entry.modelID ?? id, headers, body,
+        ...entry.capabilities?.input === undefined ? { unknownInput: true } : {},
         ...reasoning === undefined ? {} : { reasoning },
         model: {
           provider, id: selectedId, name: entry.name ?? id, api, baseUrl,
-          // Images are accepted only where the Console or registry lists them; an absent list means text only.
           reasoning: false, input: entry.capabilities?.input?.includes('image') === true ? ['text', 'image'] : ['text'],
           cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
           contextWindow: entry.limit?.context ?? config.defaultContextWindow,

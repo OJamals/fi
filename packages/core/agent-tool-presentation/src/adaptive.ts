@@ -4,7 +4,9 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-fs'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import { defineTool, RUN_CODE_NAME } from '@deepseek-ai/dsh-tools'
-import { discovery, selectBindings } from './selection.ts'
+import type { AssembleContext, AssembledSection } from '@deepseek-ai/dsh-system-prompt'
+import { reflect, workspaceHistory, type MemoryLimits } from './memory.ts'
+import { avoidsTools, discovery, question, selectBindings } from './selection.ts'
 
 const resume = /^(?:please )?(?:continue|keep going|go on|go ahead|proceed|try again|retry|do that|yes|ok|okay)(?:,? please)?[.!?]*$/iu
 const resumeZh = /^(?:请)?(?:继续|接着来|再试一次|好的)[。！？，.!?]*$/u
@@ -17,7 +19,7 @@ function currentTask(ctx: Context, agent: Agent, limit: number): string {
     for (let index = messages.length - 1; index >= 0; index--) {
       const message = messages[index]
       if (message?.role !== 'user' || message.source.kind !== 'user') continue
-      const text = message.content.map(block => block.type === 'text' ? block.text : '').join(' ').trim()
+      const text = question(message.content.map(block => block.type === 'text' ? block.text : '').join(' '))
       if (!resume.test(text) && !resumeZh.test(text)) return text
       if (--remaining === 0) return ''
     }
@@ -27,33 +29,63 @@ function currentTask(ctx: Context, agent: Agent, limit: number): string {
   return scan(pending) ?? scan(session.deriveMessages()) ?? ''
 }
 
-/**
- * Present only run_code. The scoped SDK keeps every authorized binding callable, including
- * plugin tools whose names and documentation become available after startup.
- * @param ctx - the preset scope with a runtime and session projections.
- * @param markers - project filenames to check in the agent's own filesystem.
- * @param limit - maximum number of current and recent human messages.
- */
-export function installAdaptiveSdk(ctx: Context, markers: readonly string[], limit: number): void {
-  const projects = new WeakSet<Agent>()
-  ctx.on('agent/created', async ({ agent, signal }) => {
-    const fs = ctx.get('fs')
-    const cwd = agent.session.header.cwd
-    if (!fs || !cwd) return
-    for (const marker of markers) {
-      try {
-        const entry = await fs.lstat(marker, { cwd }, signal)
-        if (entry?.type === 'file' || entry?.type === 'directory') {
-          projects.add(agent)
-          return
-        }
-      } catch (error) {
-        signal?.throwIfAborted()
-        ctx.logger.debug('Project marker unavailable: %s', String(error))
-      }
-    }
-  })
+interface Task {
+  selected: Set<string>
+  hints: string[]
+  request: string
+}
 
+const locks = new Map([
+  ['pnpm-lock.yaml', 'pnpm'], ['yarn.lock', 'yarn'], ['package-lock.json', 'npm'], ['bun.lock', 'bun'],
+])
+
+async function project(ctx: Context, agent: Agent, markers: readonly string[], signal?: AbortSignal) {
+  const fs = ctx.get('fs')
+  const cwd = agent.session.header.cwd
+  if (!fs || !cwd || !markers.length) return { found: false }
+  const present = await Promise.all([...new Set([...markers, ...locks.keys()])].map(async (marker) => {
+    try {
+      const entry = await fs.lstat(marker, { cwd }, signal)
+      return entry?.type === 'file' || entry?.type === 'directory' ? marker : ''
+    } catch (error) {
+      signal?.throwIfAborted()
+      ctx.logger.debug('Project marker unavailable: %s', String(error))
+      return ''
+    }
+  }))
+  const managers = present.map(name => locks.get(name)).filter(Boolean)
+  return { found: present.some(name => markers.includes(name)), manager: managers.length === 1 ? managers[0] : undefined }
+}
+
+const instructionTools = new Map([
+  ['tool:jobs', ['job_list', 'job_output', 'job_kill', 'bash', 'pwsh']],
+  ['tool:goal', ['get_goal', 'update_goal', 'create_goal']],
+  ['computer-use:cua', ['cua']],
+  ['ui:deliverable-file-references', ['present', 'write', 'apply_patch', 'edit']],
+  ['harness:source', ['cordis_inspect_query']],
+])
+
+function relevant(section: AssembledSection, task: Task): boolean {
+  const { selected, request } = task
+  if (section.name === 'context:file-reference') return request.includes('@')
+  if (section.name === 'app:web-surface') return selected.has('cua') || selected.has('read') || /\b(?:fi|this (?:app|page|window|gui))\b/iu.test(request)
+  const group = instructionTools.get(section.name)
+  if (group) return group.some(name => selected.has(name))
+  if (/^tool:(?:read|edit|write|apply_patch|glob|grep|bash|pwsh|workflow|subagent|subagent_fork|web_fetch|web_search)$/u
+    .test(section.name)) {
+    return selected.has(section.name.slice(5))
+  }
+  return true
+}
+
+/**
+ * Generate one scoped prompt from fresh workspace facts, direct requests and structured recall.
+ * @param ctx - preset scope.
+ * @param config - project markers and limits for current input and workspace history.
+ */
+export function installAdaptiveSdk(ctx: Context, config: MemoryLimits & { markers: readonly string[]; window: number }): void {
+  const tasks = new WeakMap<AssembleContext, Task>()
+  const previous = new WeakMap<Agent, Task>()
   ctx.tools.register(defineTool({
     name: discovery,
     description: 'Look up an additional SDK binding before using it. Return the result of await tools.describe_tool({name:"..."}) from run_code to see its instructions and input and output schemas.',
@@ -69,8 +101,36 @@ export function installAdaptiveSdk(ctx: Context, markers: readonly string[], lim
     presentCall: args => ({ card: 'generic', title: 'Inspect tool documentation', kind: 'read', rawInput: args.name }),
   }))
 
-  ctx.tools.presentAs('ptc', (agent, names) => {
+  ctx.tools.presentAs('ptc', async (agent, names, context) => {
     if (!agent || !names.includes(discovery)) return new Set(names)
-    return selectBindings(currentTask(ctx, agent, limit), projects.has(agent), names)
+    const request = currentTask(ctx, agent, config.window)
+    const pending = ctx.sessionProjections.stateOf(agent.session, 'inbox')?.claim.pending
+    const last = previous.get(agent)
+    if (last && last.request === request && !pending?.some(message => message.source.kind === 'user')) {
+      tasks.set(context, last)
+      return last.selected
+    }
+    const state = avoidsTools(request) ? { found: false } : await project(ctx, agent, config.markers, context.signal)
+    const selected = selectBindings(request, state.found, names)
+    const history = state.found && request ? await workspaceHistory(ctx, agent, config, context.signal) : []
+    context.signal?.throwIfAborted()
+    const memory = reflect(history, request, names, selected, config, state.manager)
+    for (const tool of memory.tools) selected.add(tool)
+    const task = { selected, hints: memory.hints, request }
+    tasks.set(context, task)
+    previous.set(agent, task)
+    return selected
+  })
+
+  ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
+    const task = tasks.get(context)
+    const assembly = await next()
+    if (!task) return assembly
+    const sections = assembly.sections.filter(section => relevant(section, task))
+    if (task.hints.length) sections.push({
+      name: 'project:observations', interpolate: false,
+      text: 'Project hints (current instructions take priority): ' + task.hints.join(', ') + '.',
+    })
+    return { ...assembly, sections, replaceSystemPrompt: true }
   })
 }

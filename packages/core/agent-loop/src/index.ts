@@ -539,7 +539,9 @@ export class AgentLoop extends Service implements AgentFactory {
         /* v8 ignore next -- setup failure untracks this disposer before resolving without a machine. */
         if (machine !== undefined) {
           try {
-            machine.cancel({ kind: 'disposed' }, { keepInbox: !ready })
+            const parked = ready && handle !== undefined && machine.status === 'idle'
+            machine.cancel({ kind: 'disposed' }, { keepInbox: !ready || parked })
+            if (parked) machine.inbox.discardTransient()
           } catch (error: unknown) {
             failures.push(error)
           }

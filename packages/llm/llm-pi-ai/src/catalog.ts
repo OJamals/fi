@@ -833,8 +833,11 @@ function resolveModelCompat(
 ): { compat: ModelCompat } | Record<string, never> {
   const gate = compatGate(api)
   const configured: Record<string, unknown> = {}
-  if (api === 'openai-completions' && URL.parse(baseUrl)?.href.replace(/\/+$/, '') === 'https://urouter.net/gateway/v1') {
-    configured.supportsStore = false
+  if (api === 'openai-completions') {
+    const endpoint = URL.parse(baseUrl)?.href.replace(/\/+$/, '')
+    if (endpoint === 'https://api.urouter.net/v1' || endpoint === 'https://urouter.net/gateway/v1') {
+      configured.supportsStore = false
+    }
   }
   for (const [field, value] of configuredCompatEntries(route)) {
     if (gate?.[field] !== 'offer') continue
@@ -862,6 +865,10 @@ function resolveModelCompat(
 
 /** One route's materialized catalog, plus the request caps its profile chose. */
 export interface RouteCatalog {
+  /** Model IDs with no configured or installed input declaration. */
+  fallbackInputs: ReadonlySet<string>
+  /** Models without an explicit or installed context window. */
+  fallbackContextWindows: ReadonlySet<string>
   /** The materialized models in configuration order. */
   models: readonly Model<Api>[]
   /** Models that cannot be resolved, retained as diagnostics during stored-config reads. */
@@ -942,6 +949,8 @@ export function resolveRouteModels(
   assertOfferedCompatFields(provider, 'route', request.compat)
   const seen = new Set<string>()
   const configuredMaxTokens = new Map<string, number>()
+  const fallbackInputs = new Set<string>()
+  const fallbackContextWindows = new Set<string>()
   const resolveEntry = (entry: PiAiModelProfile): Model<Api> => {
     assertOfferedCompatFields(provider, `model "${entry.id}"`, entry.compat)
     if (entry.id.length === 0) invalid(provider, 'has a model with an empty id')
@@ -962,7 +971,9 @@ export function resolveRouteModels(
     // discloses nothing but ids still yields a serviceable route. The fallback
     // is a guess by construction, which is why it is a configurable route field
     // rather than a constant buried here.
-    const contextWindow = entry.contextWindow ?? base?.contextWindow ?? request.defaultContextWindow
+    const declaredWindow = entry.contextWindow ?? base?.contextWindow
+    if (declaredWindow === undefined) fallbackContextWindows.add(entry.id)
+    const contextWindow = declaredWindow ?? request.defaultContextWindow
     if (!Number.isInteger(contextWindow) || contextWindow <= 0) {
       invalid(provider, `model "${entry.id}" contextWindow must be a positive integer`)
     }
@@ -973,6 +984,8 @@ export function resolveRouteModels(
     // Only a value the profile named is a deployment choice; the catalog's is
     // the model's capability and stays out of request defaults.
     if (entry.maxTokens !== undefined) configuredMaxTokens.set(entry.id, entry.maxTokens)
+    const input = declaredInput(entry.input) ?? base?.input
+    if (input === undefined) fallbackInputs.add(entry.id)
     return {
       // The installed entry lays the floor, and the fields below override it.
       // Enumerating instead would silently drop every `Model` field this
@@ -985,7 +998,7 @@ export function resolveRouteModels(
       api,
       provider,
       baseUrl,
-      input: declaredInput(entry.input) ?? base?.input ?? [...request.defaultInput],
+      input: input ?? [...request.defaultInput],
       cost: base?.cost ?? NO_COST,
       contextWindow,
       maxTokens,
@@ -1017,7 +1030,7 @@ export function resolveRouteModels(
     invalid(provider, `sets compat "${field}", but no model on the route speaks a protocol that takes it;`
       + ` it exists on ${takers.join(', ')}`)
   }
-  return { models: serviceableModels, configuredMaxTokens, modelErrors }
+  return { models: serviceableModels, configuredMaxTokens, modelErrors, fallbackInputs, fallbackContextWindows }
 }
 
 /**

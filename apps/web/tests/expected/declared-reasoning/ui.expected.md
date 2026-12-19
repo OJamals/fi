@@ -1,4 +1,3 @@
 - menu "模型与推理等级":
   - menuitem "模型 Acme Think"
   - menuitem "推理等级 Default"
-  - menuitem "对话设置 Default"

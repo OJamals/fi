@@ -230,10 +230,13 @@ it('preserves the last picker choice while automatic sessions use the deployment
   const ctx = await harness({ live: true })
   contexts.push(ctx)
   const live = liveRegistries.get(ctx)!
+  await declare(ctx, contribution('standard'))
+  const agent = await agentOn(ctx, 'in-progress')
   await live.replace({ default: 'ptc', selectedDefault: 'standard', allowSelectedDefault: false })
   expect(ctx.agentPresets.defaultId).toBe('ptc')
   expect(ctx.agentPresets.config.selectedDefault.get()).toBe('standard')
   await live.update({ allowSelectedDefault: true })
+  expect(ctx.tools.schemas(agent).map(row => row.name)).toEqual(['standard'])
   expect(ctx.agentPresets.defaultId).toBe('standard')
 })
 
@@ -375,4 +378,22 @@ it('reports every process-global service published by a preset', async () => {
   } }
   await declare(ctx, { id: 'leaks', plugins: [{ name: 'cordis:leaks' }] })
   expect((await ctx.agentPresets.resolve('leaks')).broken).toContain('presetAlpha, presetZulu')
+})
+
+it('keeps the original composition when the first turn starts during activation', async () => {
+  const ctx = await setup()
+  await declare(ctx, contribution('standard'))
+  const agent = await agentOn(ctx, 'busy')
+  const hold = Promise.withResolvers<undefined>()
+  const entered = Promise.withResolvers<undefined>()
+  ctx.loader.builtins.gate = { async apply() { entered.resolve(undefined); await hold.promise } }
+  const pending = declare(ctx, { id: 'late', plugins: [{ name: 'cordis:gate' }] })
+  await entered.promise
+  const switching = ctx.agentPresets.select(agent, 'late')
+  await new Promise(resolve => setImmediate(resolve))
+  agent.session.append('turn/start', { turn: 1 })
+  hold.resolve(undefined)
+  await pending
+  await expect(switching).rejects.toThrow('already started')
+  expect(ctx.agentPresets.composedPreset(agent.ctx)).toBe('standard')
 })

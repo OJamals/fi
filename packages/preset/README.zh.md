@@ -22,7 +22,7 @@ kind: "package-group"
 
 | Package | Role | ctx key |
 |---|---|---|
-| [agent-preset-registry](agent-preset-registry/README.zh.md) | 选择、代际保留和 profile 编辑 | `ctx.agentPresets` |
+| [agent-preset-registry](agent-preset-registry/README.zh.md) | 预设解析、旧 ID 映射与运行中版本保留 | `ctx.agentPresets` |
 | [agent-preset](agent-preset/README.zh.md) | 声明式子插件和元数据 | — |
 | [persona](persona/README.zh.md) | 可组装的 Agent 人设 | — |
 

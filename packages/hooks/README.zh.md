@@ -9,7 +9,7 @@ kind: "package-group"
 
 ## 概述
 
-hooks 组让 agent 运行可以复用为 Claude Code 或 Codex 编写的 shell 钩子。把对应集成指向现有的 `hooks.json`，即可在会话开始、提示词到达、工具运行或运行停止时执行受支持的 command hook。这些钩子可以用模型可见消息阻止提示词或工具调用、向对话添加上下文，或要求运行继续。当你需要保留现有钩子配置时，选择本组；每项集成只支持其来源工具所记录的 command hook 子集。
+在[设置 → 钩子](../client/ui-plugin-manager/README.zh.md)中添加 shell 命令，或启用 Claude Code 和 Codex 插件的钩子。钩子可以添加上下文、阻止提示或工具调用，也可以请求继续执行一步。部署时也可通过任一桥接器加载现有的 `hooks.json`。
 
 ## 目录
 

@@ -135,7 +135,7 @@ async function fixture(options: {
   }
   function open(): NativeChannel {
     const channel = createSharedNativeChannel({ subprocess: { spawn } }, config, {
-      recentActivityWindowMs: 60_000,
+      recentActivityWindowMs: 60_000, controlOverlayIdleMs: 15_075,
       inputGap: {
         show: { quietForMs: 125, maxWaitMs: 750, events: 'all' },
         activate: { quietForMs: 250, maxWaitMs: 900, events: 'all' },
@@ -195,6 +195,7 @@ describe.skipIf(process.platform === 'win32')('shared native Unix connection', (
     for (const handle of f.handles) expect(handle.terminate).not.toHaveBeenCalled()
     const limits = {
       axTimeoutMs: 3000, timeoutMs: 30000, screenshotTimeoutMs: 5000, graceMs: 1000, recentActivityWindowMs: 60000,
+      controlOverlayIdleMs: 15_075,
       inputGap: {
         show: { quietForMs: 125, maxWaitMs: 750, events: 'all' },
         activate: { quietForMs: 250, maxWaitMs: 900, events: 'all' },

@@ -1,5 +1,5 @@
 ---
-description: "对本地 Claude Code 与 Codex 插件进行只读扫描，维护一个持久化的全局导入注册表，并对 skill（技能）、MCP、hook（钩子）的启用逐项设置同意门槛。"
+description: "从 GitHub 插件市场或本地目录安装 Claude 和 Codex 插件，在 fi 中管理技能、MCP 工具与命令钩子。"
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-fi 从本地 Codex 和 Claude Code 目录导入技能、MCP 服务器与命令钩子。扫描只读取文件。导入后会启用支持的技能，每个服务器和钩子均需单独授权。用户也可以手动添加独立的 MCP 服务器。
+从 GitHub 插件市场或本地目录安装 Claude 或 Codex 插件。fi 扫描文件时不会执行插件，并会启用支持的技能。请先检查每个 MCP 服务器和命令钩子，再逐项启用。也可以单独添加 MCP 服务器。
 
 ## 目录
 
@@ -27,7 +27,9 @@ fi 从本地 Codex 和 Claude Code 目录导入技能、MCP 服务器与命令�
 
 ### 何时选择
 
-挂载该服务,让用户可以把自己本地的 Claude Code 或 Codex 插件目录导入 fi,复用该插件的 skill、MCP 服务器声明与命令 hook,而不必手写等价的 `dsh-skill-filesystem` 根目录、`dsh-mcp-client` 配置行或 hook 配置。当部署方已经直接通过原生包管理自己的 skill、MCP 与 hook 组合时,可以跳过——本包只是新增了一条从另一工具的本地插件布局导入的路径。
+使用此服务可向 fi 添加兼容插件。在**插件 → 插件仓库**中，可以从 `anthropics/claude-plugins-official` 或 `openai/plugins` 选择预列出的插件，刷新目录或添加可信的公开 GitHub 插件市场。移除仓库会保留已安装的插件。移除插件会解除关联并保留磁盘上的文件。
+
+在**设置 → 钩子**中查看各条命令、匹配条件和超时时间。仅启用可信命令。命令在会话工作区中运行，可以读取提示和工具数据。注册表同时保存自定义命令和插件授权。编辑自定义命令会清除其授权。暂停钩子时会保留授权，技能和 MCP 服务器仍可用。 移除导入的钩子会清除其注册表条目和工作区覆盖项，保留其他组件和插件文件。更新已变更的插件可能会重新导入该钩子，此时需要重新授权。
 
 ### 启用插件与命令
 
@@ -42,7 +44,7 @@ Web 配置为[插件](../../client/ui-plugin-manager/README.zh.md)页面启用�
   disabled: false
 ```
 
-`Config` 接受 `home`(默认为 fi 主目录)以及扫描边界 `maxFiles`、`maxFileBytes`、`maxTotalBytes`、`maxEntries`,均为可按部署调整的单次扫描安全上限。
+`home` 指定注册表目录，默认为 fi 主目录。`maxFiles`、`maxFileBytes`、`maxTotalBytes` 和 `maxEntries` 限制每次扫描的规模。`maxArchiveBytes` 限制下载包压缩前后的大小。`repositoryTimeoutMs` 和 `oauthTimeoutMs` 分别限制下载与交互式登录的时间。
 
 ### 导入并启用一个插件
 
@@ -53,7 +55,7 @@ Web 配置为[插件](../../client/ui-plugin-manager/README.zh.md)页面启用�
 - `/plugin-enable <plugin id> [skill|mcp|hook:<item id>]` / `/plugin-disable ...`——启用或禁用整个插件或其中一个组件。
 - `/plugin-remove <plugin id>`——移除该关联。
 
-更改在创建新智能体时生效。导入项仍可通过服务设置工作区覆盖值。插件页面管理全局设置。
+更改会在新会话中生效。插件页面管理全局设置。移除插件中的服务器不会移除同一插件的其他组件。主机在私有注册表中保存环境变量值、HTTP 请求头和 OAuth 访问令牌。服务器可在声明中或连接测试时通过 Bearer 质询请求 OAuth。令牌过期后需重新登录。
 
 注册表只在需要检查本地插件时加载扫描器。**从磁盘更新**会核对原始路径、格式和标识。文件发生变更时，fi 保留插件 ID 和数据目录，关闭所有组件并清除各工作区的组件覆盖值。插件总开关和工作区的插件开关保持原值。文件未更改时，版本号和授权均不变。
 
@@ -124,10 +126,10 @@ Host 按需加载扫描器和注册表解析器。打包时会替换旧版产物
 以下限制说明本包不做什么。它们是当前包约束,不是任务积压。
 
 - **手动添加的 MCP 服务器为全局设置。** 每个新智能体都会启动已启用的服务器。对同一服务器和设置版本的并发测试共用一个连接。保存新版本会取消尚未完成的测试。部署相关的覆盖值请使用原生 MCP 客户端配置。
-- **仅支持本地根目录。** market 市场下载与安装留在本包之外;请导入已经存在于磁盘上的插件。
+- **GitHub 插件市场。** fi 读取默认分支，并安装同一仓库中的插件目录。目录不支持安装外部来源、归档中的链接或不兼容的组件。
 - **指纹覆盖已发现的文件,而非其行为。** 它对扫描发现的每一份清单、skill、资源、MCP 与 hook 配置文件取哈希,但 hook 命令自身的脚本,以及它在运行时加载的任何依赖,都在指纹范围之外,也在本包的执行完整性保证之外。
 - **不受支持的组件保持可见,但永不激活。** 扫描器无法识别的 skill 字段、hook 事件、hook 类型或清单键会被记录为诊断信息且无法启用;没有覆盖开关。
-- **SessionStart hook 的时机遵循原生 bridge。** 导入的 `SessionStart` hook 可能错过第一次请求,与[Claude](../../hooks/hooks-claude-code/README.zh.md)和[Codex](../../hooks/hooks-codex/README.zh.md)hook bridge 的约定一致。
+- **钩子支持。** fi 会等待启用的 `SessionStart` 命令完成后再发出首次请求。[Claude Code](../../hooks/hooks-claude-code/README.zh.md) 和 [Codex](../../hooks/hooks-codex/README.zh.md) 桥接器执行同步命令钩子。插件命令可读取环境变量 `PLUGIN_ROOT`、`PLUGIN_DATA`、`CLAUDE_PLUGIN_ROOT` 和 `CLAUDE_PLUGIN_DATA`。在 shell 命令中请用引号包裹路径。
 
 <a id="dev-note"></a>
 ### 开发备注

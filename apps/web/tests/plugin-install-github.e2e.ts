@@ -36,7 +36,7 @@ it.each(['network', 'timeout'] as const)('offers a mirror after a GitHub %s, the
   const overlay = join(scratch, 'cordis.patch.yml')
   await writeFile(overlay, '- id: ui-plugin-manager\n  config: { registryProbeEnabled: false }\n')
   const scaffold = await launchWebScaffold({
-    profile: { packages: [], packageManager: { command: process.execPath, args: [], env: { GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: '1' } } },
+    profile: { packages: [], packageManager: { command: process.execPath, args: [], env: { GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_COUNT: '0' } } },
     extraOverlayPath: overlay,
   })
   onTestFinished(() => scaffold.close())

@@ -36,14 +36,14 @@
   en: 755ca39231841ffc
   zh: 30e793dfaf11a336
 /deepseek-ai-dsh-hooks-codex/understand-the-implementation/payloads-and-environment:
-  en: 542413d7e8cfeaf4
-  zh: 3b5d0d3fdd0231f2
+  en: 74cf4c65e1a6233f
+  zh: 9fcfef4cba0f3c57
 /deepseek-ai-dsh-hooks-codex/understand-the-implementation/matcher-subjects-and-serial-execution:
   en: fd52c0eb70bf0094
   zh: 6415f109fbd763d3
 /deepseek-ai-dsh-hooks-codex/understand-the-implementation/detached-runs-and-disposal:
-  en: b45f1eafa8f4f467
-  zh: a073a76e1d7670e6
+  en: 8ccb88799891551c
+  zh: 446c24c0238e9ad7
 /deepseek-ai-dsh-hooks-codex/understand-the-implementation/design-philosophy:
   en: 6f882aab3d924115
   zh: 7ed83a6d16a22c77
@@ -81,8 +81,8 @@
   en: f84fa6c0511cd113
   zh: f6ce9cdd47a72684
 /deepseek-ai-dsh-hooks-codex/known-limitations-and-deferred-work:
-  en: 11c88847e78bdbc5
-  zh: dea334c689116d0f
+  en: eba78b60eb79befd
+  zh: cda0279079b10ad1
 /deepseek-ai-dsh-hooks-codex/known-limitations-and-deferred-work/dev-note:
-  en: 5f03857c3bb6834a
-  zh: 54f485d08db9020f
+  en: 870ee9eeedc728c9
+  zh: e7ac92326547ef36

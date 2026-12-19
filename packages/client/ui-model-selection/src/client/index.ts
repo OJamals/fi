@@ -182,9 +182,7 @@ export function apply(ctx: ClientContext): void {
           available,
           directory: directory.store,
           subscriptionProviders: scope.modelSubscriptions.store,
-          ...available ? {
-            setChatOptions: options => scope.remote.session.setChatOptions({ sessionId, options }),
-          } : {},
+          subscriptionLabel: (id: string, name: string) => scope.modelSubscriptions.label(id, name),
           load: () => {
             if (available) directory.load().catch(() => { /* surfaced on the store */ })
           },

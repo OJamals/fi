@@ -439,6 +439,35 @@ describe('SessionManager query lifetime', () => {
 })
 
 describe('list lifecycle', () => {
+  it('shows a cached first prompt until a newer Inbox removes it without a turn', async ({ mock, remote }) => {
+    const manager = makeManager(mock, remote)
+    onTestFinished(() => manager.dispose())
+    const prompt = { content: [{ type: 'text', text: 'continue' }], source: { kind: 'user' } }
+    const context = { ...prompt, source: { kind: 'tool-bash' } }
+    const retry = { ...prompt, content: [] }
+    const pending = {
+      ...summary(S1, { blank: true, agentAvailable: false }),
+      projections: {
+        kind: 'cached' as const, asOfSeq: 3,
+        values: {
+          sessionListMetadata: { blank: true, lastPromptAt: null },
+          inbox: { 'next-turn': [context, prompt], 'next-step': [] },
+        },
+      },
+    }
+    remote.session.list.mockResolvedValue(ok({ items: [pending] }))
+    await manager.refreshList()
+    expect(manager.getListSnapshot().items[0]?.blank).toBe(false)
+    const session = manager.get(S1)
+    expect(session.getSnapshot().blank).toBe(false)
+
+    manager.handleControlFrame({ type: 'projection', sessionId: S1, key: 'inbox', seq: 4,
+      value: { 'next-turn': [context, retry], 'next-step': [prompt] } })
+    await manager.refreshList()
+    expect(manager.getListSnapshot().items[0]?.blank).toBe(true)
+    expect(session.getSnapshot().blank).toBe(true)
+  })
+
   it('uses metadata received before the list without reblanking started rows', async ({ mock, remote }) => {
     const manager = makeManager(mock, remote)
     try {

@@ -9,8 +9,8 @@
   en: 6cc2cd9ced70bb09
   zh: 1c0e6cb4ba2ed637
 /tool-schema-catalog/tool-package-map:
-  en: 4867a65c61b68162
-  zh: 69ab2569d51ac3ed
+  en: f7fe7a29b81bbf34
+  zh: add3c4daacfe8725
 /tool-schema-catalog/fi-tool-image-generation:
   en: 1ba092875b634a1c
   zh: 1ba092875b634a1c
@@ -105,8 +105,8 @@
   en: 594e5b42047969cc
   zh: 72189ca21345c210
 /tool-schema-catalog/deepseek-ai-dsh-tool-cordis/cordis-inspect-query:
-  en: 42a647ba98527f9e
-  zh: c53ade6a47ea523f
+  en: c274486038106ceb
+  zh: 7ea238a1a187b779
 /tool-schema-catalog/deepseek-ai-dsh-tool-bash-persistent:
   en: bdd9e88c49029e05
   zh: bdd9e88c49029e05
@@ -243,8 +243,8 @@
   en: c89084b31ffccbce
   zh: d7b3b7000f2d2be9
 /tool-schema-catalog/deepseek-ai-dsh-tool-subagent/subagent:
-  en: 55cbd29d70bcf3d7
-  zh: 886a1b57446bd5e1
+  en: 081430fd45d50e46
+  zh: 94fc84b2bb99e051
 /tool-schema-catalog/deepseek-ai-dsh-tool-subagent-control:
   en: ab82e130c3413f04
   zh: ab82e130c3413f04

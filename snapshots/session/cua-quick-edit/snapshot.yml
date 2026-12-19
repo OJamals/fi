@@ -1,0 +1,9 @@
+version: 1
+scenario: cua-quick-edit
+profile: headless
+composition: cua-fast-observation
+recording: authored
+header:
+  class: cua-fast-observation
+replay:
+  override: true

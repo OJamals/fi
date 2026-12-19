@@ -1,5 +1,5 @@
 ---
-description: "Choose Agent presets and the new-task default in Web, read what each mode does and what it declares. Authoring is guided to Creator mode."
+description: "Optional agent picker, read-only composition viewer and default selection for custom Web profiles."
 kind: "package-reference"
 ---
 
@@ -25,11 +25,11 @@ Custom Web profiles can enable `ui-agent-preset` and set `agent-preset-registry.
 <a id="use-this-package"></a>
 ## Use this package
 
-Settings shows the built-in and custom card groups with default highlighting and card-body selection; a group without presets is omitted, except the custom group, which keeps its Creator entry on screen. Every card offers “View configuration”, which opens the preset's declared plugin list as read-only YAML in the Loader's own dialect (`!!js` conditions included); a failed preset stays readable because its diagnostic points into that YAML. Escape closes only the viewer and returns focus to its card; leaving Settings clears the viewer, and a late read does not reopen it. The page edits nothing: the Creator entry starts a Creator-mode task that authors or overrides a preset as a bundle, offered while the `cordis` preset is on the roster and a conversation flow exists.
+Choose **View configuration** on a preset card to inspect its declared plugins and `!!js` conditions as read-only YAML. A failed declaration remains readable alongside its diagnostic. Escape closes the viewer and restores focus to the card. Leaving Settings clears the viewer and prevents late responses from reopening it.
 
-Coding Tools in General Settings decide whether a mode can be chosen at all: with them off the new-session picker disappears, while the settings cards still choose the saved default that keeps composing new tasks and Creator stays available. With Coding Tools on, choosing a healthy default also synchronizes the blank session on the current new-task surface; with them off, a reused blank session keeps its preset. Creator starts a new task using the `cordis` preset.
+With Coding Tools enabled, choosing a healthy default also updates the blank session on the new-task page. With Coding Tools off, the picker disappears and Settings still saves the default for future sessions. An existing blank session keeps its preset. The Creator action appears only when a custom profile declares `cordis` and can start a conversation.
 
-Known shipped presets offer mode details and usage examples in a read-only dialog. Its tabs preserve each page's scroll position; closing returns focus to the opening action. Help does not change the new-task default. The default badge replaces the card's group badge, and the preset id appears beside the title. Guide copy and examples belong to this package.
+Recognized preset IDs offer mode details and usage examples in a read-only dialog. Its tabs preserve each page's scroll position; closing returns focus to the opening action. Help does not change the new-task default. The default badge replaces the card's group badge, and the preset id appears beside the title. Guide copy and examples belong to this package.
 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
@@ -61,7 +61,7 @@ Selection changes affect only later tasks; existing plugins and prompts remain u
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- Web creates and edits no preset: the configuration viewer is read-only, and a bundle installed through Creator mode declares a new preset or overrides a shipped one by row id, replacing its complete child list.
+- The configuration viewer is read-only. Declare or override a preset through a bundle patch with its complete child plugin list.
 
 <a id="dev-note"></a>
 ### Dev Note

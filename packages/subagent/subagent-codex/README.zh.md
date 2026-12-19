@@ -59,7 +59,7 @@ fi-cli --profile <name>
 
 ### 暴露工具
 
-每个委派工具行指名一个提供方，并需要独立的 `toolName`，因此模型看到的是静态工具，而不是动态提供方选择器。完整 Agent Preset 携带对应的默认工具行并设置 `disabled: true`；复制一个 preset 后删除该字段，即可只向由该副本组装的 agent 暴露 `subagent_codex`。
+每个委派工具都指定一个提供方，并有独立的 `toolName`。[自动模式](../../bundle/web-app/presets/ptc.patch.yml) 在 `subagent_codex` 的声明中设置了 `disabled: true`。要启用该工具，请在配置中完整覆盖 `preset-ptc`，并删除相应委派条目中的该字段。
 
 ```yaml
 - id: jobs
@@ -75,7 +75,7 @@ fi-cli --profile <name>
     maxDepth: provider-managed
 ```
 
-`one-shot` 策略会让省略 `run_in_background` 或传入 `false` 的调用继续在前台等待，而显式传入 `true` 会返回由父 agent 拥有的 Job id，供 `job_output` 或 `job_kill` 使用；base host（基础宿主）与完整 preset 已提供通用作业注册表和控制工具。
+`one-shot` 策略会让省略 `run_in_background` 或传入 `false` 的调用继续在前台等待，而显式传入 `true` 会返回由父 agent 拥有的 Job id，供 `job_output` 或 `job_kill` 使用；基础宿主和自动模式已提供通用作业注册表和控制工具。
 
 ### 你会得到什么
 

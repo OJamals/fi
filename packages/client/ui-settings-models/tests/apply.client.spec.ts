@@ -85,6 +85,7 @@ describe('ui-settings-models apply', () => {
       for (const row of rows) if (row.kind === 'global') vi.stubGlobal(row.name, row.value)
       const plugin = ctx.plugin({ inject: [...inject], apply })
       await plugin.await()
+      expect(slots.entries('settings.onboarding')[0]!.component).toBe(WelcomeNotice)
       expect(slots.entries('settings.onboarding').map(entry => entry.options.id)).toEqual(['welcome-notice', 'model-setup'])
       const onboarding = slots.entries('settings.onboarding').find(entry => entry.options.id === 'model-setup')!
       expect((onboarding.inject as () => { automatic: boolean })().automatic).toBe(false)
@@ -152,11 +153,7 @@ describe('ui-settings-models apply', () => {
     expect(injected.hooks.snapshot).toBe(injected.controller.store)
     expect(typeof injected.operations.writeSettings).toBe('function')
     const onboarding = before.slots.entries('settings.onboarding')
-    expect(onboarding).toHaveLength(2)
-    expect(onboarding.find(entry => entry.options.id === 'welcome-notice')).toMatchObject({
-      component: WelcomeNotice,
-      options: { id: 'welcome-notice', order: -100 },
-    })
+    expect(onboarding).toHaveLength(1)
     const modelSetup = onboarding.find(entry => entry.options.id === 'model-setup')!
     expect(modelSetup.component).toBe(ModelSetupDialog)
     expect(modelSetup.options).toMatchObject({ id: 'model-setup', order: 0 })
@@ -173,7 +170,7 @@ describe('ui-settings-models apply', () => {
     declare(after.slots)
     await Promise.resolve()
     expect(after.slots.entries('settings.section')[0]!.component).toBe(ModelsSection)
-    expect(after.slots.entries('settings.onboarding')).toHaveLength(2)
+    expect(after.slots.entries('settings.onboarding')).toHaveLength(1)
     // The self-inflicted ledger notifications hit the duplicate guard.
     expect(after.slots.entries('settings.section')).toHaveLength(1)
   })
@@ -212,7 +209,7 @@ describe('ui-settings-models apply', () => {
     declare(b.slots)
     await Promise.resolve()
     expect(b.slots.entries('settings.section')[0]!.component).toBe(ModelsSection)
-    expect(b.slots.entries('settings.onboarding')).toHaveLength(2)
+    expect(b.slots.entries('settings.onboarding')).toHaveLength(1)
     // The locale path also recovers through the same ledger re-check.
     b.locale.setLocale('en')
     expect(resolveSlotLabel(b.slots.entries('settings.section')[0]!.options.label)).toBe('Models')
@@ -265,14 +262,10 @@ describe('ui-settings-models apply', () => {
     const b = await bench(false)
     declare(b.slots)
     await b.ctx.plugin({ inject: [...inject], apply }).await()
-    const entry = b.slots.entries('settings.onboarding')
-      .find(candidate => candidate.options.id === 'welcome-notice')!
-    const injected = (
-      entry.inject as unknown as () => import('../src/client/WelcomeNotice.tsx').WelcomeNoticeInjected
-    )()
-
-    await injected.controller.load()
-    expect(injected.controller.store.getSnapshot()).toEqual({
+    const entry = b.slots.entries('settings.onboarding').find(candidate => candidate.options.id === 'model-setup')!
+    const injected = entry.inject?.() as Pick<import('../src/client/ModelSetupDialog.tsx').ModelSetupDialogInjected, 'welcome' | 'hooks'>
+    await injected.welcome!.load()
+    expect(injected.hooks.welcome.getSnapshot()).toEqual({
       status: 'ready', acknowledged: false, error: null,
     })
   })
@@ -339,13 +332,9 @@ describe('pushed invalidations', () => {
     const b = await bench(true, mock)
     declare(b.slots)
     await b.ctx.plugin({ inject: [...inject], apply }).await()
-    const entry = b.slots.entries('settings.onboarding')
-      .find(candidate => candidate.options.id === 'welcome-notice')!
-    const injected = (
-      entry.inject as unknown as
-      () => import('../src/client/WelcomeNotice.tsx').WelcomeNoticeInjected
-    )()
-    await injected.controller.load()
+    const entry = b.slots.entries('settings.onboarding').find(candidate => candidate.options.id === 'model-setup')!
+    const injected = entry.inject?.() as Pick<import('../src/client/ModelSetupDialog.tsx').ModelSetupDialogInjected, 'welcome' | 'hooks'>
+    await injected.welcome!.load()
     await vi.waitFor(() => {
       expect(injected.hooks.welcome.getSnapshot()).toMatchObject({ status: 'ready', acknowledged: false })
     })

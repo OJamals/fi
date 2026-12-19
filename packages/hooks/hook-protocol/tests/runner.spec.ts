@@ -121,6 +121,13 @@ describe('runHook — payload + env + stdin plumbing', () => {
 })
 
 describe('runHook — outcome decoding + duration', () => {
+  it.each([{ aborted: true }, { timedOut: true }])('ignores a late blocking exit after interruption (%o)', async (flags) => {
+    const { bash } = recordingBash(async () => result({ ...flags, exitCode: 2, stderr: { text: 'late', truncated: false } }))
+    const { output } = await runHook(bash, { command: 'h' }, { payload: {}, signal: testSignal(), defaultTimeoutMs: 1000, trailingNewline: true }, clock())
+    expect(output.exitCode).toBeUndefined()
+    expect(output.decision).toBeUndefined()
+  })
+
   it('decodes a clean exit with structured stdout and reports a duration', async () => {
     const { bash } = recordingBash(async () => result({
       exitCode: 0, stdout: { text: JSON.stringify({ decision: 'block', reason: 'no' }), truncated: false },

@@ -1751,6 +1751,21 @@ describe('strips and variants', () => {
 })
 
 describe('command launcher chrome and control seats', () => {
+  it.each([['指令', '/'], ['文件或会话', '@']])('opens %s from an empty hero and returns focus to the draft', async (name, trigger) => {
+    const { view, shell, textarea } = bench({ variant: 'hero' })
+    const button = view.getByRole('button', { name })
+    button.focus()
+    fireEvent.click(button)
+    await vi.waitFor(() => { expect(shell.snapshot.draft).toBe(trigger) })
+    expect(document.activeElement).toBe(textarea)
+    expect(button.parentElement?.dataset['hidden']).toBe('true')
+  })
+
+  it('omits the starter shortcuts in locked sessions and the conversation footer', () => {
+    expect(bench({ variant: 'hero', disabled: true }).view.queryByRole('button', { name: '指令' })).toBeNull()
+    expect(bench().view.queryByRole('button', { name: '指令' })).toBeNull()
+  })
+
   it('renders the command launcher and dispatches every empty control seat', () => {
     const { view, slotCalls } = bench()
     expect(view.getByLabelText('添加文件或调用指令')).toBeTruthy()

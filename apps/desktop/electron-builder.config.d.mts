@@ -35,6 +35,9 @@ export interface DesktopElectronBuilderConfig {
     { readonly from: string, readonly to: 'runtime', readonly filter: string[] },
     { readonly from: string, readonly to: 'icon.png' },
     { readonly from: string, readonly to: 'fi-tabs' },
+    { readonly from: string, readonly to: 'LICENSE' },
+    { readonly from: string, readonly to: 'fi-tabs/LICENSE' },
+    { readonly from: string, readonly to: 'docs/THIRD_PARTY_NOTICES.md' },
     ...{ readonly from: string, readonly to: 'tray.ico' }[],
   ]
   readonly mac: {

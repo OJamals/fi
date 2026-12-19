@@ -5,6 +5,7 @@
  */
 import { Fragment } from 'react'
 import { IconWarningOutlineRegular, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
+import { quotaMessage } from '../quota.ts'
 import type { QuotaNoticeHostProps, QuotaNoticeOwnerProps } from '../contract/slots.ts'
 
 /**
@@ -15,7 +16,7 @@ export function QuotaNoticeHost({ useNotice, dismissNotice, keepNoticeOpen, rend
   const notice = useNotice(current => current)
   if (notice === null) return null
   const owner: QuotaNoticeOwnerProps = {
-    code: notice.code, message: t('message.failure.quota'), dismiss: dismissNotice, keepOpen: keepNoticeOpen,
+    code: notice.code, message: quotaMessage(notice.quota, t), dismiss: dismissNotice, keepOpen: keepNoticeOpen,
   }
   return (
     <Fragment key={`quota-notice-${String(notice.seq)}`}>

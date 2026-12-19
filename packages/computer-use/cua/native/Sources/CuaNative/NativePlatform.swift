@@ -38,12 +38,26 @@ struct ApplicationCatalogSnapshot: Sendable {
     func application(_ pid: Int32) -> ApplicationInfo? { applications.first { $0.pid == pid } }
 }
 @MainActor enum ApplicationCatalog {
-    static func snapshot() -> ApplicationCatalogSnapshot {
-        let apps = NSWorkspace.shared.runningApplications.filter { !$0.isTerminated }.map { app in
+    nonisolated static let filePanelBundleID = "com.apple.appkit.xpc.openAndSavePanelService"
+
+    static func snapshot(for method: String) -> ApplicationCatalogSnapshot {
+        let running: [NSRunningApplication], frontPID: Int32?
+        switch method {
+        case "getApp", "launchApp", "listApps", "findApps":
+            running = NSWorkspace.shared.runningApplications
+            frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        case "typeText", "pressKey", "sendKeyEvent", "click":
+            // Only the system file panel can receive input on behalf of an authorized process.
+            running = NSWorkspace.shared.runningApplications.filter { $0.bundleIdentifier == filePanelBundleID }
+            frontPID = nil
+        default:
+            return ApplicationCatalogSnapshot(applications: [], frontPID: nil)
+        }
+        let apps = running.filter { !$0.isTerminated }.map { app in
             ApplicationInfo(pid: app.processIdentifier, name: app.localizedName, bundleID: app.bundleIdentifier,
                             path: app.bundleURL?.path, executablePath: app.executableURL?.path, regular: app.activationPolicy == .regular)
         }
-        return ApplicationCatalogSnapshot(applications: apps, frontPID: NSWorkspace.shared.frontmostApplication?.processIdentifier)
+        return ApplicationCatalogSnapshot(applications: apps, frontPID: frontPID)
     }
     /// A bounded PNG for human recognition, separate from application authorization.
     static func icon(at path: String) -> String? {

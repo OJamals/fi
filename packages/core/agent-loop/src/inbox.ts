@@ -193,6 +193,14 @@ export class ReactLoopInbox implements InboxContract {
     this.splice('next-turn', 0, this.nextTurn.length, [])
   }
 
+  /** On idle shutdown retain queued user prompts, not steering, injected context or empty retry signals. */
+  discardTransient(): void {
+    this.splice('next-step', 0, this.nextStep.length, [])
+    for (const message of this.nextTurn) {
+      if (message.source.kind !== 'user' || message.content.length === 0) this.remove(message.id)
+    }
+  }
+
   /**
    * Remove and return the complete batch proposed for one step.
    * @param target - whether this boundary also consumes one queued turn.

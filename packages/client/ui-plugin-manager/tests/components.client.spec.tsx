@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { ConfigPageForm } from '../src/client/slot-contract.ts'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
@@ -10,9 +10,11 @@ import type { ConfigForm, ConfigFormSnapshot, SettingsMirrorSnapshot } from '@de
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { StrictMode, type ReactNode } from 'react'
 import { createNavigationStore } from '../src/client/navigation-store.ts'
+import { ChromeExtension } from '../src/client/ChromeExtension.tsx'
 import { IntegrationPage } from '../src/client/IntegrationPage.tsx'
 import type { IntegrationRequest, IntegrationSettings } from '@deepseek-ai/dsh-plugin-compat/types'
-import { LiveMcpStatus, McpCheck } from '../src/client/McpStatus.tsx'
+import { Repositories } from '../src/client/Repositories.tsx'
+import { ServerRow } from '../src/client/McpStatus.tsx'
 import { PluginManagerPage } from '../src/client/PluginManagerPage.tsx'
 import { PluginRefreshToast } from '../src/client/PluginRefreshToast.tsx'
 import type { PluginManagerPageProps } from '../src/client/index.ts'
@@ -31,6 +33,44 @@ const translate = (dict: typeof en): PluginManagerPageProps['t'] => ((key: Plugi
   )) as PluginManagerPageProps['t']
 
 const t = translate(en)
+
+describe('Chrome side panel setup', () => {
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  it('only checks browser availability on mount and starts each action on request', async () => {
+    const chromeExtension = vi.fn().mockResolvedValue(true)
+    vi.stubGlobal('dshDesktop', { chromeExtension })
+    render(<ChromeExtension t={t} />)
+    const auto = await screen.findByRole('button', { name: en.chromeLaunch })
+    expect(chromeExtension).toHaveBeenCalledExactlyOnceWith('available')
+    fireEvent.click(auto)
+    await screen.findByText(en.chromeOpen)
+    expect(chromeExtension).toHaveBeenLastCalledWith('launch')
+    chromeExtension.mockResolvedValueOnce(false)
+    fireEvent.click(screen.getByRole('button', { name: en.chromeInstall }))
+    await screen.findByText(en.chromeSetup)
+    expect(chromeExtension).toHaveBeenLastCalledWith('setup')
+    chromeExtension.mockRejectedValueOnce(new Error('private diagnostic'))
+    fireEvent.click(screen.getByRole('button', { name: en.chromeConnect }))
+    expect((await screen.findByRole('alert')).textContent).toBe(en.chromeError)
+    expect(chromeExtension).toHaveBeenLastCalledWith('connect')
+  })
+
+  it('leaves regular Chrome setup available without an automatic browser', async () => {
+    const chromeExtension = vi.fn().mockRejectedValueOnce(new Error('unavailable')).mockResolvedValue(true)
+    vi.stubGlobal('dshDesktop', { chromeExtension })
+    render(<ChromeExtension t={t} />)
+    fireEvent.click(screen.getByRole('button', { name: en.chromeInstall }))
+    await screen.findByText(en.chromeSetup)
+    expect(screen.queryByRole('button', { name: en.chromeLaunch })).toBeNull()
+  })
+
+  it('offers the downloadable bundle in the web client', () => {
+    render(<ChromeExtension t={t} />)
+    expect(screen.getByRole('link', { name: en.chromeDownload }).getAttribute('download')).toBe('fi-for-chrome.zip')
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+})
 
 function pkg(overrides: Partial<PackageView> = {}): PackageView {
   return {
@@ -195,23 +235,75 @@ function renderTab(
   }
 }
 
+it('filters marketplace plugins and submits the selected repository, name and reviewed revision', async () => {
+  const settings: IntegrationSettings = {
+    revision: 7, plugins: [], servers: [],
+    repositories: [{ repo: 'team/catalog', origin: 'codex', plugins: [
+      { name: 'calendar', path: 'plugins/calendar' }, { name: 'notes', path: 'plugins/notes' },
+    ] }],
+  }
+  const run = vi.fn().mockResolvedValue(settings)
+  render(<Repositories t={t} settings={settings} pending={undefined} run={run} />)
+  fireEvent.change(screen.getByLabelText(en.searchPlugins), { target: { value: 'note' } })
+  expect(screen.queryByText('calendar')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Install notes' }))
+  expect(run).toHaveBeenCalledWith({ action: 'install', repo: 'team/catalog', name: 'notes', revision: 7 })
+  fireEvent.change(screen.getByLabelText(en.repo), { target: { value: 'team/other' } })
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.addRepo })) })
+  expect(run).toHaveBeenCalledWith({ action: 'repository', operation: 'add', repo: 'team/other', revision: 7 })
+  expect(screen.getByLabelText(en.repo)).toHaveProperty('value', '')
+})
+
 describe('MCP connection details', () => {
   const row = { profile: false, serverName: 'notes', transport: 'stdio', toolLoading: 'on-demand', state: 'connected', tools: ['list'] } as const
 
-  it('lists each live tool once across sessions and drops the list when the connection closes', async () => {
-    const { rerender } = render(<LiveMcpStatus t={t} rows={[row, { ...row, tools: ['add', 'list'] }, { ...row, state: 'reconnecting' }]} />)
+  const server = { serverName: 'notes', toolLoading: 'eager', toolCallTimeoutMs: 1000, transport: 'stdio', command: 'fixture', args: [], cwd: '' } as const
+  const props = {
+    t, request: vi.fn(), revision: 1, auto: false, busy: false, run: vi.fn(), toggle: vi.fn(), change: vi.fn(), edit: vi.fn(),
+    entry: { server, keys: [], enabled: true },
+  }
+
+  it('keeps tools inside a collapsible server and submits changes by raw tool name', () => {
+    const rows = [row, { ...row, tools: ['add', 'list'] }, { ...row, state: 'reconnecting' as const }]
+    const { rerender } = render(<ServerRow {...props} open={false} rows={rows} />)
     expect(screen.getByRole('status').textContent).toBe('2 of 3 sessions connected')
-    expect(document.querySelectorAll('li')).toHaveLength(0)
+    expect(screen.queryByText('2 tools')).toBeNull()
+    fireEvent.click(screen.getByRole('switch', { name: 'Enable notes' }))
+    expect(props.change).toHaveBeenCalledWith({ action: 'toggle', serverName: 'notes', enabled: false })
+    fireEvent.click(screen.getByRole('button', { name: 'Remove notes' }))
+    expect(props.toggle).toHaveBeenCalledOnce()
+    rerender(<ServerRow {...props} open rows={rows} />)
+    fireEvent.click(screen.getByText(en.cancel))
+    expect(props.change).toHaveBeenCalledOnce()
     fireEvent.click(screen.getByText('2 tools'))
-    await screen.findByText('add')
     expect(screen.getAllByRole('listitem').map(item => item.textContent)).toEqual(['add', 'list'])
+    fireEvent.click(screen.getByRole('switch', { name: 'Enable add' }))
+    expect(props.change).toHaveBeenCalledWith({ action: 'tool', serverName: 'notes', tool: 'add', enabled: false })
     fireEvent.click(screen.getByText('2 tools'))
-    await waitFor(() => { expect(document.querySelectorAll('li')).toHaveLength(0) })
-    rerender(<LiveMcpStatus t={t} rows={[{ ...row, state: 'disconnected' }]} />)
+    expect(screen.queryByText('add')).toBeNull()
+    rerender(<ServerRow {...props} open rows={[{ ...row, state: 'disconnected' }]} />)
     expect(screen.getByRole('status').textContent).toBe(en.mcpDisconnected)
     expect(screen.queryByText('list')).toBeNull()
-    rerender(<LiveMcpStatus t={t} rows={[{ ...row, tools: [] }]} />)
+    rerender(<ServerRow {...props} open rows={[{ ...row, tools: [] }]} />)
     expect(screen.getByText(en.mcpNoTools)).toBeTruthy()
+  })
+
+  it('shows OAuth for a challenged HTTP endpoint and removes its sign-in without exposing secrets', async () => {
+    const remote = { ...server, transport: 'streamable-http', url: 'https://example.com/mcp' } as const
+    const entry = { server: remote, keys: [], enabled: false }
+    const run = vi.fn().mockResolvedValue({ authorizationUrl: 'https://example.com/authorize' })
+    const { rerender } = render(<ServerRow {...props} open entry={entry} run={run} rows={[]} />)
+    expect(screen.queryByText(en.oauthTitle)).toBeNull()
+    rerender(<ServerRow {...props} open entry={entry} run={run} rows={[]} test={{ serverName: 'notes', result: 'access', oauth: true }} />)
+    fireEvent.change(screen.getByLabelText(en.clientId), { target: { value: 'public-id' } })
+    fireEvent.click(screen.getByText(en.signIn))
+    expect((await screen.findByRole('link')).getAttribute('href')).toBe('https://example.com/authorize')
+    expect(run).toHaveBeenCalledWith({ action: 'authorize', serverName: 'notes', revision: 1, clientId: 'public-id' })
+    await act(async () => { fireEvent.click(screen.getByText(en.finishSignIn)) })
+    expect(run).toHaveBeenCalledWith({ action: 'finish', serverName: 'notes', revision: 1 })
+    rerender(<ServerRow {...props} open entry={{ ...entry, oauth: 'connected' }} run={run} rows={[]} revision={2} />)
+    fireEvent.click(screen.getByText(en.disconnect))
+    expect(props.change).toHaveBeenCalledWith({ action: 'disconnect', serverName: 'notes' })
   })
 
   it('reuses the last check after cancellation and waits for refreshed settings before checking again', async () => {
@@ -223,7 +315,8 @@ describe('MCP connection details', () => {
       .mockResolvedValue({ ...saved, test: { serverName: 'notes', result: 1 } })
     const inventory = createSnapshotStore({ revision: 1, rows: [], status: 'ready' } as const)
     const watchMcp = vi.fn(() => vi.fn())
-    render(<IntegrationPage t={t} kind="mcp" request={request} useMcpInventory={bindSnapshotSelector(inventory)} watchMcp={watchMcp} />)
+    render(<IntegrationPage t={t} kind="mcp" request={request} useMcpInventory={bindSnapshotSelector(inventory)} watchMcp={watchMcp} profileMcp={vi.fn().mockResolvedValue({ servers: [] })} />)
+    fireEvent.click(await screen.findByText('notes'))
     await screen.findByText(en.mcpLastCheck)
     const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
     for (const action of [en.testConnection, en.edit, en.addServer]) {
@@ -244,13 +337,13 @@ describe('MCP connection details', () => {
 
   it('checks only eligible servers and reports a failed request without displaying private diagnostics', async () => {
     const request = vi.fn().mockRejectedValue(new Error('private-value'))
-    const props = { t, request, serverName: 'notes', revision: 2, test: undefined }
-    const { rerender } = render(<McpCheck {...props} auto={false} />)
+    const check = { ...props, request, rows: [], open: true, revision: 2 }
+    const { rerender } = render(<ServerRow {...check} auto={false} />)
     expect(request).not.toHaveBeenCalled()
-    rerender(<McpCheck {...props} auto />)
+    rerender(<ServerRow {...check} auto />)
     expect((await screen.findByRole('alert')).textContent).toBe(en.testFailed)
     expect(request).toHaveBeenCalledExactlyOnceWith({ action: 'test', revision: 2, serverName: 'notes' })
-    rerender(<McpCheck {...props} auto test={{ serverName: 'notes', result: 'timeout' }} />)
+    rerender(<ServerRow {...check} auto test={{ serverName: 'notes', result: 'timeout' }} />)
     expect(screen.getByRole('alert').textContent).toBe(en.testTimeout)
   })
 })
@@ -519,6 +612,26 @@ describe('PluginManagerPage', () => {
     expect(screen.getByText(en.empty)).toBeTruthy()
     expect(screen.queryAllByRole('listitem')).toHaveLength(0)
     expect(document.querySelectorAll('[data-plugin-count]')).toHaveLength(0)
+  })
+
+  it('filters experimental plugins by name, summary or package and retains the query through details', () => {
+    renderTab({ packages: [
+      pkg({ name: '@acme/voice', optional: true, meta: { title: 'Dictation', description: 'Record audio' } }),
+      pkg({ name: '@acme/teams', optional: true }),
+    ] })
+    fireEvent.click(screen.getByRole('button', { name: en.moreAction }))
+    const search = screen.getByRole('searchbox', { name: en.searchPlugins })
+    for (const value of ['missing', '  AUDIO  ', 'Dictation', 'acme/voice']) {
+      fireEvent.change(search, { target: { value } })
+      if (value === 'missing') expect(screen.getByText(en.noMatches)).toBeTruthy()
+      else expect(screen.getAllByRole('listitem')).toHaveLength(1)
+    }
+    fireEvent.click(screen.getByRole('button', { name: en.openDetail.replace('{name}', 'Dictation') }))
+    fireEvent.click(screen.getByRole('button', { name: en.backToPackage.replace('{name}', en.moreTitle) }))
+    expect(screen.getByDisplayValue('acme/voice')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: en.backToList }))
+    fireEvent.click(screen.getByRole('button', { name: en.moreAction }))
+    expect(screen.getAllByRole('listitem')).toHaveLength(2)
   })
 
   it('opens an official bundle\'s page with its beta tag and no uninstall, and switches it on', () => {

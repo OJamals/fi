@@ -82,6 +82,13 @@ export interface UiWorkspace {
    */
   startSession(workspaceId?: WorkspaceId): void
   /**
+   * Permanently remove the previous chat after fi accepts its replacement and transfer its pin.
+   * @param sessionId - previous chat.
+   * @param revisionId - accepted replacement.
+   * @returns completion after any deletion or pin failure has been reported.
+   */
+  replaceSession(sessionId: SessionId, revisionId: SessionId): Promise<void>
+  /**
    * Archive a Session and clear it when it is the current selection.
    * @param sessionId - Session to archive.
    * @param options - `stopActivity` asks the Host to stop the Session's running work instead of refusing.
@@ -325,6 +332,17 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     void this.openWorkspace(target).catch(
       (reason: unknown) => { console.warn('new session failed:', reason) },
     )
+  }
+
+  async replaceSession(sessionId: SessionId, revisionId: SessionId): Promise<void> {
+    const pinned = this.workspaces.list.getSnapshot().pinnedSessionIds.includes(sessionId)
+    try {
+      await this.sessions.delete(sessionId)
+    } catch {
+      this.notify({ kind: 'revisionDeleteFailed' })
+      return
+    }
+    if (pinned) await this.pinSession(revisionId).catch(() => { this.notify({ kind: 'pinFailed' }) })
   }
 
   async archiveSession(sessionId: SessionId, options: { readonly stopActivity?: boolean } = {}): Promise<void> {

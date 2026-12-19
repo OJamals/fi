@@ -25,6 +25,8 @@ kind: "package-bundle"
 <a id="use-this-package"></a>
 ## 使用本包
 
+[LLM 服务](../../llm/llm/README.zh.md)将已确认的图片能力保存在 `$DSH_HOME/image-probes` 中，重启后可复用。
+
 你会自动获得 fi 核心：随发行版交付的 `web`、`headless`、`sdk` 与 `acp` profile 已包含它，自定义 profile 则把它列为第一个组合包。之后一切无需任何额外配置即可工作。
 
 ### 最小自定义 profile

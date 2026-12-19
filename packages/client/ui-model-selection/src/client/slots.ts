@@ -5,7 +5,7 @@
  * merge lives here.
  */
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
-import type { ChatOptions, ModelSelection } from '@deepseek-ai/dsh-api-remotes/client'
+import type { ModelSelection } from '@deepseek-ai/dsh-api-remotes/client'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ModelDirectoryState } from './directory.ts'
 
@@ -16,9 +16,8 @@ export interface ModelSelectInjected {
   /** The session's shared directory store (same instance the /model popup reads). */
   directory: SnapshotStore<ModelDirectoryState>
   /** Provider route ids displayed in a separate bottom section; selection ids remain unchanged. */
+  subscriptionLabel?: (id: string, name: string) => string
   subscriptionProviders?: SnapshotStore<readonly string[]>
-  /** Replace this chat's overrides when the Host permits Session commands. */
-  setChatOptions?: (options: ChatOptions) => Promise<RemoteResult<void>>
   /** Ensure the shared advisory catalog is loaded (errors land on the store). */
   load: () => void
   /**

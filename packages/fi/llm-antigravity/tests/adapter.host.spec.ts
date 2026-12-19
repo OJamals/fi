@@ -28,9 +28,9 @@ import {
   ANTIGRAVITY_USER_AGENT,
 } from '../src/auth/compat.ts'
 import { ANTIGRAVITY_STATIC_CATALOG, antigravityModelName } from '../src/catalog.ts'
-import { __resetAntigravityModelsCache } from '../src/transport.ts'
+import { __resetAntigravityModelsCache, antigravityContextWindow } from '../src/transport.ts'
 
-const GRANT: AntigravityGrant = { accessToken: 'ya29.test', projectId: 'project-1' }
+const GRANT = { accessToken: 'ya29.test', projectId: 'project-1' } satisfies AntigravityGrant
 const TEST_PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADElEQVQImWNgZGIGAAAOAAeCcsnOAAAAAElFTkSuQmCC'
 const METADATA_PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAABP2lDQ1BpY2MAABiVfZC/SwJxGMY/11WWWA05NBQcJU0FUUtTgYZOEfgj1Kbz/FGgdt33QprLoaloiEZrCaLZxhz6A4KgIQqirdWghpKLrw5aUM/yfnh4Xt6XB5TnvFEQ3RoUirYVDvm1eCKpuV5Q8dLPIGO6IczlSDAKIPSSMGwrzw+936PIeTe9rhfTO6/Xq8kFpbo7UY4FP1Yu+F/udEYYwBfgM0zLBkUDxku2KXkJ8BrrehqUODBlxRNJUPakn2vxieRUiy8lW9FwAJQaoOU6ONXBhfy2vCslv/dkirEI0AeMIggTwv9HpreZCRBgBmRfv3sQ2bnZ1pZnEXqeHOdtElyH0DhynM9Tx2mcgfoIta32/mYF5uugHrS91DFc7cPIQ9vzVWCoDNUbU7f0pqUCXdkNqJ/DQAKGb8G99g3j4l+x2lMbhgAAALRlWElmSUkqAAgAAAAGABIBAwABAAAAAQAAABoBBQABAAAAVgAAABsBBQABAAAAXgAAACgBAwABAAAAAgAAABMCAwABAAAAAQAAAGmHBAABAAAAZgAAAAAAAAA4YwAA6AMAADhjAADoAwAABgAAkAcABAAAADAyMTABkQcABAAAAAECAwAAoAcABAAAADAxMDABoAMAAQAAAP//AAACoAQAAQAAAAIAAAADoAQAAQAAAAEAAAAAAAAAhugH5gAAAAlwSFlzAAAD6AAAA+gBtXtSawAAAA9JREFUCJlj+M/AwPCfAQAH/wH/g4A9ZgAAAABJRU5ErkJggg=='
 
@@ -149,12 +149,93 @@ describe('catalog', () => {
   })
 })
 
+describe('model input and capacity', () => {
+  it('keeps account image support through catalog projection, exact resolution and call preparation', async () => {
+    const model = 'gemini-4-hydrogen-low'
+    const fetcher = vi.fn(async () => Response.json({
+      defaultAgentModelId: model,
+      agentModelSorts: [{ groups: [{ modelIds: ['gemini-pro-agent', 'unreported'] }] }],
+      models: {
+        [model]: { supportsImages: true, maxTokens: 1_048_576 },
+        'gemini-pro-agent': { supportsImages: false },
+        unreported: { supportsImages: 'true' },
+      },
+    }))
+    vi.stubGlobal('fetch', fetcher)
+    const adapter = new AntigravityAdapter(grants(GRANT))
+    const provider = 'antigravity'
+    const exact = await adapter.resolveModel(provider, model)
+    expect(exact).toMatchObject({ inputModalities: ['text', 'image'], context: { contextWindow: 1_048_576 } })
+    const catalog = await adapter.listModels(provider)
+    expect(catalog.map(entry => entry.inputModalities)).toEqual([['text', 'image'], ['text'], undefined])
+    for (const entry of catalog) {
+      expect((await adapter.prepareCall(provider, entry.id)).model.inputModalities).toEqual(entry.inputModalities)
+    }
+    expect((await adapter.resolveModel(provider, 'unlisted')).inputModalities).toBeUndefined()
+    expect(fetcher).toHaveBeenCalledOnce()
+  })
+
+  it('uses the requested model’s live context even before the picker opens', async () => {
+    const model = 'gemini-4-neon-xhigh'
+    const fetcher = vi.fn(async () => Response.json({
+      defaultAgentModelId: model,
+      models: {
+        [model]: { maxTokens: 1_048_576, maxOutputTokens: 262_144 },
+        'gemini-pro-agent': { maxTokens: 128_000, supportsImages: true },
+      },
+    }))
+    vi.stubGlobal('fetch', fetcher)
+    const adapter = new AntigravityAdapter(grants(GRANT), undefined, () => ({ models: [] }))
+    expect((await adapter.resolveModel('antigravity', model)).context).toEqual({ contextWindow: 1_048_576 })
+    const alias = 'antigravity-gemini-3.1-pro-high'
+    expect((await adapter.prepareCall('antigravity', alias)).model).toMatchObject({
+      id: alias, context: { contextWindow: 128_000 }, inputModalities: ['text', 'image'],
+    })
+    const token = { accessToken: GRANT.accessToken, antigravityProjectId: GRANT.projectId }
+    expect(await antigravityContextWindow({ token }, alias)).toBe(128_000)
+    expect(await adapter.listModels('antigravity')).toEqual([])
+    expect(fetcher).toHaveBeenCalledOnce()
+  })
+
+  it('leaves capacity unknown without a usable catalog limit', async () => {
+    const adapter = new AntigravityAdapter(grants(GRANT))
+    vi.stubGlobal('fetch', async () => Response.json({
+      models: { missing: { maxOutputTokens: 4_096 }, invalid: { maxTokens: -1 }, fractional: { maxTokens: 1.2 } },
+    }))
+    for (const id of ['missing', 'invalid', 'fractional', 'unlisted']) {
+      expect((await adapter.resolveModel('antigravity', id)).context).toBeUndefined()
+    }
+    expect((await new AntigravityAdapter(grants(undefined)).resolveModel('antigravity', 'model')).context).toBeUndefined()
+  })
+
+  it('cancels a waiting switch without cancelling shared catalog discovery', async () => {
+    const response = Promise.withResolvers<Response>()
+    const started = Promise.withResolvers<undefined>()
+    vi.stubGlobal('fetch', () => {
+      started.resolve(undefined)
+      return response.promise
+    })
+    const adapter = new AntigravityAdapter(grants(GRANT))
+    const controller = new AbortController()
+    const listing = adapter.listModels('antigravity')
+    await started.promise
+    const switchModel = adapter.resolveModel('antigravity', 'model', controller.signal)
+    await Promise.resolve()
+    controller.abort(new Error('switch cancelled'))
+    await expect(switchModel).rejects.toThrow('switch cancelled')
+    response.resolve(Response.json({ defaultAgentModelId: 'model', models: { model: { maxTokens: 128_000 } } }))
+    expect((await listing).map(entry => entry.id)).toEqual(['model'])
+    expect((await adapter.resolveModel('antigravity', 'model')).context).toEqual({ contextWindow: 128_000 })
+  })
+})
+
 describe('listModels', () => {
   it('answers the static catalog when no grant is stored', async () => {
     const adapter = new AntigravityAdapter(grants(undefined))
     const models = await adapter.listModels('antigravity')
     expect(models.length).toBe(ANTIGRAVITY_STATIC_CATALOG.length)
-    expect(models[0]).toMatchObject({ provider: 'antigravity', inputModalities: ['text', 'image'] })
+    expect(models[0]?.provider).toBe('antigravity')
+    expect(models[0]?.inputModalities).toBeUndefined()
   })
 
   it('prefers the live projected catalog when a grant reaches it', async () => {
@@ -602,6 +683,7 @@ describe('stream', () => {
       stream: first,
       finishCount: first.filter(chunk => chunk.type === 'finish').length,
       replayedAssistantPart: envelope.request.contents[0]?.parts[0],
+      replayedResult: envelope.request.contents[1]?.parts[0],
     }).toEqual(golden('thought-signature-roundtrip'))
   })
 
@@ -769,15 +851,42 @@ describe('stream', () => {
     })))).rejects.toMatchObject({ code: 'UNSUPPORTED_CONTENT' })
   })
 
-  it('maps an upstream refusal to an error finish carrying the status', async () => {
+  it('treats a 429 without structured quota evidence as a rate limit', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('quota exhausted', { status: 429 })))
     const adapter = new AntigravityAdapter(grants(GRANT))
     const chunks = await collect(adapter.stream(request()))
     expect(chunks).toHaveLength(1)
     expect(chunks[0]).toMatchObject({
       type: 'finish',
-      reason: { kind: 'error', failure: { code: 'fi-antigravity/upstream', status: 429 } },
+      reason: { kind: 'error', failure: { code: 'RATE_LIMIT', status: 429 } },
     })
+  })
+
+  it('keeps explicit quota exhaustion out of transient retries without exposing Google error text', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      error: {
+        code: 429,
+        message: 'private prompt',
+        details: [{
+          '@type': 'type.googleapis.com/google.rpc.ErrorInfo',
+          reason: 'QUOTA_EXHAUSTED',
+          metadata: { quotaResetDelay: '1h' },
+        }],
+      },
+    }, { status: 429 })))
+    const chunks = await collect(new AntigravityAdapter(grants(GRANT)).stream(request()))
+    expect(chunks).toEqual([{
+      type: 'finish',
+      reason: {
+        kind: 'error',
+        failure: {
+          code: 'QUOTA',
+          status: 429,
+          message: 'Antigravity quota exhausted (429). Try again in 3600 seconds.',
+          providerRetryAfterMs: 3_600_000,
+        },
+      },
+    }])
   })
 
   it('hands the delay Google hinted on a rate limit to the retry layer', async () => {
@@ -794,9 +903,9 @@ describe('stream', () => {
       reason: {
         kind: 'error',
         failure: {
-          code: 'fi-antigravity/upstream',
+          code: 'RATE_LIMIT',
           status: 429,
-          message: 'Antigravity upstream answered 429',
+          message: 'Antigravity rate limit reached (429). Try again in 4 seconds.',
           providerRetryAfterMs: 4_000,
         },
       },

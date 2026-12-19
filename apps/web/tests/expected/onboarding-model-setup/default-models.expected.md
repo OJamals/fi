@@ -1,14 +1,16 @@
 - dialog "设置":
-  - navigation:
+  - navigation "设置":
     - text: 设置
     - button "通用设置"
     - button "模型"
     - button "内置插件"
+    - button "钩子"
+    - button "MCP 服务器"
     - button "Agent 预设"
   - button "打开配置文件"
   - button "关闭"
   - heading "模型" [level=2]
-  - paragraph: 填入各提供商的 API 密钥即可使用其模型。
+  - paragraph: 填写 API 密钥或连接自定义接口。
   - list:
     - listitem:
       - text: DeepSeek
@@ -45,9 +47,9 @@
             - /placeholder: 256K
           - group "输入类型 1":
             - text: 输入类型
-            - checkbox "文本" [checked]
+            - checkbox "文本" [checked] [disabled]
             - text: 文本
-            - checkbox "图片" [checked]
+            - checkbox "图片"
             - text: 图片
           - textbox "模型 ID 2":
             - /placeholder: 模型 ID

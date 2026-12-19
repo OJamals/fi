@@ -69,7 +69,7 @@ Web 和桌面配置均包含[电脑操作](../../computer-use/cua/README.zh.md)�
 
 ### 按会话的 agent 设置
 
-网页端和桌面端的新会话使用[自适应 PTC](../../core/agent-tool-presentation/README.zh.md)。模型只直接调用 `run_code`。简短追问最多可回溯六条用户消息，包含当前输入。切换任务时，工具说明会立即更新。已有会话按记录的预设重新打开。注册表忽略之前保存的选择。自定义配置可启用 `ui-agent-preset` 并将 `agent-preset-registry.config.allowSelectedDefault` 设为 `true` 以手动选择预设。插件管理器仍要求配置可编辑，并逐次检查操作权限。
+网页端和桌面端只提供一个自动 Cordis 组合 [`ptc`](presets/ptc.patch.yml)。[自适应工具展示](../../core/agent-tool-presentation/README.zh.md)根据当前任务、项目和相关会话历史生成说明。模型只直接调用 `run_code`。注册表忽略已保存的选择。除非配置显式声明了原 ID，否则 `standard`、`minimal` 和 `cordis` 历史会话都使用自动组合重新打开。插件管理仍会逐项检查审批权限。
 
 -----
 
@@ -79,11 +79,11 @@ Web 和桌面配置均包含[电脑操作](../../computer-use/cua/README.zh.md)�
 <details>
 <summary>实现细节——点击展开</summary>
 
-此 bundle 由一层五个文件的补丁和一个运行时胶水插件组成：`cordis.patch.yml` 承载宿主行和 preset 注册表，每个 `presets/<id>.patch.yml` 插入一条随发行版交付的 preset 声明，按 `dsh.bundle.patch` 列出的顺序应用。存储栈与投影缓存来自 `dsh-base`；Web 叠加层的工作区和消息反馈条目消费共享的 `storageDomain` 服务。补丁重述 base 有意省略的界面专用值，插入 Web 专用宿主条目和浏览器插件列表，再将 Agent 层移到预设后面。胶水插件负责 dist 服务、信任采样、提示词段落、bash 变量和就绪通知。`office-to-pdf` 条目为宿主消费者挂载一个延迟创建引擎的 [Office 转换提供方](../../document/office-to-pdf/README.zh.md)，使用此 bundle 的 Desktop 组合也共享该提供方。 转换服务的 Remote 方法负责预览读取授权，Document Preview 负责 Office 查看器和客户端缓存。
+此 bundle 先加载 `cordis.patch.yml` 中的宿主和注册表，再加载 `presets/ptc.patch.yml` 中的智能体声明。存储栈与投影缓存来自 `dsh-base`；Web 叠加层的工作区和消息反馈条目消费共享的 `storageDomain` 服务。补丁重述 base 有意省略的界面专用值，插入 Web 专用宿主条目和浏览器插件列表，再将 Agent 层移到预设后面。胶水插件负责 dist 服务、信任采样、提示词段落、bash 变量和就绪通知。`office-to-pdf` 条目为宿主消费者挂载一个延迟创建引擎的 [Office 转换提供方](../../document/office-to-pdf/README.zh.md)，使用此 bundle 的 Desktop 组合也共享该提供方。 转换服务的 Remote 方法负责预览读取授权，Document Preview 负责 Office 查看器和客户端缓存。
 
 ### patch 语义
 
-patch 会替换目标行的整个 `config`，因此每个 Web 行都重述自己拥有的每个键：基础行上的 persona 前缀与后缀模板、`FI_TOOLS_MODE` PTC mode 开关与 `session-query-sqlite` 值，随后 `insert` 添加 Web 宿主行、传输层与浏览器名录。base 以进程级挂载的按 agent 工具行在这里被禁用，由 preset 名录接管；每项宿主层与 preset 层归属决策的理由以行内注释写在 patch 里。
+patch 会替换目标行的整个 `config`，因此每个 Web 行都重述自己拥有的每个键：基础行上的 上下文中的 `session-query-sqlite` 值，随后 `insert` 添加 Web 宿主行、传输层与浏览器名录。base 以进程级挂载的按 agent 工具行在这里被禁用，由 preset 名录接管；每项宿主层与 preset 层归属决策的理由以行内注释写在 patch 里。
 
 ### 就绪宣告
 
@@ -100,7 +100,7 @@ URL 行与浏览器交接都是就绪信号：监督方一观察到该行就发�
 | [`src/index.ts`](src/index.ts) | `web-app` 粘合插件：dist 解析、LAN 信任采样、提示词段落、bash 变量、URL 行、浏览器交接 |
 | [`src/startup.ts`](src/startup.ts) | `web-startup` 提供方：`--host`、`--port`、`--trusted-host`、`--no-open`、`--help` |
 | [`cordis.patch.yml`](cordis.patch.yml) | Web patch：重述的基础值、Web 宿主行、浏览器名录、preset 注册表 |
-| [`presets/`](presets) | 每个随发行版交付的 preset（`standard`、`ptc`、`minimal`、`cordis`）各一条 `@deepseek-ai/dsh-agent-preset` 声明，各自一个补丁文件 |
+| [`presets/ptc.patch.yml`](presets/ptc.patch.yml) | 自动智能体声明 |
 | — | 不发布运行时不变式伴生入口；每项贡献（frontend-static 子插件、提示词段落、bashEnv 注册）都会随 fiber 由注册表释放，且每个所属注册表的包负责该关系的不变式；本包不持有需要审计的可变状态。 |
 | [`tests/web-app.spec.ts`](tests/web-app.spec.ts) | dist 解析、回退席位、提示词段落、就绪宣告 |
 | [`tests/startup.spec.ts`](tests/startup.spec.ts) | 在真实 Loader 树上的命令行解析 |
@@ -135,7 +135,7 @@ URL 行与浏览器交接都是就绪信号：监督方一观察到该行就发�
 
 #### 模型看到什么
 
-当 `surfaceContext` 为 true 时，`harness:source` 段落标明磁盘上的 Harness 实现，但不会声称它就是工作目录；全局段落 `app:web-surface`（first-party 顺序 10100，位于可复用指令之后）则向模型说明 GUI：规范的本地 URL、「this page」指代什么、更新约定（重载接收端始终开启；无刷新重载还需要 `pnpm run dev:web` watcher），以及不要启动替代服务器的指令。`DSH_WEB_URL` 还会连同描述出现在受管 bash 环境中，每次调用时从运行中的服务器解析。当它为 false 时，这两个段落和该变量都不会注册。
+启用 `surfaceContext` 后，`app:web-surface` 会标明当前界面，要求模型先检查界面再描述其内容。桌面端说明当前窗口和本地服务。Web 端还会提供不含凭据的 URL、`harness:source` 源码目录，以及自动更新客户端所需的 `pnpm run dev:web` 监听器信息。两种配置都会通过受管 shell 的 `DSH_WEB_URL` 提供当前服务地址。关闭该选项会省略这两个段落和变量。
 
 #### Token 影响
 

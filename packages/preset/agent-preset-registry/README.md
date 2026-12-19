@@ -31,17 +31,19 @@ Choose an Agent’s tools, prompt sections and skills through declarative preset
 - id: agent-preset-registry
   name: '@deepseek-ai/dsh-agent-preset-registry'
   config:
-    default: standard
-- id: preset-standard
+    default: example
+- id: preset-example
   name: '@deepseek-ai/dsh-agent-preset'
   config:
-    id: standard
+    id: example
     plugins: []
 ```
 
 | Field | Default | Meaning |
 |---|---|---|
 | `default` | required | Preset ID used when none is requested |
+
+Selection settings update live without disposing mounted revisions. `legacyIds` maps retired IDs to `default` only when no declaration owns them. An unknown ID still fails. A blank-session selection rechecks turn state after activation and commits the binding and event together.
 
 The Web definitions come from the `dsh-web-app` bundle. Definitions are ordinary plugin rows; the registry neither scans directories nor accepts preset paths. The `selectedDefault` field retains the last picker choice. By default it overrides `default` for new sessions. Web and Desktop set `allowSelectedDefault: false` so new sessions use the deployment default without erasing the saved choice. A profile patch may still carry the retired `modeSelectionEnabled` field; the registry declares no such field and neither reads nor rewrites it.
 

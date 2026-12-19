@@ -12,6 +12,7 @@ import { AssistantMessageEventStream } from '@earendil-works/pi-ai/utils/event-s
 import { normalizeContext } from '@earendil-works/pi-ai/utils/transcript'
 import type { Api, Model, OpenAICompletionsCompat, Provider } from '@earendil-works/pi-ai'
 import { resolveProfiles } from '../src/config.ts'
+import { catalogModels, catalogProviderIds } from '../src/catalog.ts'
 import { createModels, createProvider, getSupportedThinkingLevels } from '../src/models.ts'
 import { buildProvider, supportedProtocols } from '../src/provider.ts'
 import { assemble } from './assemble.ts'
@@ -69,6 +70,27 @@ async function harness(config: LlmPiAi.Options): Promise<Context> {
   return ctx
 }
 
+it('uses the same context window for switches and prepared calls on every catalog route', async () => {
+  const providers = Object.fromEntries(catalogProviderIds().map(provider => [provider,
+    catalogModels(provider).size > 0 ? {} : {
+      api: 'openai-completions', baseURL: 'https://fixture.test/v1', models: [{ id: 'dynamic', contextWindow: 32_768 }],
+    },
+  ]))
+  const profiles = resolveProfiles(providers)
+  const adapter = new PiAiAdapter({ profiles: () => profiles, resolveApiKey: async () => undefined, auth: memoryAuth() })
+  for (const provider of catalogProviderIds()) {
+    const catalog = catalogModels(provider)
+    const expected = catalog.size > 0 ? [...catalog.values()] : [{ id: 'dynamic', contextWindow: 32_768 }]
+    for (const { id, contextWindow } of expected) {
+      const route = `${provider}/${id}`
+      const resolved = await adapter.resolveModel(provider, id)
+      const prepared = await adapter.prepareCall(provider, id)
+      expect(resolved.context?.contextWindow, route).toBe(contextWindow)
+      expect(prepared.model.context?.contextWindow, route).toBe(contextWindow)
+    }
+  }
+})
+
 describe('hand-declared providers', () => {
   it('serves a route pi-ai has never heard of from its own declaration', async () => {
     const server = await mockServer([{ events: textEvents }])
@@ -95,7 +117,7 @@ describe('hand-declared providers', () => {
     const ctx = await harness(gateway(`${server.url}/v1`))
 
     expect(await ctx.llm.listModels('acme-gateway')).toEqual([
-      { provider: 'acme-gateway', id: 'acme-large', name: 'Acme Large', inputModalities: ['text'] },
+      { provider: 'acme-gateway', id: 'acme-large', name: 'Acme Large' },
     ])
     const info = await ctx.llm.resolveModelInfo('acme-gateway', 'acme-large')
     expect(info).toMatchObject({
@@ -268,7 +290,7 @@ describe('hand-declared providers', () => {
     const listed = async (provider: string): Promise<Record<string, readonly string[] | undefined>> =>
       Object.fromEntries((await ctx.llm.listModels(provider)).map(model => [model.id, model.inputModalities]))
 
-    expect(await listed('acme-gateway')).toEqual({ bare: ['text'], seeing: ['text', 'image'] })
+    expect(await listed('acme-gateway')).toEqual({ bare: undefined, seeing: ['text', 'image'] })
     expect(await listed('vision-gateway')).toEqual({ bare: ['text', 'image'], deaf: ['text'] })
     expect((await ctx.llm.resolveModelInfo('acme-gateway', 'seeing')).inputModalities).toEqual(['text', 'image'])
 

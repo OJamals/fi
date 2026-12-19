@@ -22,7 +22,7 @@ import type { FlowMotionRows } from '../chat/flow-motion.ts'
 import type { ToolCallId } from './store.ts'
 import type { ChatConversationViewNode, ChatNode, ChatNodeKind } from './chat-nodes.ts'
 import type {
-  ChatNodeProcessSource, ChatNodeSource, ChatSnapshot, ChatTurnProcessPresentation,
+  ChatNodeProcessSource, ChatNodeSource, ChatSnapshot, ChatTurnProcessPresentation, TurnErrorNode,
 } from './snapshot.ts'
 import type { TurnProcessSpec } from './turn-process.ts'
 import type { PerformanceUsageMode } from '../../chat-settings.ts'
@@ -66,6 +66,8 @@ export type QuotaNoticeCode = 'QUOTA' | 'ACCOUNT_QUOTA'
 
 /** The notice on display; `seq` keys remounts so an unretained later notice restarts its transient display. */
 export interface QuotaNoticeState {
+  /** Same display-safe limits as the persistent failure row. */
+  quota?: TurnErrorNode['quota']
   /** Stable failure code retained in the Session log. */
   code: QuotaNoticeCode
   /** Per-publication sequence; the host keys its surface by it. */
@@ -76,7 +78,7 @@ export interface QuotaNoticeState {
 export interface QuotaNoticeOwnerProps {
   /** Stable failure code retained in the Session log. */
   code: QuotaNoticeCode
-  /** Provider-neutral notice copy in the active locale. */
+  /** Localized notice with any known tier and retry time. */
   message: string
   /** Take the notice down. */
   dismiss: () => void

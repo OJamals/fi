@@ -115,6 +115,8 @@ function harness(options: {
   const props: ModelSetupDialogProps = {
     stepId: 'model-setup',
     automatic: true,
+    welcome: undefined,
+    useWelcome: unusedHook,
     complete,
     openSection,
     useSessions: unusedHook,

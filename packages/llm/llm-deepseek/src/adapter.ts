@@ -1,6 +1,6 @@
 /** Direct Messages transport with one cancellable lifecycle per model request. */
 
-import { attributionHeaders, LlmAdapter, LlmError } from '@deepseek-ai/dsh-llm'
+import { attributionHeaders, imageProbeScope, LlmAdapter, LlmError } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, ImageAttachmentAccessResolver, PreparedAdapterCall, StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { DeepSeekLlmApiJson } from '@deepseek-ai/dsh-deepseek-llm-api-extensions'
 import { idleWatchdog, timeoutOf } from '@deepseek-ai/dsh-timeout'
@@ -42,7 +42,22 @@ export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapt
   }
   override prepareCall(provider: string, model: string, _signal?: AbortSignal): Promise<PreparedAdapterCall> {
     const connection = this.dependencies.options()
-    return Promise.resolve({ model: modelInfo(connection, provider, model), stream: options => this.generate(options, connection) })
+    const info = modelInfo(connection, provider, model)
+    return Promise.resolve({
+      model: info,
+      stream: (options: GenerateOptions) => this.generate(options, connection),
+      ...info.inputModalities === undefined ? {
+        imageProbeScope: async () => {
+          const auth = await this.dependencies.resolveAuth(connection)
+          return imageProbeScope(connection.baseURL, JSON.stringify(auth.headers))
+        },
+        streamWithImages: (options: GenerateOptions) => this.generate(options, {
+          ...connection,
+          models: [{ ...connection.models.find(entry => entry.id === model), id: model, inputModalities: ['text', 'image'] },
+            ...connection.models.filter(entry => entry.id !== model)],
+        }),
+      } : {},
+    })
   }
   stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
     return this.generate(options, this.dependencies.options())

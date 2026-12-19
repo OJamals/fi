@@ -1,0 +1,17 @@
+- id: fi-opencode
+  disabled: true
+- id: llm-pi-ai
+  config:
+    providers:
+      opencode-console:
+        displayName: OpenCode
+        api: openai-completions
+        baseURL: http://127.0.0.1:8317/v1
+        apiKeyEnv: FIXTURE_BRIDGE_KEY
+        headers:
+          x-auth2api-provider: opencode
+        models:
+          - id: fixture-model
+            name: Fixture model
+            contextWindow: 128000
+            maxTokens: 8192

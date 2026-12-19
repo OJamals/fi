@@ -59,7 +59,7 @@ The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-a
 
 ### Exposing the tool
 
-Each delegation tool row names one provider and needs its own `toolName`, so the model sees static tools rather than a dynamic provider selector. Full Agent Presets carry a matching default tool row with `disabled: true`; copy a preset and remove that field to expose `subagent_codex` only to agents composed from the copy.
+Each delegation tool names one provider and has its own `toolName`. [Automatic](../../bundle/web-app/presets/ptc.patch.yml) declares `subagent_codex` with `disabled: true`. To expose it, remove that field from the matching delegation row in your profile’s complete `preset-ptc` override.
 
 ```yaml
 - id: jobs
@@ -75,7 +75,7 @@ Each delegation tool row names one provider and needs its own `toolName`, so the
     maxDepth: provider-managed
 ```
 
-The `one-shot` policy keeps omitted or `false` `run_in_background` calls in the foreground, while explicit `true` returns a parent-owned Job id for `job_output` or `job_kill`; the base host and full presets already provide the generic Job registry and controls.
+The `one-shot` policy keeps omitted or `false` `run_in_background` calls in the foreground, while explicit `true` returns a parent-owned Job id for `job_output` or `job_kill`; the base host and Automatic already provide the generic Job registry and controls.
 
 ### What you get
 

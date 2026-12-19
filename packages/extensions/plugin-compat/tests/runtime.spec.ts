@@ -701,3 +701,35 @@ it('keeps a manual server off until enabled and loads it only for newly composed
     await rm(home, { recursive: true, force: true })
   }
 }, 15_000)
+
+it('applies plugin tool exclusions and removal when composing new agents', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'fi-managed-tools-'))
+  const ctx = await harness()
+  try {
+    const path = join(home, 'plugin')
+    await mkdir(path)
+    await writeFile(join(path, '.mcp.json'), JSON.stringify({ mcpServers: { demo: {
+      command: process.execPath,
+      args: ['--import', import.meta.resolve('tsx/esm'), fileURLToPath(new URL('../../../mcp/mcp-client/tests/fixture-server.ts', import.meta.url))],
+    } } }))
+    await ctx.plugin(PluginCompatService, { home })
+    const service = ctx.pluginCompat
+    const added = await service.integrations({ action: 'import', revision: 0, path })
+    const serverName = added.servers[0]!.server.serverName
+    await service.integrations({ action: 'server', revision: 1, change: { action: 'tool', serverName, tool: 'add', enabled: false } })
+    await service.integrations({ action: 'server', revision: 2, change: { action: 'toggle', serverName, enabled: true } })
+    const first = await ctx.agents.create({ sessionId: SessionId('approved') })
+    const prefix = 'mcp__' + serverName + '__'
+    expect(ctx.tools.get(prefix + 'add', first.agent)).toBeUndefined()
+    expect(ctx.tools.get(prefix + 'greet', first.agent)).toBeDefined()
+    await service.integrations({ action: 'server', revision: 3, change: { action: 'delete', serverName } })
+    const next = await ctx.agents.create({ sessionId: SessionId('removed') })
+    expect(ctx.tools.get(prefix + 'greet', next.agent)).toBeUndefined()
+    expect(ctx.tools.get(prefix + 'greet', first.agent)).toBeDefined()
+    await next.dispose()
+    await first.dispose()
+  } finally {
+    await ctx.fiber.dispose()
+    await rm(home, { recursive: true, force: true })
+  }
+}, 20_000)

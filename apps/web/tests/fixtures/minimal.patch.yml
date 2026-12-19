@@ -1,6 +1,4 @@
-# Agent preset minimal: one `@deepseek-ai/dsh-agent-preset` declaration inserted
-# after the web patch. Edits saved from the Web editor override this row's
-# `config.plugins` by id from the profile patch.
+# Historical persistent-shell fixture for custom-profile recordings.
 - insert:
     - id: preset-minimal
       name: '@deepseek-ai/dsh-agent-preset'

@@ -15,11 +15,11 @@
   en: b7e2f55197654055
   zh: d0dd062d6c570784
 /fi-llm-subscriptions/authorization-and-configuration:
-  en: 079bd9169e358b8d
-  zh: 82c2ef1a2311021d
+  en: 161f8ccb084381bf
+  zh: a86ba56947f06b46
 /fi-llm-subscriptions/protocol-sources:
-  en: cb1c4a1a8f016040
-  zh: e1c521395c3af323
+  en: efd913eddb2e0311
+  zh: 35cce3c798cfcae3
 /fi-llm-subscriptions/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -27,8 +27,8 @@
   en: 2835eef9a46c9bf8
   zh: abad818cdd067b7e
 /fi-llm-subscriptions/model-experience/subscription-requests/what-the-model-sees:
-  en: 0dcff30c193d3a23
-  zh: e9e569b17588adc3
+  en: 5807abf4ce9e60f9
+  zh: cea99b4d34d67410
 /fi-llm-subscriptions/model-experience/subscription-requests/token-effect:
   en: 8fef609da20f9916
   zh: d6f501d18a373008
@@ -36,8 +36,8 @@
   en: 017298fae6cf35ef
   zh: 03aed37babcf7bc8
 /fi-llm-subscriptions/known-limitations-and-deferred-work:
-  en: 0dc275dae6d35fdb
-  zh: 340c5b67150e3d93
+  en: 94b04a476f949b40
+  zh: cd06619bca3f1ed8
 /fi-llm-subscriptions/known-limitations-and-deferred-work/dev-note:
   en: 0a1253c6f7b5e8b9
   zh: 9f56528562c7c914

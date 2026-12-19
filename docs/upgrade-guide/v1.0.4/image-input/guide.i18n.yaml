@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v1.0.4/image-input/guide.md
+/:
+  en: 0205bfa167a05206
+  zh: 1f6dc5698c8cc9b1
+/undeclared-image-input-now-triggers-a-visual-check:
+  en: 27a5c42124aa7de8
+  zh: 8251c52f6c7209ed
+/undeclared-image-input-now-triggers-a-visual-check/change:
+  en: f8af570599db5a19
+  zh: 03b7ed392f21cf09
+/undeclared-image-input-now-triggers-a-visual-check/migration:
+  en: aa7d57dc84de7c9f
+  zh: b727188fc582fab4

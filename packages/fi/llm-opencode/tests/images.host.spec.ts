@@ -119,7 +119,8 @@ describe('OpenCode image input modalities', () => {
     serve(catalog('@ai-sdk/openai-compatible', ['text']), '@ai-sdk/openai-compatible')
     expect(await adapter.resolveModel('opencode-console', 'friendly')).toMatchObject({ inputModalities: ['text'] })
     serve(catalog('@ai-sdk/openai-compatible', undefined), '@ai-sdk/openai-compatible')
-    expect(await adapter.discoverModels('opencode-console')).toMatchObject([{ id: 'friendly', inputModalities: ['text'] }])
+    expect((await adapter.discoverModels('opencode-console'))[0]?.inputModalities).toBeUndefined()
+    expect(await adapter.prepareCall('opencode-console', 'friendly')).toHaveProperty('streamWithImages', expect.any(Function))
   })
 
   it('takes registry modalities unless the Console overrides them', async () => {

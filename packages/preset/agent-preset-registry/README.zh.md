@@ -31,17 +31,19 @@ kind: "package-reference"
 - id: agent-preset-registry
   name: '@deepseek-ai/dsh-agent-preset-registry'
   config:
-    default: standard
-- id: preset-standard
+    default: example
+- id: preset-example
   name: '@deepseek-ai/dsh-agent-preset'
   config:
-    id: standard
+    id: example
     plugins: []
 ```
 
 | 字段 | 默认值 | 含义 |
 |---|---|---|
 | `default` | 必填 | 未显式指定时使用的 preset ID |
+
+选择设置可实时更新，已挂载的版本保持运行。`legacyIds` 仅在没有声明使用原 ID 时，将旧 ID 映射到 `default`。未知 ID 仍会报错。空会话在激活后重新检查轮次状态，并同步提交绑定和事件。
 
 Web 内置定义来自 `dsh-web-app` bundle。定义使用普通插件行；注册表不扫描目录，也不接受 preset 路径。`selectedDefault` 保留上次选择的预设，默认会覆盖新会话的 `default`。网页端和桌面端设置了 `allowSelectedDefault: false`，新会话使用部署默认值，同时保留之前的选择。profile patch 仍可能带有已废弃的 `modeSelectionEnabled` 字段；注册表未声明该字段，既不读取也不重写它。
 

@@ -542,7 +542,7 @@ describe('web e2e: long Chat scroll contract', () => {
       await openSeed(page, fixture, fixture.markers.assistant(8))
       await openSettings(page, 'en')
       await page.getByRole('dialog', { name: 'Settings', exact: true })
-        .getByText('When to Collapse Work Details', { exact: true }).locator('../..')
+        .getByText('Collapse work details', { exact: true }).locator('../..')
         .getByRole('button', { name: 'On completion', exact: true }).click()
       await page.getByRole('menuitem', { name: 'On next message', exact: true }).click()
       await page.keyboard.press('Escape')
@@ -681,7 +681,7 @@ describe('web e2e: long Chat scroll contract', () => {
         await page.getByRole('button', { name: 'Send message', exact: true }).click()
         await page.getByText('CHAT_MODE_REPLY', { exact: false }).waitFor()
         replyStarted = true
-        await selectPreference('When to Collapse Work Details', 'On next message')
+        await selectPreference('Collapse work details', 'On next message')
         await page.locator('[data-chat-flow][data-chat-motion=""]').waitFor()
         await returnToBottom()
         const standard = await geometry()
@@ -747,7 +747,7 @@ describe('web e2e: long Chat scroll contract', () => {
       const dialog = page.getByRole('dialog', { name: 'Settings', exact: true })
       for (const [title, choice] of [
         ['Work details', 'Standard'],
-        ['When to Collapse Work Details', 'On next message'],
+        ['Collapse work details', 'On next message'],
       ] as const) {
         await dialog.getByText(title, { exact: true }).locator('../..').getByRole('button').click()
         await page.getByRole('menuitem', { name: choice, exact: true }).click()

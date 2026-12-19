@@ -39,8 +39,8 @@ export interface SubscriptionOptions {
   refreshMarginMs: number
   /** Context capacity when the provider catalog omits it. */
   defaultContextWindow: number
-  /** Default output token cap. */
-  defaultMaxTokens: number
+  /** Optional output cap when the caller omits maxTokens. Otherwise the provider decides. */
+  defaultMaxTokens?: number
   /** AWS region for Kiro device authorization and inference. */
   kiroRegion: string
 }

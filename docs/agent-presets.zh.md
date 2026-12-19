@@ -1,141 +1,37 @@
-# Agent 预设指南
+# 自动 Cordis 与项目记忆
 
 [English](agent-presets.md) | 中文
 
-预设定义了一个 agent 会话可以访问哪些工具与能力。
+网页版和桌面版都使用同一个**自动**智能体。选择模型和项目文件夹后，直接描述任务即可。你可以在同一会话中先审查代码，再撰写发布说明。原有权限设置始终有效。
 
-## 预设类型
+## 智能体如何适应任务
 
-| 预设 | 说明 |
-|--------|-------------|
-| `standard` | 具备全部工具的完整 coding agent |
-| `minimal` | 固定提示词、仅 shell |
-| `comprehensive` | 面向企业工作流的强化预设 |
-| `ptc` | 生产测试配置 |
+fi 根据你的消息选择工具说明，也可以检查工作目录中是否有 `.git`、`package.json` 或 `pyproject.toml` 等项目标记。发送“继续”可以接着处理最近的任务。切换任务时，fi 会替换系统提示词中与上一项任务有关的工具说明。
 
-## 预设结构
+例如，请求“找出失败的测试”时，fi 会加入文件搜索和命令行工具说明。请求“写一首俳句”时，fi 会省略这些说明。模型仍可按需查询其他可用工具。显示或隐藏说明不会改变工具权限。
 
-每个预设是一个目录，包含：
+## 哪些信息会跨会话保留
 
-- `agent.cordis.yml` —— 组合文件（必需）
-- `preset.yml` —— 元数据（名称、描述）
+识别出项目后，fi 可以从同一工作区文件夹下其他会话中已完成的请求里提取偏好。请用简短、直接的英文语句表达偏好。下表列出了支持的偏好类型。
 
-## 组合规则
+| 在一个会话中发送 | 对后续请求的影响 |
+|---|---|
+| “We use pnpm.” | 处理编程任务时，fi 可以提示模型使用 pnpm。如果只识别到一个依赖锁文件，则以该文件为准。 |
+| “Always use Vitest.” | 你要求运行测试时，fi 可以提示模型使用 Vitest。 |
+| “I prefer concise answers.” | fi 可以将简洁回复的偏好带到新会话中。明确要求详细解释时，本次请求以你的要求为准。 |
 
-### Host 平面与预设平面
+遇到相似任务时，fi 还可以加入之前成功使用过的只读工具说明。较新的失败记录会屏蔽更早的成功记录。回忆只覆盖有限的会话历史，重要的项目规则请写入 `AGENTS.md`。
 
-**Host 组合**（base.cordis.yml、web.cordis.yml）：
+## 更正或清除偏好
 
-- 注册表（工具、会话、agent）
-- 持久化、沙箱、审批栈
-- 模型路由
-- 跨会话服务
+新偏好会替换旧偏好。例如，发送“Switch to Jest.” 即可更改测试框架。要屏蔽之前的偏好和工具结果，请单独发送一条 **Forget project memory** 消息。只要这条消息仍在回忆窗口内，重置就有效。归档或删除来源会话后，后续回忆会排除该会话。这些操作都会保留原有提示词和日志。
 
-**预设组合**（agent.cordis.yml）：
+## 模型会收到什么
 
-- 单会话的工具插件
-- persona 与提示词分节
-- 压缩策略
-- 会话本地状态
+fi 在本地从现有会话日志中筛选提示。选中的提示和工具说明会随当前请求发送给模型提供方，并记录在当前会话中。回忆不会带入其他会话的原文、工具输出或附加的 Chrome 网页文本。无需另行配置记忆服务。
 
-### Isolate Realm
+## 配置与旧会话
 
-在预设中发布的任何服务都**必须**位于带有 `isolate` realm 的组内：
+[网页版和桌面版组合包](../packages/bundle/web-app/README.zh.md) 只声明一次自动智能体，ID 为 `ptc`，即程序化工具调用（Programmatic Tool Calling）。Cordis 根据声明加载插件。fi 在对话过程中生成当前提示词，配置文件保持不变。
 
-```yaml
-- id: my-group
-  name: cordis:group
-  group: true
-  isolate:
-    myService: true  # Entry-local realm
-  config:
-    - id: provider-row
-      name: '@deepseek-ai/dsh-my-service'
-```
-
-没有 `isolate` 时，服务会发布到根 realm（进程全局），从而导致：
-
-- 第二个会话挂载该预设时发生冲突
-- Host 读取方解析到错误的实例
-
-### 行分类
-
-| 分类 | 是否需要 Isolate？ | 示例 |
-|----------|----------------|---------|
-| 工具（消费 Host） | 不需要 | `tool-bash`、`tool-fs` |
-| 服务（发布） | **需要** | `plan-mode`、`compaction` |
-| Host 提供方 | **需要** | `workflow-worker-thread` |
-
-## 创建自定义预设
-
-1. 复制一个现有预设目录
-2. 编辑 `preset.yml` 以更新名称与描述
-3. 编辑 `agent.cordis.yml` 以修改组合
-4. 用 `standingKeyFor(id)` 验证
-
-## 工具组织
-
-### Shell 工具
-
-- `tool-bash` / `tool-pwsh` —— 一次性命令
-- `tool-bash-persistent` / `tool-pwsh-persistent` —— 持久会话
-
-### 文件系统工具
-
-- `tool-fs` —— 读写文件
-- `tool-fs-search` —— grep/glob 搜索
-
-### subagent 工具
-
-- `tool-subagent` —— 派生新 agent
-- `tool-subagent-fork` —— 继承上下文
-- `tool-subagent-control` —— 管理 agent
-
-### 工作流工具
-
-- `tool-workflow` —— 执行工作流
-- `tool-ralph` —— 规格驱动的 agent 循环
-
-## 配置选项
-
-### Persona
-
-```yaml
-- id: persona
-  name: '@deepseek-ai/dsh-persona'
-  config:
-    prefix: You are a coding assistant.
-    suffix: Your working directory is {{cwd}}.
-```
-
-### Web 工具
-
-```yaml
-- id: tool-web
-  name: '@deepseek-ai/dsh-tool-web'
-  config:
-    fetch: true
-    searchTimeoutMs: 60000
-```
-
-## 调试
-
-### 挂载验证
-
-```
-standingKeyFor('my-preset')
-```
-
-返回成功或具体错误：
-
-- `Cannot find package ...` —— 缺少依赖
-- `invalid config: ...` —— 配置非法
-- `N row(s) did not activate` —— 缺少服务
-- `row(s) published process-global service(s)` —— 缺少 isolate realm
-
-### 检查提供方
-
-```
-cordis_inspect what:"services"
-cordis_inspect what:"api" name:"agentPresets"
-```
+有关回忆范围和关闭方法，请参阅[自适应工具展示](../packages/core/agent-tool-presentation/README.zh.md#use-this-package)。如果你用过标准、精简或创造模式，请在重新打开受限会话前阅读[升级指南](upgrade-guide/v1.0.4/adaptive-cordis/guide.zh.md)。自动模式提供的工具比原精简模式更多。

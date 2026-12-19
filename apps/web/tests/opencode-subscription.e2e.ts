@@ -43,7 +43,8 @@ describe('web e2e: OpenCode Console subscription', () => {
         models: { friendly: { modelID: 'wire-model', name: 'Friendly', capabilities: { input: ['text'], output: ['text'] } } },
       } } }))
     }
-    scaffold = await launchWebScaffold({ profile: { packages: [{
+    const extraOverlayPath = fileURLToPath(new URL('./pin-browse-picker.overlay.yml', import.meta.url))
+    scaffold = await launchWebScaffold({ extraOverlayPath, profile: { packages: [{
       dir: fileURLToPath(new URL('../../../packages/fi/runtime-bundle', import.meta.url)), enabled: true,
     }, {
       dir: fileURLToPath(new URL('../../../packages/fi/authorization-bundle', import.meta.url)), enabled: true,
@@ -78,9 +79,13 @@ describe('web e2e: OpenCode Console subscription', () => {
     const section = dialog.getByRole('region', { name: 'Sign in with your subscription' })
     const selector = section.getByLabel('Subscription provider')
     await selector.waitFor({ timeout: 10_000 })
+    expect(await selector.locator('option').allTextContents()).toEqual([
+      'claude', 'codex', 'grok', 'antigravity', 'opencode', 'ollama cloud', 'github copilot', 'cursor', 'kiro', 'cline free / pass',
+    ])
     await selector.selectOption('fi-opencode/opencode-console')
-    await section.getByRole('button', { name: 'Set up OpenCode Console provider' }).click()
-    await expect.poll(() => section.innerText(), { timeout: 15_000 }).toContain('opencode console is ready')
+    await section.getByRole('button', { name: 'Set up opencode provider' }).click()
+    await expect.poll(() => section.innerText(), { timeout: 15_000 }).toContain('opencode is ready')
+    await dialog.getByRole('region', { name: 'Subscriptions', exact: true }).getByRole('button', { name: 'Edit opencode (opencode-console)' }).waitFor()
     expect(catalogCalls).toBeGreaterThan(0)
     const profile = await readFile(join(scaffold.harnessHome, 'profiles', 'scaffold', 'cordis.patch.yml'), 'utf8')
     expect(profile).toContain('opencode-console:')
@@ -100,7 +105,7 @@ describe('web e2e: OpenCode Console subscription', () => {
     const trigger = page.getByRole('button', { name: /Select model/ })
     await trigger.click()
     await page.getByRole('menuitem', { name: /^Model/ }).click()
-    await page.getByRole('menuitem', { name: 'opencode-console', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'opencode', exact: true }).click()
     await page.getByRole('menuitemradio', { name: 'Friendly', exact: true }).click()
     await expect.poll(() => trigger.getAttribute('title')).toMatch(/^Friendly(?: ·|$)/)
     for (const [type, message] of [
@@ -133,7 +138,7 @@ describe('web e2e: OpenCode Console subscription', () => {
     await section.getByRole('button', { name: 'Set up Antigravity provider' }).click()
     await expect.poll(() => section.innerText()).toContain('antigravity is ready')
     for (const provider of ['antigravity', 'opencode-console']) {
-      await dialog.getByRole('button', { name: `Edit ${provider}`, exact: true }).click()
+      await dialog.getByRole('button', { name: provider === 'opencode-console' ? 'Edit opencode (opencode-console)' : 'Edit antigravity', exact: true }).click()
       await dialog.getByLabel('Display name', { exact: true }).fill(`My ${provider}`)
       await dialog.getByRole('button', { name: 'Fetch available models', exact: true }).click()
       const picker = page.getByRole('dialog', { name: 'Choose models to add', exact: true })
@@ -161,9 +166,40 @@ describe('web e2e: OpenCode Console subscription', () => {
       await dialog.getByRole('button', { name: 'Restore defaults', exact: true }).click()
       await dialog.getByLabel('Display name', { exact: true }).fill('')
       await dialog.getByRole('button', { name: 'Apply', exact: true }).click()
-      await dialog.getByRole('button', { name: `Edit ${provider}`, exact: true }).waitFor()
+      await dialog.getByRole('button', { name: provider === 'opencode-console' ? 'Edit opencode (opencode-console)' : 'Edit antigravity', exact: true }).waitFor()
       expect((await scaffold.ctx.llm.listModels(provider)).length).toBeGreaterThan(0)
     }
     expect(tripwire.pageErrors).toEqual([])
   }, 60_000)
 })
+
+it('keeps bridged OpenCode in Subscriptions with the original custom API editor when native login is disabled', async () => {
+  const scaffold = await launchWebScaffold({
+    extraOverlayPath: ['pin-browse-picker.overlay.yml', 'fixtures/opencode-bridge.patch.yml']
+      .map(path => fileURLToPath(new URL(path, import.meta.url))),
+    profile: { packages: ['runtime-bundle', 'authorization-bundle'].map(name => ({
+      dir: fileURLToPath(new URL('../../../packages/fi/' + name, import.meta.url)), enabled: true,
+    })) },
+  })
+  try {
+    const browser = await chromium.launch()
+    try {
+      const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, locale: 'en-US' })
+      page.setDefaultTimeout(10000)
+      await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+      await openSettings(page, 'en')
+      const dialog = page.getByRole('dialog', { name: 'Settings' })
+      await dialog.getByRole('button', { name: 'Models', exact: true }).click()
+      const region = dialog.getByRole('region', { name: 'Subscriptions', exact: true })
+      await region.getByRole('heading', { name: 'Sign in with your subscription' }).waitFor()
+      await region.getByRole('button', { name: /Edit opencode .*opencode-console/i }).click()
+      await region.getByLabel('API key', { exact: true }).waitFor()
+      await region.getByText('Customized settings', { exact: true }).click()
+      const endpoint = region.getByLabel('Base URL', { exact: true })
+      expect(await endpoint.inputValue() || await endpoint.getAttribute('placeholder')).toBe('http://127.0.0.1:8317/v1')
+      expect(await dialog.getByRole('button', { name: /Edit opencode .*opencode-console/i }).count()).toBe(1)
+      const routes = scaffold.ctx.llm.listConfigurableProviders().filter(row => row.provider === 'opencode-console')
+      expect(routes).toMatchObject([{ settingsNs: 'llm-pi-ai', declared: true }])
+    } finally { await browser.close() }
+  } finally { await scaffold.close() }
+}, 60000)

@@ -26,13 +26,15 @@ import { bundlePatchPaths, composeEntries } from '@deepseek-ai/dsh-app-boot'
 const SETTINGS_NAMESPACE = 'agent-preset-registry'
 const SUBAGENT_MODEL_SELECTION_SETTINGS_NAMESPACE = 'subagent-model-selection-settings'
 import { applyChildComposition, childSessionMeta } from '@deepseek-ai/dsh-subagent'
-import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { manualPresets } from '../../web/tests/fixtures/manual-presets.ts'
+import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-compaction-basic'
 import type {} from '@deepseek-ai/dsh-skill'
 import type {} from '@deepseek-ai/dsh-tools'
 // Type-only: resolves `ctx.get('sessionProjections')` and `ctx.get('tokenMeter')`.
 import type {} from '@deepseek-ai/dsh-session-projection'
 import type {} from '@deepseek-ai/dsh-token-meter'
+import type {} from '@deepseek-ai/dsh-workspace'
 
 const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url))
 const { boot } = createRequire(import.meta.url)(join(REPO_ROOT, 'packages/boot/app-boot/lib/index.js')) as typeof import('@deepseek-ai/dsh-app-boot')
@@ -40,7 +42,11 @@ const { boot } = createRequire(import.meta.url)(join(REPO_ROOT, 'packages/boot/a
 const BASE_PATCH = join(REPO_ROOT, 'packages/bundle/base/cordis.patch.yml')
 const WEB_BUNDLE = join(REPO_ROOT, 'packages/bundle/web-app')
 const WEB_PATCHES = bundlePatchPaths(WEB_BUNDLE, (JSON.parse(readFileSync(join(WEB_BUNDLE, 'package.json'), 'utf8')) as { dsh: { bundle: { patch: string[] } } }).dsh.bundle)
-const webPatches = (label: string): PatchOptions[] => WEB_PATCHES.flatMap(file => loadOverlayPatches(label, file))
+const surfacePatches = (label: string): PatchOptions[] => WEB_PATCHES.flatMap(file => loadOverlayPatches(label, file))
+function webPatches(label: string) {
+  const shipped = surfacePatches(label)
+  return [...shipped, ...manualPresets(shipped, { composeEntries, loadOverlayPatches })]
+}
 const CODEX_PACKAGE_DIR = join(REPO_ROOT, 'packages/subagent/subagent-codex')
 const CLAUDE_CODE_PACKAGE_DIR = join(REPO_ROOT, 'packages/subagent/subagent-claude-code')
 /** The installation anchor whose dependency surface the runtime resolution mirrors. */
@@ -57,13 +63,14 @@ const MINIMAL_BASH_DESCRIPTION = `Run commands in a bash shell
 /**
  * Boot the shipped Web composition, minus the rows that would bind a port,
  * touch the network, or write outside the test. Everything that decides an
- * agent's capabilities is the real thing, including both shipped presets.
+ * agent's capabilities runs under the real Loader.
  */
 async function bootWeb(
   profileHome: string,
   extra: PatchOptions[] = [],
   profilePackages: readonly string[] = [],
   profileBundles?: readonly string[],
+  shipped = false,
 ): Promise<Context> {
   const storageRoot = join(profileHome, 'storages')
   const overrides: PatchOptions[] = [
@@ -116,6 +123,7 @@ async function bootWeb(
       { id: 'directory-picker-browse', name: '@deepseek-ai/dsh-host-directory-picker-browse' },
       { id: 'ui-directory-picker-browse', name: '@deepseek-ai/dsh-client-ui-directory-picker-browse' },
     ] },
+    ...shipped ? [] : manualPresets(surfacePatches('dsh-test'), { composeEntries, loadOverlayPatches }),
     ...extra,
   ]
   const home = profileHome
@@ -141,7 +149,7 @@ async function bootWeb(
   }
   let bundlePatches: PatchOptions[] = [
     ...loadOverlayPatches('dsh-test', BASE_PATCH),
-    ...webPatches('dsh-test'),
+    ...surfacePatches('dsh-test'),
   ]
   if (profileBundles !== undefined) {
     await writeFile(join(profileDir, 'package.json'), JSON.stringify({
@@ -206,7 +214,83 @@ beforeAll(async () => {
   ctx = await bootWeb(await mkdtemp(join(tmpdir(), 'dsh-web-presets-')))
 }, 120_000)
 
-describe('the shipped Web composition', () => {
+describe('shipped Automatic Cordis', () => {
+  it('shares one revision across saved IDs and learns only from active chats in the same project', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'fi-automatic-'))
+    const app = await bootWeb(home, [], [], undefined, true)
+    try {
+      expect((await app.agentPresets.list()).map(row => row.id)).toEqual(['ptc'])
+      await using active = await app.agentPresets.acquireScope()
+      for (const old of ['standard', 'minimal', 'cordis']) {
+        await using saved = await app.agentPresets.acquireScope(old)
+        expect(saved.key).toBe(active.key)
+      }
+      await expect(app.agentPresets.acquireScope('unknown')).rejects.toThrow('Unknown agent preset')
+      const create = async (folder: string) => {
+        const path = join(home, folder)
+        await mkdir(path)
+        await writeFile(join(path, 'package.json'), '{}')
+        return await app.workspaceRegistry.create(path)
+      }
+      const project = await create('project')
+      const other = await create('other')
+      const chat = async (workspace: typeof project, text: string) => {
+        const handle = await app.agents.create({
+          sessionId: SessionId(randomUUID()), meta: { cwd: workspace.path, agentPreset: 'ptc' },
+          setup: agentCtx => app.agentPresets.mount(agentCtx).then(() => undefined),
+        })
+        await workspace.attachSession(handle.agent.id)
+        const log = handle.agent.session
+        log.append('turn/start', { turn: 1 })
+        log.append('user/message', createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }), { surfaceOp: 'append' })
+        log.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+        return handle
+      }
+      const prior = await chat(project, 'I prefer pnpm. Always use vitest. I prefer brief replies. Private phrase.')
+      const id = prior.agent.id
+      await prior.dispose()
+      const recall = async (workspace: typeof project, text = 'Fix tests') => {
+        const handle = await chat(workspace, text)
+        try {
+          const assembly = await app.systemPrompt.assemble(assembleContextFor(handle.agent))
+          expect(assembly.tools.map(tool => tool.name)).toEqual(['run_code'])
+          return assembly.sections.find(section => section.name === 'project:observations')?.text
+        } finally {
+          await handle.dispose()
+        }
+      }
+      const hints = await recall(project)
+      expect(hints).toContain('package manager = pnpm')
+      expect(hints).toContain('tests = vitest')
+      expect(hints).toContain('answers = concise')
+      expect(hints).not.toContain('Private phrase')
+      expect(await recall(other)).toBeUndefined()
+      await app.workspaceRegistry.archiveSession(id)
+      expect(await recall(project)).toBeUndefined()
+      await app.workspaceRegistry.unarchiveSession(id)
+      await writeFile(join(project.path, 'yarn.lock'), '')
+      expect(await recall(project)).toContain('lockfile for yarn')
+      await app.workspaceRegistry.deleteSession(id)
+      expect(await recall(project, 'Fix tests with npm')).toBeUndefined()
+    } finally {
+      await app.fiber.dispose()
+      await rm(home, { recursive: true, force: true })
+    }
+  }, 30_000)
+
+  it('reports the missing runtime before an Automatic agent can fall back to native tools', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'fi-automatic-runtime-'))
+    const app = await bootWeb(home, [{ id: 'ptc-runtime', disabled: true }], [], undefined, true)
+    try {
+      await expect(app.agentPresets.acquireScope()).rejects.toThrow('ptcRuntime')
+    } finally {
+      await app.fiber.dispose()
+      await rm(home, { recursive: true, force: true })
+    }
+  }, 30_000)
+})
+
+describe('a Web profile with custom native presets', () => {
   it('leaves the global tool layer empty', () => {
     // Every model-facing tool belongs to a preset, `ask_user_question`
     // included: a tool in the global layer reaches EVERY agent regardless of
@@ -822,7 +906,7 @@ describe('a delegated child', () => {
     })
     try {
       expect(toolNames(ctx, child.agent)).toEqual(toolNames(ctx, parent.agent))
-      // The shipped `standard` preset is the whole coding agent; an empty
+      // The test profile’s `standard` preset is the whole coding agent; an empty
       // child here is the defect, and equality alone would not catch it.
       expect(toolNames(ctx, child.agent)).toContain('bash')
       expect(child.agent.session.header.agentPreset).toBe('standard')
@@ -913,7 +997,7 @@ describe('a profile patch stored before Developer tools owned preset selection',
     // Settings projects the declared fields, so the retired key is neither
     // shown nor rewritten; the user's saved default is.
     expect(legacy.settings.describe().find(row => row.ns === SETTINGS_NAMESPACE)?.value)
-      .toEqual({ selectedDefault: 'minimal' })
+      .toEqual({ default: 'standard', allowSelectedDefault: true, legacyIds: [], selectedDefault: 'minimal' })
 
     const handle = await legacy.agents.create({
       sessionId: SessionId('preset-legacy-patch'),

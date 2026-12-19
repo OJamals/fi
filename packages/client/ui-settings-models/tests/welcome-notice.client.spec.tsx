@@ -100,7 +100,7 @@ function mount(
     useWelcome: bindSnapshotSelector(controller.store),
     t: key => zh[key],
   }
-  return { ...render(<WelcomeNotice {...props} />), complete, controller, mirror, mutate, appRoot }
+  return { ...render(<WelcomeNotice {...props} />), props, complete, controller, mirror, mutate, appRoot }
 }
 
 describe('WelcomeNotice', () => {
@@ -130,6 +130,18 @@ describe('WelcomeNotice', () => {
     fireEvent.click(document.querySelector('[class*="mask"]')!)
     expect(h.complete).not.toHaveBeenCalled()
     expect(screen.getByRole('dialog')).toBeTruthy()
+  })
+
+  it.each([true, false])('records the notice and completes the setup choice once (open settings: %s)', async (choose) => {
+    const h = mount()
+    h.rerender(<WelcomeNotice {...h.props} needsSetup />)
+    const button = await screen.findByRole('button', { name: choose ? zh.onboardingChoose : zh.onboardingLater })
+    expect(screen.queryByText(zh.welcomeContinue)).toBeNull()
+    fireEvent.click(button)
+    await act(async () => { await Promise.resolve() })
+    expect(h.mutate).toHaveBeenCalledOnce()
+    expect(h.complete).toHaveBeenCalledOnce()
+    expect(h.props.openSection).toHaveBeenCalledTimes(choose ? 1 : 0)
   })
 
   it('requires a fresh acknowledgement after the 0.1 notice', async () => {

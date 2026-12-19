@@ -1,0 +1,3 @@
+- status:
+  - text: This turn failedFree model usage limit reached. You can choose a model included in your subscription.
+  - code: QUOTA

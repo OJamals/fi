@@ -21,11 +21,14 @@
  * @module @fi/llm-antigravity/adapter
  */
 
+import { addAbortListener } from 'node:events'
 import {
   contentHasImage,
+  imageProbeScope,
   IMAGE_OFFLOAD_REQUIRED_CODE,
   LlmAdapter,
   LlmError,
+  QUOTA_EXCEEDED_CODE,
   offloadedImageText,
   projectOffloadedImages,
   requestImageHandleText,
@@ -38,6 +41,7 @@ import type {
   LlmModelInfo,
   LlmProviderInfo,
   LlmResolvedModelInfo,
+  PreparedAdapterCall,
   ReplayEnvelope,
   RequestMessage,
   StreamChunk,
@@ -53,8 +57,10 @@ import type {
   SaveImageAttachment,
 } from '@deepseek-ai/dsh-attachment'
 import { requestImageDimensions } from '@deepseek-ai/dsh-attachment'
+import { chatFailureMessage, QUOTA_EXHAUSTED_HEADER } from './failure-hints.ts'
 import { ANTIGRAVITY_STATIC_CATALOG, antigravityModelName } from './catalog.ts'
 import {
+  antigravityModelCapabilities,
   callAntigravityChat,
   listAntigravityModels,
 } from './transport.ts'
@@ -301,6 +307,13 @@ function projectMessage(
   return content.length > 0 ? [{ role: 'user', content }] : []
 }
 
+/** The catalog and prepared requests use the same input declaration for a given model. */
+function modelInfo(provider: string, id: string, supportsImages?: boolean): LlmModelInfo {
+  const info = { provider, id, name: antigravityModelName(id) }
+  if (supportsImages === undefined) return info
+  return { ...info, inputModalities: supportsImages ? ['text', 'image'] : ['text'] }
+}
+
 /**
  * The Antigravity adapter: one instance serves every route the settings
  * section declares, since the grant — not the route — picks the account.
@@ -340,29 +353,56 @@ export class AntigravityAdapter extends LlmAdapter {
    */
   async discoverModels(provider: string): Promise<readonly LlmModelInfo[]> {
     const grant = await this.grants().catch(() => undefined)
-    let ids: readonly string[] = ANTIGRAVITY_STATIC_CATALOG.map(entry => entry.id)
     if (grant !== undefined) {
       try {
         const live = await listAntigravityModels({
           token: { accessToken: grant.accessToken, antigravityProjectId: grant.projectId },
         })
-        const liveIds = live.map(model => model.id)
-        if (liveIds.length > 0) ids = liveIds
+        if (live.length > 0) return live.map(entry => modelInfo(provider, entry.id, entry.supportsImages))
       } catch {
         // Static fallback: the signed-out answer is still truthful.
       }
     }
-    return ids.map(id => ({
-      provider,
-      id,
-      name: antigravityModelName(id),
-      inputModalities: ['text', 'image'],
-    }))
+    return ANTIGRAVITY_STATIC_CATALOG.map(entry => modelInfo(provider, entry.id))
   }
 
   /** @inheritdoc */
-  override resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
-    return Promise.resolve({ provider, id: model, name: antigravityModelName(model) })
+  override async resolveModel(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo> {
+    signal?.throwIfAborted()
+    const grant = await this.grants(signal).catch(() => undefined)
+    return this.route(provider, model, grant, signal)
+  }
+
+  override async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall> {
+    signal?.throwIfAborted()
+    const grant = await this.grants(signal)
+    const info = await this.route(provider, model, grant, signal)
+    return {
+      model: info,
+      ...grant && { imageProbeScope: imageProbeScope(grant.projectId ?? '', grant.accessToken) },
+      stream: options => this.streamWithGrant(options, grant),
+    }
+  }
+
+  private async route(
+    provider: string, model: string, grant: AntigravityGrant | undefined, signal?: AbortSignal,
+  ): Promise<LlmResolvedModelInfo> {
+    signal?.throwIfAborted()
+    if (grant === undefined) return modelInfo(provider, model)
+
+    // A cancelled lookup must leave the shared catalog refresh available to other callers.
+    const cancelled = Promise.withResolvers<never>()
+    const listener = signal && addAbortListener(signal, () => { cancelled.reject(signal.reason) })
+    try {
+      const lookup = antigravityModelCapabilities({
+        token: { accessToken: grant.accessToken, antigravityProjectId: grant.projectId },
+      }, model).catch(() => undefined)
+      const { contextWindow, supportsImages } = await Promise.race([lookup, cancelled.promise]) ?? {}
+      const info = modelInfo(provider, model, supportsImages)
+      return contextWindow === undefined ? info : { ...info, context: { contextWindow } }
+    } finally {
+      listener?.[Symbol.dispose]()
+    }
   }
 
   /**
@@ -375,7 +415,10 @@ export class AntigravityAdapter extends LlmAdapter {
    * @returns the chunk stream.
    */
   override async *stream(options: GenerateOptions): AsyncGenerator<StreamChunk> {
-    const grant = await this.grants(options.signal)
+    yield* this.streamWithGrant(options, await this.grants(options.signal))
+  }
+
+  private async *streamWithGrant(options: GenerateOptions, grant: AntigravityGrant | undefined): AsyncGenerator<StreamChunk> {
     if (grant === undefined) {
       yield { type: 'finish', reason: NO_GRANT_FAILURE }
       return
@@ -427,17 +470,17 @@ export class AntigravityAdapter extends LlmAdapter {
     })
 
     if (!response.ok || response.body === null) {
-      // The transport strips a failure to its status and the delay Google hinted,
-      // handed on as Retry-After seconds, so a retry layer can honor it.
+      const code = response.status !== 429 ? 'fi-antigravity/upstream'
+        : response.headers.has(QUOTA_EXHAUSTED_HEADER) ? QUOTA_EXCEEDED_CODE : 'RATE_LIMIT'
       const retryAfterSeconds = Number(response.headers.get('retry-after'))
       yield {
         type: 'finish',
         reason: {
           kind: 'error',
           failure: {
-            code: 'fi-antigravity/upstream',
+            code,
             status: response.status,
-            message: `Antigravity upstream answered ${response.status}`,
+            message: chatFailureMessage(response.status, response.headers),
             ...retryAfterSeconds > 0 ? { providerRetryAfterMs: retryAfterSeconds * 1_000 } : {},
           },
         },

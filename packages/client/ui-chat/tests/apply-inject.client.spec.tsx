@@ -89,7 +89,9 @@ async function bench(initialSettings?: ChatSettings, withBrowserRegistry = true,
   )
   runtime.remote.provideNamespaces({ session: { openWorkspacePath } })
   const openSession = vi.fn<(id: SessionId) => void>()
+  const replaceSession = vi.fn(async (_sessionId: SessionId, _revisionId: SessionId) => {})
   runtime.ctx.provide('uiWorkspace', {
+    replaceSession,
     openWorkspace: vi.fn(async (_workspaceId: WorkspaceId, beforeOpen: (id: SessionId) => void) => {
       beforeOpen(ROOT)
       openSession(ROOT)
@@ -146,7 +148,8 @@ async function bench(initialSettings?: ChatSettings, withBrowserRegistry = true,
       return preference as LinkOpeningRowInjected
     },
     runtime, chat, chatSettings, browserAvailable,
-    layout, openWorkspacePath, sidebarRight, sidebarRightTabs, session, chatViewApi, chatFlowApi, rootReference, openSession,
+    layout, openWorkspacePath, sidebarRight, sidebarRightTabs, session, chatViewApi, chatFlowApi, rootReference,
+    openSession, replaceSession,
   }
 }
 
@@ -219,12 +222,16 @@ describe('Chat inject API', () => {
       })
       const revision = { messageSeq: 5, text: 'edited' }
       const sending = b.revise(revision)
-      expect(fork.mock.calls[0]![0]).toMatchObject({ sessionId: ROOT, revision, increaseTitle: true })
+      expect(fork.mock.calls[0]![0]).toMatchObject({ sessionId: ROOT, revision })
+      expect(fork.mock.calls[0]![0]).not.toHaveProperty('increaseTitle')
+      expect(b.replaceSession).toHaveBeenCalledExactlyOnceWith(ROOT, child)
+      expect(b.openSession).toHaveBeenCalledBefore(b.replaceSession)
       expect(b.openSession).toHaveBeenCalledWith(child)
       rename.reject(new Error('rename failed'))
       await expect(sending).resolves.toBeUndefined()
       fork.mockRejectedValueOnce(new Error('send failed'))
       await expect(b.revise(revision)).rejects.toThrow('send failed')
+      expect(b.replaceSession).toHaveBeenCalledOnce()
       expect(b.openSession).toHaveBeenCalledOnce()
     } finally {
       await b.runtime.dispose()
@@ -246,6 +253,7 @@ describe('Chat inject API', () => {
       created.resolve('late' as SessionId)
       await sending
       expect(fork).toHaveBeenCalledTimes(2)
+      expect(b.replaceSession).toHaveBeenCalledExactlyOnceWith(ROOT, 'late')
       expect(b.openSession).not.toHaveBeenCalled()
     } finally {
       await b.runtime.dispose()

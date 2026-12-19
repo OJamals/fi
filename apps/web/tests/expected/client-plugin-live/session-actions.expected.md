@@ -1,6 +1,7 @@
 - menu:
   - menuitem "Pin session"
   - menuitem "Rename"
+  - menuitem "Chat settings"
   - menuitem "Fork session"
   - menuitem "Archive session"
   - menuitem "Delete chat"

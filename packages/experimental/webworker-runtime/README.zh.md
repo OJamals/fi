@@ -51,8 +51,9 @@ kind: "package-library"
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- **pi-ai 需要 Node Host。** worker 可显示提供方名称，无法运行 pi-ai 推理或估算请求图片的 token。
+- **pi-ai 需要 Node Host。** Worker 会列出提供方名称，刷新时返回空的模型目录。认证、推理和图片 token 估算需要 Node Host。
 - **worker 组合写明文会话日志**（`compression: 'none'` boot patch）：不带 Zstandard 编解码器，导出日志是 `.jsonl`，不会是 `.jsonl.zstd`。
+- Worker 支持电脑操作模块使用的 `node:assert/strict` 默认真值断言，不提供其他断言方法。
 - **`node:dns/promises`、`node:vm`、`node:net`、`node:sqlite`、`node:worker_threads` 是结构化 stub**：每次调用在 console 报告拒绝并抛出。需要原生 DNS、真进程或真 realm 隔离的行在此无法运行。
 - **桌面产品埋点不可用**：`got.post` 明确报告 worker host 不支持该调用。浏览器镜像不包含 Got 及其 Node HTTP 依赖；预览组合不启用桌面上报。
 - **宿主包管理命令不可用**：`execa` 明确报告 worker host 不支持该调用；预览无法运行 pnpm、安装插件或安装原生依赖。

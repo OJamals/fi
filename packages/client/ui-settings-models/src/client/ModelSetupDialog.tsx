@@ -13,16 +13,17 @@ import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { InjectFace, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ModelsSettingsState, ModelsSettingsStore } from './store.ts'
 import { onboardingReadiness } from './store.ts'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { WelcomeNoticeInjected } from './WelcomeNotice.tsx'
+import { WelcomeNotice, SetupPrompt } from './WelcomeNotice.tsx'
 import type { en } from './locales.ts'
-import { OnboardingModal } from './OnboardingModal.tsx'
-import css from './ModelSetupDialog.module.css'
 
 /** Registration-side dependencies of {@link ModelSetupDialog}. */
 export interface ModelSetupDialogInjected {
   /** Whether first-run setup should show automatically; false leaves it to a native shell's own onboarding. */
   automatic: boolean
-  hooks: {
+  /** Web shares the welcome acknowledgement with the model choice. */
+  welcome: WelcomeNoticeInjected['controller'] | undefined
+  hooks: WelcomeNoticeInjected['hooks'] & {
     /** Shared Models-page join state, bound by the slot renderer. */
     models: SnapshotStore<ModelsSettingsState>
   }
@@ -43,7 +44,7 @@ export type ModelSetupDialogProps =
  * @returns the onboarding modal or null when onboarding needs no intervention.
  */
 export function ModelSetupDialog(props: ModelSetupDialogProps): ReactNode {
-  const { complete, openSection, controller, useModels, t, automatic } = props
+  const { complete, openSection, controller, useModels, t, automatic, welcome, useWelcome } = props
   const state = useModels(snapshot => snapshot)
   const readiness = onboardingReadiness(state)
 
@@ -51,31 +52,19 @@ export function ModelSetupDialog(props: ModelSetupDialogProps): ReactNode {
     if (automatic && state.status === 'idle') void controller.load()
   }, [automatic, controller, state.status])
 
+  const needsSetup = readiness.kind === 'model-unconfigured'
+  const loading = readiness.kind === 'loading'
   useEffect(() => {
-    if (
-      !automatic
-      || readiness.kind === 'no-providers'
-      || readiness.kind === 'provider-ready'
-      || readiness.kind === 'unavailable'
-    ) complete()
-  }, [automatic, complete, readiness.kind])
+    if (!automatic || (welcome === undefined && !loading && !needsSetup)) complete()
+  }, [automatic, complete, loading, needsSetup, welcome])
 
-  if (!automatic || readiness.kind !== 'model-unconfigured') return null
-
-  const chooseModel = (): void => {
-    complete()
-    openSection('models')
+  if (!automatic || loading) return null
+  if (welcome !== undefined) {
+    return <WelcomeNotice {...props} controller={welcome} useWelcome={useWelcome} needsSetup={needsSetup} />
   }
-
-  return (
-    <OnboardingModal title={t('onboardingTitle')} focusTitle>
-      <p className={css.description}>{t('onboardingDescription')}</p>
-      <div className={css.actions}>
-        <Button variant="primary" className={css.primary} onClick={chooseModel}>
-          {t('onboardingChoose')}
-        </Button>
-        <Button onClick={() => { complete() }}>{t('onboardingLater')}</Button>
-      </div>
-    </OnboardingModal>
-  )
+  if (!needsSetup) return null
+  return <SetupPrompt t={t} onFinish={(choose) => {
+    complete()
+    if (choose) openSection('models')
+  }} />
 }

@@ -78,7 +78,11 @@ export class CuaCoordinates {
     const frame = this.applications.get(params.appHandle as CuaAppHandle)?.get(params.windowId)
     if (!frame || frame.width <= 0 || frame.height <= 0) throw new NativeError('STALE_SNAPSHOT', 'Read fresh window state before coordinate input')
     const relative = params.relative === true
-    if (!relative && !frame.image) throw new NativeError('SCREENSHOT_REQUIRED', 'Take a fresh screenshot before using absolute pixel coordinates')
+    if (!relative && !frame.image) {
+      throw new NativeError('SCREENSHOT_REQUIRED', request.method === 'scroll'
+        ? 'Omit x and y to scroll the center, use relative:true with x and y in 0–999 for a pane, or take a screenshot before using pixels.'
+        : 'Take a fresh screenshot before using absolute pixel coordinates')
+    }
     const convert = (value: number, axis: 'width' | 'height'): number => {
       const pixels = frame.image?.[axis] ?? frame[axis]
       if (relative) return Math.min(value / 1000 * frame[axis], Math.max(0, frame[axis] - 1))

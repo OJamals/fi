@@ -1,0 +1,66 @@
+[
+  {
+    "kind": "chunks",
+    "chunks": [
+      {
+        "type": "block-start",
+        "index": 0,
+        "blockType": "tool-call"
+      },
+      {
+        "type": "block-end",
+        "index": 0,
+        "block": {
+          "type": "tool-call",
+          "id": "cua-0",
+          "name": "run_code",
+          "arguments": "{\"code\":\"await tools.cua({method:\\\"getCapabilities\\\",params:{}})\\nconst app=await tools.cua({method:\\\"getApp\\\",params:{selector:\\\"com.openai.codex\\\"}})\\nconst row=await tools.cua({method:\\\"activate\\\",params:{appHandle:app.appHandle},find:{name:\\\"fi\\\",role:\\\"AXButton\\\"}})\\nif(!row.observation?.target) return row\\nconst button=await tools.cua({method:\\\"hover\\\",params:row.observation.target,find:{name:\\\"Start new chat in fi\\\",role:\\\"AXButton\\\"}})\\nif(!button.observation?.target) return button\\nreturn await tools.cua({method:\\\"click\\\",params:button.observation.target,observe:\\\"state\\\"})\",\"description\":\"Find the fi row, reveal its new chat button and verify the composer\"}"
+        }
+      },
+      {
+        "type": "usage",
+        "usage": {
+          "inputTokens": 3,
+          "outputTokens": 3
+        }
+      },
+      {
+        "type": "finish",
+        "reason": {
+          "kind": "tool-calls"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "chunks",
+    "chunks": [
+      {
+        "type": "block-start",
+        "index": 0,
+        "blockType": "text"
+      },
+      {
+        "type": "block-end",
+        "index": 0,
+        "block": {
+          "type": "text",
+          "text": "The empty chat has fi selected."
+        }
+      },
+      {
+        "type": "usage",
+        "usage": {
+          "inputTokens": 3,
+          "outputTokens": 3
+        }
+      },
+      {
+        "type": "finish",
+        "reason": {
+          "kind": "stop"
+        }
+      }
+    ]
+  }
+]

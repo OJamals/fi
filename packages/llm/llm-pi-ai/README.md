@@ -80,7 +80,7 @@ Each profile may set a `retryPolicy`; omission uses normal mode with five retrie
 
 | Field | Default | Meaning |
 |---|---|---|
-| `autoDiscover` | unrestricted API-key routes | Refresh eligible OpenAI and Anthropic endpoints in the background. Explicit lists require opt-in. |
+| `autoDiscover` | API-key routes | Refresh endpoint metadata in the background. Only unrestricted routes add new models by default. |
 | `apiKeyEnv` | absent | Credential reference resolved per request; omission defers to pi-ai ambient discovery |
 | `displayName` | provider name | Label shown by selector surfaces |
 | `api` | catalog protocol | Wire protocol; only needed for routes the catalog does not supply |
@@ -120,7 +120,7 @@ Without `apiKeyEnv`, the adapter checks the subscription grant with pi-ai’s `M
 
 Exact-model metadata lists `reasoning.efforts` from least to greatest selectable effort. A configuration function can select from that list before `prepareCall()` validates the concrete effort. The adapter receives only the resolved controls. Selecting `off` does not guarantee disabled reasoning: a protocol that expresses it by omitting the reasoning field leaves the gateway's default in effect. Reasoning tokens at any selected level count toward the request's output cap.
 
-For uRouter Chat Completions at `https://urouter.net/gateway/v1`, fi omits `store` by default because the gateway rejects even `store: false`. Explicit model or route settings for `compat.supportsStore` take precedence. Keep requests within 128 tools. For a large MCP server, set [`toolLoading`](../../mcp/mcp-client/README.md#model-experience) to `on-demand` to load individual tools as needed.
+For uRouter Chat Completions, set `baseURL` to `https://api.urouter.net/v1` and select an ID from its current model list. fi reads `input_types` from that list and omits `store` by default. Explicit model or route settings for `compat.supportsStore` take precedence. The [uRouter API schema](https://api.urouter.net/openapi.json) limits each request to 100 tools. For a large MCP server, set [`toolLoading`](../../mcp/mcp-client/README.md#model-experience) to `on-demand` to load individual tools as needed.
 
 For self-hosted Chat Completions endpoints, `thinkingTokenBudgetField` selects the reasoning-budget parameter, and `vllmPriority` sets an integer scheduler priority when the server enables priority scheduling. Template arguments accept `$var: thinking.budget`. `openai-responses` gateways can set `supportsMaxOutputTokens: false` to omit `max_output_tokens`; Azure and Codex transports ignore this shared compatibility field. These controls are opt-in; catalog-owned Anthropic effort and fallback capabilities are not configurable switches. Custom Completions gateways use the system role unless a reasoning model enables `supportsDeveloperRole`. Use `requiresNonNullAssistantContent` for gateways that reject null tool-call content and `requiresToolsWithToolHistory` for those requiring a tools field alongside old calls. Completions and Responses profiles accept `promptCacheKeyMode` values `auto`, `enabled` and `disabled`.
 
@@ -132,9 +132,9 @@ Each operation captures the current `providers` Config reference. New or changed
 
 Explicit discovery keeps the draft separate from saved settings. For named catalog providers it returns installed capabilities and any additional subscription models. Other routes use `GET {baseURL}/models` with bearer authentication for Chat Completions and Responses, or `GET /v1/models?limit=1000` with `x-api-key` and `anthropic-version` for Anthropic. Anthropic listing URLs accept a trailing `/v1`. The Host supplies the saved route’s headers and credential unless the draft supplies a replacement key.
 
-The active picker refreshes eligible saved API routes in the background. A full catalog with `apiKeyEnv` refreshes by default. Set `autoDiscover: false` to disable it or `autoDiscover: true` to supplement an explicit model selection. Configured descriptors take precedence. A failed request keeps the previous listing, and a cancelled refresh publishes no staged entries.
+The active picker refreshes API-key routes in the background. For a saved selection, it fills in missing input formats and context windows for the exact model ID without adding models. Explicit model settings and installed catalog declarations take precedence. Set `autoDiscover: true` to add new IDs to a selection or `false` to disable endpoint refresh. Failure keeps the last successful listing. Cancellation discards staged updates.
 
-Both endpoint paths accept a `data` array or a `models` map whose keys are request IDs. The first occurrence of an ID wins. Listings can supply names, context and output limits, and supported text and image inputs. When a listing omits supported inputs, a new model uses the route’s `defaultInput`, which defaults to text.
+Both endpoint paths accept a `data` array or a `models` map whose keys are request IDs. The first occurrence of an ID wins. Listings can supply names, context and output limits, and supported text and image inputs. Input lists take precedence over image capability flags, including those nested in provider metadata. When neither a listing nor the installed catalog declares input types, an explicit `defaultInput` applies. Otherwise fi checks the model with a synthetic image on first use of an image feature.
 
 ### Failures and recovery
 

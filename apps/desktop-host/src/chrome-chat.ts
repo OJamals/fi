@@ -1,24 +1,29 @@
 /** A paired Chrome panel sees conversation text, never the Desktop cookie or general RPC surface. */
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { lstatSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionRequestId, SessionSummary, SessionWireEvent } from '@deepseek-ai/dsh-api-session-controller'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import type {} from '@deepseek-ai/dsh-llm'
+import type {} from '@deepseek-ai/dsh-permission-presets'
 import type {} from '@deepseek-ai/dsh-workspace'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import { WebSocket, WebSocketServer } from 'ws'
 import { z } from 'zod'
 
 const id = z.string().min(1).max(256)
+const choice = z.strictObject({ provider: id, model: id })
+type Choice = z.infer<typeof choice>
 const prompt = z.string().max(60_000).refine(text => text.trim().length > 0)
 const request = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('list') }),
+  z.strictObject({ op: z.literal('models') }),
   z.strictObject({ op: z.literal('open'), id }),
   z.strictObject({ op: z.literal('more'), id }),
   z.strictObject({ op: z.literal('leave') }),
   z.strictObject({ op: z.literal('cancel'), id }),
-  z.strictObject({ op: z.literal('ask'), text: prompt, requestId: z.uuid(), id: id.optional(), workspace: id.optional() }),
-  z.strictObject({ op: z.literal('temporary'), text: prompt }),
+  z.strictObject({ op: z.literal('ask'), text: prompt, requestId: z.uuid(), id: id.optional(), workspace: id.optional(), choice: choice.optional() }),
+  z.strictObject({ op: z.literal('temporary'), text: prompt, choice: choice.optional() }),
   z.strictObject({ op: z.literal('stopTemporary') }),
   z.strictObject({ op: z.literal('disconnect') }),
 ])
@@ -36,6 +41,14 @@ function outcome(event?: SessionWireEvent) {
   return reason['kind']
 }
 
+// Request headers can include tools and provider options. Only expose the route.
+function route(value: unknown): Choice | undefined {
+  const { provider, model } = object(value)
+  if (typeof provider === 'string' && typeof model === 'string') return { provider, model }
+}
+
+const pageMarker = '\n\n[fi · Chrome page]\n'
+
 // Only human-authored text and final answers belong in the compact transcript.
 function visibleMessage(event: SessionWireEvent) {
   if (event.surfaceOp !== 'append') return
@@ -46,13 +59,20 @@ function visibleMessage(event: SessionWireEvent) {
   if (!Array.isArray(parts)) return
   const text = parts.map(object).flatMap(part => part['type'] === 'text' && typeof part['text'] === 'string' ? [part['text']] : []).join('')
   if (!text && !user) return
-  return { seq: event.seq, user, text: text.slice(0, 64_000), ...(user ? { requestId: object(data['source'])['rpcId'] } : {}) }
+  // The model sees the capture in the original message. History and live echoes only need its badge.
+  const page = user ? text.indexOf(pageMarker) : -1
+  const visible = page < 0 ? text : text.slice(0, page)
+  // A cut immediately after a fenced action must never look like a complete proposal.
+  return { seq: event.seq, user, text: visible.length > 64_000 ? visible.slice(0, 63_999) + '…' : visible,
+    ...(page < 0 ? {} : { attached: true }), ...(user ? { requestId: object(data['source'])['rpcId'] } : {}) }
 }
 
 /** One connection follows at most one shared chat. Closing it leaves the desktop agent running. */
 class Panel {
   private readonly ids = new Map<string, SessionId>()
   private current?: { id: SessionId; abort: AbortController; cursor: number; before?: number }
+  private routes = new Map<string, Set<string>>()
+  private loadingModels = false
   private temporary: AbortController | undefined
   private readonly lifetime = new AbortController()
   private readonly jobs = new Set<Promise<void>>()
@@ -89,6 +109,16 @@ class Panel {
     this.send({ type: 'list', chats, workspaces: workspaces.map(({ id, title }) => ({ id, title })) })
   }
 
+  private async models(): Promise<void> {
+    const catalog = await this.ctx.sessionController.modelCatalog()
+    this.lifetime.signal.throwIfAborted()
+    const groups = catalog.groups.map(({ id, name, models }) => ({
+      id, name, models: models.map(({ id, name }) => ({ id, name })),
+    }))
+    this.routes = new Map(groups.map(group => [group.id, new Set(group.models.map(model => model.id))]))
+    this.send({ type: 'models', groups, default: route(catalog.default), partial: catalog.failures.length > 0 })
+  }
+
   private async follow(id: SessionId, signal: AbortSignal): Promise<void> {
     const source = this.ctx.sessionController.follow({ address: { kind: 'session', sessionId: id },
       maxMessages: 40, assistantStream: true }, signal)
@@ -102,7 +132,8 @@ class Panel {
           this.current.cursor = frame.cursor
           this.current.before = frame.records[0]?.event.seq ?? 0
         }
-        this.send({ type: 'history', id, messages: frame.records.flatMap(row => visibleMessage(row.event) ?? []),
+        this.send({ type: 'history', id, choice: route(frame.projections.values.modelSelection?.next),
+          messages: frame.records.flatMap(row => visibleMessage(row.event) ?? []),
           reason: outcome(frame.records.findLast(row => row.event.type === 'turn/end' || row.event.type === 'turn/start')?.event),
           more: frame.hasMore, draft, running: this.ctx.agents.get(id)?.status === 'running' })
       } else if (frame.type === 'assistant-stream') {
@@ -114,7 +145,16 @@ class Panel {
       } else {
         const event = frame.event
         const message = visibleMessage(event)
-        if (message) this.send({ type: 'message', id, message })
+        if (message) {
+          // Only the live chat can authorize a page action. Replayed history and model text carry no permission.
+          const agent = !message.user && this.ctx.agents.get(id)
+          const fullAccess = !!agent && this.ctx.get('permissionPresets')?.current(agent.session) === 'danger-full-access'
+          this.send({ type: 'message', id, message, fullAccess })
+        }
+        if (event.type === 'model/selection' || event.type === 'request/header') {
+          const selected = route(event.type === 'model/selection' ? event.data : object(object(event.data)['header'])['config'])
+          if (selected) this.send({ type: 'model', id, choice: selected })
+        }
         if (event.type === 'turn/start' || event.type === 'turn/end') {
           this.send({ type: 'status', id, running: event.type === 'turn/start', reason: outcome(event) })
         } else if (event.type === 'session/title') this.send({ type: 'title', id, title: object(event.data)['title'] })
@@ -138,26 +178,42 @@ class Panel {
     this.jobs.add(pending)
   }
 
-  private async answer(text: string, signal: AbortSignal): Promise<void> {
-    const model = this.ctx.agentDefaultModel.currentSelection()
+  private async answer(text: string, signal: AbortSignal, selected?: Choice): Promise<void> {
+    const model = selected ?? this.ctx.agentDefaultModel.currentSelection()
     if (!model) throw new Error('No default model')
     for await (const chunk of this.ctx.llm.stream({ ...model, signal, messages: [{ role: 'user', content: [{ type: 'text', text }] }] })) {
       if (signal.aborted) return
       if (chunk.type === 'text-delta') this.send({ type: 'temporaryDelta', text: chunk.text })
-      if (chunk.type === 'finish' && chunk.reason.kind === 'error') throw new Error('Model failed')
+      if (chunk.type === 'finish') {
+        if (chunk.reason.kind !== 'stop') throw new Error('Incomplete reply')
+        return
+      }
     }
+    throw new Error('Missing finish reason')
   }
 
   async handle(input: Request): Promise<void> {
     const { signal } = this.lifetime
     signal.throwIfAborted()
     if (input.op === 'list') return this.list()
+    if (input.op === 'models') {
+      // Slow providers must not hold up chat, stop or disconnect.
+      if (this.loadingModels) return
+      this.loadingModels = true
+      this.track(this.models().finally(() => { this.loadingModels = false }), () => { this.send({ type: 'models', failed: true }) })
+      return
+    }
+    if ((input.op === 'ask' || input.op === 'temporary') && input.choice
+      && !this.routes.get(input.choice.provider)?.has(input.choice.model)) {
+      this.send({ type: 'modelFailed' })
+      return
+    }
     if (input.op === 'leave') { this.leave(); return }
     if (input.op === 'stopTemporary') { this.temporary?.abort(); return }
     if (input.op === 'temporary') {
       if (this.temporary) throw new Error('Already generating')
       const abort = this.temporary = new AbortController()
-      this.track(this.answer(input.text, abort.signal).finally(() => {
+      this.track(this.answer(input.text, abort.signal, input.choice).finally(() => {
         this.temporary = undefined
       }).then(() => { this.send({ type: 'temporaryEnd' }) }), () => {
         this.send({ type: 'temporaryEnd', failed: !abort.signal.aborted })
@@ -191,6 +247,15 @@ class Panel {
     } else if (input.op === 'cancel') {
       api.cancel({ sessionId: target })
     } else {
+      if (input.choice) {
+        try {
+          await api.selectModel({ sessionId: target, ...input.choice })
+        } catch {
+          this.send({ type: 'modelFailed' })
+          return
+        }
+        signal.throwIfAborted()
+      }
       await api.prompt({ sessionId: target, mode: 'queue', content: [{ type: 'text', text: input.text }],
         requestId: input.requestId as SessionRequestId }, signal)
       this.send({ type: 'accepted', id: target, requestId: input.requestId })
@@ -204,19 +269,43 @@ function proof(secret: string, label: string): string {
   return createHmac('sha256', secret).update(label).digest('hex')
 }
 
+const extensionOrigin = /^chrome-extension:\/\/[a-p]{32}$/u
+const savedPairing = z.strictObject({ origin: z.string().regex(extensionOrigin), key: z.string().regex(/^[0-9a-f]{64}$/u) })
+type Pairing = { key: string; expires: number; origin?: string }
+
+function restorePairing(path: string): Pairing | undefined {
+  try {
+    const stat = lstatSync(path, { throwIfNoEntry: false })
+    if (!stat?.isFile() || stat.size > 512 || (process.platform !== 'win32' && (stat.mode & 0o077) !== 0)) return
+    const saved = savedPairing.parse(JSON.parse(readFileSync(path, 'utf8')))
+    return { ...saved, expires: Infinity }
+  } catch {
+    // An unavailable or damaged pairing must never authorize a connection.
+    return undefined
+  }
+}
+
 /**
- * Install the loopback chat transport. Only the native application menu can initiate pairing.
+ * Install the loopback chat transport. Pairing requires approval in the native Desktop dialog.
  * @param ctx Booted Desktop Host context.
+ * @param path Private reconnect credential for this Desktop profile.
  * @returns Shell pairing control and the update admission guard.
  */
-export function installChromeChat(ctx: Context) {
+export function installChromeChat(ctx: Context, path: string) {
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024, perMessageDeflate: false })
   const pending = new Set<Promise<void>>()
-  let pairing: { key: string; expires: number; origin?: string } | undefined
+  let pairing = restorePairing(path)
   let locked = false
-  const revoke = (): void => {
+  const revoke = (): boolean => {
     pairing = undefined
-    for (const client of sockets.clients) client.terminate()
+    for (const client of sockets.clients) client.close(4001, 'Unpaired')
+    try {
+      rmSync(path, { force: true })
+      return true
+    } catch {
+      ctx.logger('chrome-chat').warn('Could not remove the Chrome pairing file')
+      return false
+    }
   }
   ctx.effect(() => ctx.webServer.registerUpgrade({
     path: '/fi-chrome-v1',
@@ -224,7 +313,7 @@ export function installChromeChat(ctx: Context) {
       const origin = req.headers.origin
       if (!pairing || locked || Date.now() >= pairing.expires || req.socket.remoteAddress !== '127.0.0.1'
         || req.headers.host !== `127.0.0.1:${ctx.webServer.port}` || req.url !== '/fi-chrome-v1'
-        || !origin || !/^chrome-extension:\/\/[a-p]{32}$/u.test(origin)
+        || !origin || !extensionOrigin.test(origin)
         || (pairing.origin !== undefined && pairing.origin !== origin) || sockets.clients.size >= 12) {
         socket.destroy()
         return
@@ -259,9 +348,20 @@ export function installChromeChat(ctx: Context) {
             }
             clearTimeout(deadline)
             const first = !pairing.origin
-            if (first) pairing = { key: proof(key, `session:${challenge}`), expires: Infinity, origin }
+            if (first) {
+              const saved = { origin, key: proof(key, `session:${challenge}`) }
+              try {
+                // Persist only the derived key after proving possession of the one-time code.
+                writeFileSync(path, JSON.stringify(saved), { flag: 'wx', mode: 0o600 })
+              } catch {
+                ctx.logger('chrome-chat').warn('Could not save the Chrome pairing file')
+                ws.close(4002, 'Pairing unavailable')
+                return
+              }
+              pairing = { ...saved, expires: Infinity }
+            }
             panel = new Panel(ctx, send)
-            send({ type: 'ready', proof: proof(key, `desktop:${origin}:${challenge}`), first })
+            send({ type: 'ready', models: true, proof: proof(key, `desktop:${origin}:${challenge}`), first })
             return
           }
           let data: unknown
@@ -284,14 +384,13 @@ export function installChromeChat(ctx: Context) {
   }))
   ctx.effect(() => async () => {
     locked = true
-    revoke()
+    for (const client of sockets.clients) client.terminate()
     sockets.close()
     await Promise.all(pending)
   })
   return {
     pair(key: string | null): void {
-      revoke()
-      if (key !== null) pairing = { key, expires: Date.now() + 120_000 }
+      if (revoke() && key !== null) pairing = { key, expires: Date.now() + 120_000 }
     },
     async lock(value: boolean): Promise<void> {
       locked = value

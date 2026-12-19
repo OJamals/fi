@@ -265,7 +265,11 @@ describe('PiAiAdapter provider routing', () => {
   })
 
   it('resolves attachment and filesystem services mounted after the adapter when dispatching an image', async () => {
-    const server = await mockServer([{ status: 401, body: JSON.stringify({ error: { message: 'expected mock failure' } }) }, { events: textEvents }])
+    const server = await mockServer([
+      { status: 401, body: JSON.stringify({ error: { message: 'expected mock failure' } }) },
+      { body: JSON.stringify({ data: [{ id: 'vision', urouter: { input_modalities: ['image', 'text'] } }] }) },
+      { events: textEvents },
+    ])
     const attachmentId = AttachmentId(`sha256:${'a'.repeat(64)}`)
     const ref: ImageAttachmentRef = {
       attachmentId,
@@ -334,10 +338,10 @@ describe('PiAiAdapter provider routing', () => {
     await ctx.plugin(LlmRuntime)
     await ctx.plugin(LlmPiAi, {
       providers: {
-        openai: { apiKeyEnv: 'PI_TEST_KEY', baseURL: `${server.url}/v1` },
+        openai: { autoDiscover: false, apiKeyEnv: 'PI_TEST_KEY', baseURL: `${server.url}/v1` },
         gateway: {
           api: 'openai-completions', apiKeyEnv: 'PI_TEST_KEY', baseURL: server.url,
-          models: [{ id: 'vision', input: ['text', 'image'] }],
+          models: [{ id: 'vision' }],
         },
       },
     })
@@ -372,11 +376,14 @@ describe('PiAiAdapter provider routing', () => {
     expect(JSON.stringify(server.requests[0])).toContain(MODEL_IMAGE_PATH)
     expect(server.paths).toEqual(['/v1/responses'])
 
+    await ctx.parallel('llm/refresh-models', new AbortController().signal, vi.fn())
     const panorama = { ...ref, width: 3000, height: 3 }
     await assemble(ctx, {
       provider: 'gateway', model: 'vision',
       messages: [createUserMessage({ content: [{ type: 'image', attachment: panorama }], source: { kind: 'user' } })],
     })
+    expect(server.paths).toEqual(['/v1/responses', '/models', '/chat/completions'])
+    expect(JSON.stringify(server.requests[2])).toContain('data:image/png;base64,AQ==')
     expect(readImageRequest).toHaveBeenLastCalledWith(panorama, {
       width: 2000, height: 2, maxBytes: 1024 * 1024,
     }, expect.any(AbortSignal))

@@ -1,5 +1,5 @@
 import type {
-  SessionAssistantSettlementEntry, SessionEventLikeEntry, SessionTransientEventEntry,
+  AssistantLiveChunkEvent, SessionAssistantSettlementEntry, SessionEventLikeEntry,
 } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { LlmAttemptId } from '@deepseek-ai/dsh-llm/brand'
 import type {
@@ -176,6 +176,7 @@ export class ConversationNodeAssembler implements ConversationViewSnapshotStore 
   private readonly contextsBySeq = new Map<number, Set<InternalContext>>()
   private readonly contextsByTarget = new Map<string, Set<InternalContext>>()
   private readonly inputs = new Map<number, SessionEventLikeEntry>()
+  private readonly transientsByAttempt = new Map<LlmAttemptId, AssistantLiveChunkEvent[]>()
   private readonly locationIndex = new ConversationLocationIndex()
   private readonly dirty = new Set<InternalContext>()
   private readonly dirtyByTarget = new Map<string, Set<InternalContext>>()
@@ -225,13 +226,14 @@ export class ConversationNodeAssembler implements ConversationViewSnapshotStore 
     this.contextsBySeq.clear()
     this.contextsByTarget.clear()
     this.inputs.clear()
+    this.transientsByAttempt.clear()
     this.dirty.clear()
     this.dirtyByTarget.clear()
     this.revised.clear()
     this.dependents.clear()
     this.hasMore = hasMore
     const sorted = [...entries].sort((left, right) => left.event.seq - right.event.seq)
-    for (const entry of sorted) this.inputs.set(entry.event.seq, entry)
+    for (const entry of sorted) this.rememberInput(entry)
     this.locationIndex.rebuild(sorted)
     this.timelineDirty = true
     for (const entry of sorted) this.matchInput(entry)
@@ -251,7 +253,7 @@ export class ConversationNodeAssembler implements ConversationViewSnapshotStore 
     const event = record.event
     if (this.inputs.has(event.seq)) return 'none'
     this.revised.clear()
-    this.inputs.set(event.seq, record)
+    this.rememberInput(record)
     let publication: ConversationPublication = 'none'
     if (event.type !== 'assistant/live-chunk' && isLocationBoundary(event.type)) {
       const previousTimeline = this.locationIndex.snapshot()
@@ -272,7 +274,7 @@ export class ConversationNodeAssembler implements ConversationViewSnapshotStore 
   }
 
   /**
-   * Retire one Assistant attempt's transient matches and apply its optional durable settlement.
+   * Retire the indexed transient matches for one Assistant attempt and apply its optional durable settlement.
    * Empty Contexts retain their keys and published nodes until the loaded window is rebuilt;
    * Definitions may hide those nodes when no start remains instead of withdrawing their identities.
    * @param attemptId - process-local attempt whose transient presentation ended.
@@ -284,11 +286,9 @@ export class ConversationNodeAssembler implements ConversationViewSnapshotStore 
     entry?: SessionAssistantSettlementEntry,
   ): ConversationPublication {
     this.revised.clear()
-    const retired = [...this.inputs.values()].filter((candidate): candidate is SessionTransientEventEntry => (
-      candidate.type === 'transient'
-      && candidate.event.data.attemptId === attemptId
-    ))
-    const retiredSeqs = new Set(retired.map(candidate => candidate.event.seq))
+    const retired = this.transientsByAttempt.get(attemptId) ?? []
+    this.transientsByAttempt.delete(attemptId)
+    const retiredSeqs = new Set(retired.map(event => event.seq))
     const affected = new Set<InternalContext>()
     for (const seq of retiredSeqs) {
       this.inputs.delete(seq)
@@ -298,11 +298,11 @@ export class ConversationNodeAssembler implements ConversationViewSnapshotStore 
     for (const context of affected) {
       context.matches = context.matches.filter(match => !retiredSeqs.has(match.event.seq))
     }
-    this.locationIndex.removeAssistantTransients(retired.map(candidate => candidate.event))
+    this.locationIndex.removeAssistantTransients(retired)
 
     let publication: ConversationPublication = retired.length === 0 ? 'none' : 'immediate'
     if (entry !== undefined && !this.inputs.has(entry.event.seq)) {
-      this.inputs.set(entry.event.seq, entry)
+      this.rememberInput(entry)
       this.locationIndex.insertAssistantSettlement(entry.event)
       const pending = new Map<string, PendingMatch[]>()
       publication = maximumPublication(publication, this.collectInput(entry, pending))
@@ -327,7 +327,7 @@ export class ConversationNodeAssembler implements ConversationViewSnapshotStore 
     const fresh = entries
       .filter(entry => !this.inputs.has(entry.event.seq))
       .sort((left, right) => left.event.seq - right.event.seq)
-    for (const entry of fresh) this.inputs.set(entry.event.seq, entry)
+    for (const entry of fresh) this.rememberInput(entry)
     this.hasMore = hasMore
     const previousTimeline = this.locationIndex.snapshot()
     const changedLocations = this.locationIndex.rebuild(this.sortedInputs())
@@ -449,6 +449,15 @@ export class ConversationNodeAssembler implements ConversationViewSnapshotStore 
       if (view.isActive?.(view.snapshot) === true) active.add(view.target)
     }
     return active
+  }
+
+  private rememberInput(entry: SessionEventLikeEntry): void {
+    this.inputs.set(entry.event.seq, entry)
+    if (entry.type !== 'transient') return
+    const { attemptId } = entry.event.data
+    const events = this.transientsByAttempt.get(attemptId)
+    if (events === undefined) this.transientsByAttempt.set(attemptId, [entry.event])
+    else events.push(entry.event)
   }
 
   private sortedInputs(): SessionEventLikeEntry[] {

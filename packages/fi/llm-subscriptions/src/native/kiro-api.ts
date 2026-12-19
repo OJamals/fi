@@ -648,7 +648,7 @@ function safeJson(text: string): unknown {
 
 /**
  * Send one native AWS request and translate its event stream.
- * @param opts - captured account, OpenAI request, and deadlines.
+ * @param opts - captured account, OpenAI request, non-stream deadline, and caller-owned stream cancellation.
  * @returns OpenAI JSON or SSE response.
  */
 export async function callKiro(opts: UpstreamCallContext): Promise<Response> {
@@ -670,6 +670,7 @@ export async function callKiro(opts: UpstreamCallContext): Promise<Response> {
     )
   }
   const controller = new AbortController()
+  const signal = opts.signal ? AbortSignal.any([opts.signal, controller.signal]) : controller.signal
   const response = await fetch(
     `https://q.${kiroRegion(opts.account.token.subscriptionAuth)}.amazonaws.com/generateAssistantResponse`,
     {
@@ -677,10 +678,7 @@ export async function callKiro(opts: UpstreamCallContext): Promise<Response> {
       headers: kiroHeaders(opts.account.token),
       body: JSON.stringify(payload),
       redirect: 'error',
-      signal: withTimeoutSignal(
-        opts.config.timeouts[body.stream ? 'stream-messages-ms' : 'messages-ms'],
-        opts.signal ? AbortSignal.any([opts.signal, controller.signal]) : controller.signal,
-      ),
+      signal: body.stream ? signal : withTimeoutSignal(opts.config.timeouts['messages-ms'], signal),
     },
   )
   if (!response.ok) return annotateKiroFailure(response, opts.account.token, opts.signal)

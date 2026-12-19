@@ -26,6 +26,7 @@ import type {
 import {
   ArchiveSessionMenuItem, ArchiveSessionRowButton, SessionArchiveConfirmDialog,
 } from '../src/client/session-actions/ArchiveSession.tsx'
+import { ChatSettingsDialog, ChatSettingsMenuItem } from '../src/client/session-actions/ChatSettings.tsx'
 import { ForkSessionMenuItem } from '../src/client/session-actions/ForkSession.tsx'
 import { PinSessionMenuItem, PinSessionRowButton } from '../src/client/session-actions/PinSession.tsx'
 import { RenameSessionMenuItem, SessionRenameDialog } from '../src/client/session-actions/RenameSession.tsx'
@@ -108,6 +109,28 @@ function openMenu() {
 function callOrder(fn: { mock: { invocationCallOrder: readonly number[] } }, nth = 0): number {
   return fn.mock.invocationCallOrder[nth] ?? Number.POSITIVE_INFINITY
 }
+
+it('loads the clicked chat and saves its literal instructions and sampling overrides together', async () => {
+  const { state, setMenuOpen } = openMenu()
+  const target = sid('other')
+  const requestSettings = vi.fn()
+  render(<ChatSettingsMenuItem {...menuRow(state)} sessionId={target} requestSettings={requestSettings} />)
+  fireEvent.click(screen.getByRole('menuitem', { name: zh['chat.title'] }))
+  expect(setMenuOpen).toHaveBeenCalledWith(false)
+  expect(requestSettings).toHaveBeenCalledWith(target)
+  const dismiss = vi.fn()
+  const save = vi.fn().mockResolvedValue({ ok: true })
+  const load = vi.fn().mockResolvedValue({ maxTokens: 2048, temperature: 0.35 })
+  render(<ChatSettingsDialog {...overlay} useSettingsTarget={hook(target)} dismiss={dismiss} save={save} load={load} />)
+  expect((await screen.findByRole<HTMLInputElement>('slider')).value).toBe('0.35')
+  expect(load).toHaveBeenCalledWith(target, expect.any(AbortSignal))
+  fireEvent.change(screen.getByLabelText(zh['chat.instructions']), { target: { value: '  Use {{text}}  ' } })
+  fireEvent.change(screen.getByRole('slider'), { target: { value: '0' } })
+  fireEvent.change(screen.getByLabelText(zh['chat.format']), { target: { value: 'json' } })
+  fireEvent.click(screen.getByText(zh['chat.save']))
+  await waitFor(() => { expect(dismiss).toHaveBeenCalledOnce() })
+  expect(save).toHaveBeenCalledWith(target, { instructions: 'Use {{text}}', maxTokens: 2048, temperature: 0, outputFormat: 'json' })
+})
 
 describe('pin action', () => {
   /** The pin share over fixed membership: the bound Set hooks and the two callbacks the entries call. */
@@ -569,6 +592,7 @@ describe('RowActionToast', () => {
   })
 
   it.each([
+    ['revisionDeleteFailed', '修改已发送，但未能删除上一版本。请在侧边栏中查看。'],
     ['pinFailed', '置顶失败，请稍后重试'],
     ['unpinFailed', '取消置顶失败，请稍后重试'],
     ['archivedNotOpenable', '已归档对话暂时无法查看，请取消归档后查看'],

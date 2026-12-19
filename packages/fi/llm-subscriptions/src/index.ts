@@ -34,7 +34,7 @@ export const Config = z.object({
   pollIntervalMs: z.number().step(1).min(1).max(60_000).default(2000),
   refreshMarginMs: z.number().step(1).min(0).max(3_600_000).default(60_000),
   defaultContextWindow: z.number().step(1).min(1).default(32_768),
-  defaultMaxTokens: z.number().step(1).min(1).default(8192),
+  defaultMaxTokens: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER),
   kiroRegion: z.string().default('us-east-1'),
 }) as z<SubscriptionConfig>
 
@@ -94,7 +94,7 @@ export default class SubscriptionService extends Service {
       return (await adapter.discoverModels(request.provider)).map(model => ({
         id: model.id,
         name: model.name,
-        inputModalities: model.inputModalities,
+        ...model.inputModalities && { inputModalities: model.inputModalities },
       }))
     })
   }

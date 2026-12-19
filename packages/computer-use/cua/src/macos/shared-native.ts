@@ -39,7 +39,11 @@ async function untilAbort<T>(operation: Promise<T>, signal: AbortSignal): Promis
   finally { signal.removeEventListener('abort', abort) }
 }
 
-type ActivityConfig = Pick<Config, 'inputGap'> & { recentActivityWindowMs: number | 'off'; activityReadKey?: string }
+type ActivityConfig = Pick<Config, 'inputGap'> & {
+  recentActivityWindowMs: number | 'off'
+  activityReadKey?: string
+  controlOverlayIdleMs?: number
+}
 
 class SharedNativeChannel implements NativeChannel {
   readonly stdin: Writable
@@ -220,6 +224,7 @@ class SharedNativeChannel implements NativeChannel {
       socket.write(JSON.stringify({ type: 'hello', protocol: 1, runtimeKey,
         config: { maxRequestBytes, maxResponseBytes, axTimeoutMs, textEventIntervalMs, maxClickHoldMs,
           screenshotTimeoutMs, timeoutMs, graceMs, recentActivityWindowMs: this.activity.recentActivityWindowMs,
+          controlOverlayIdleMs: this.activity.controlOverlayIdleMs,
           inputGap: this.activity.inputGap, activityReadKey: this.activity.activityReadKey } }) + '\n')
     })
     const receive = (chunk: Buffer): void => {

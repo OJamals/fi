@@ -1,5 +1,5 @@
 /** Current-profile plugin and bundle management over shared dsh plugin operations. */
-import { randomUUID } from 'node:crypto'
+import { createHmac, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -12,25 +12,26 @@ import z from '@deepseek-ai/schemastery'
 import { TypertRemoteService, Remote } from '@deepseek-ai/dsh-typert-protocol'
 import { pluginEntryId, readPluginInventory } from '@deepseek-ai/dsh-host-plugin-inventory'
 import {
-  readPluginMeta, readProfileManifest, resolveBundleDir, loadOverlayPatches, composeEntries,
+  readPluginMeta, readProfileManifest, resolveBundleDir, loadOptionalPatches, loadOverlayPatches, composeEntries,
   reconcileProfilePatches, readProfilePatches, OPTIONAL_BUNDLES, bundlePatchPaths,
   evaluatePluginCompatibility, readProfileCompatibility, readProfileVersionExemptions,
   setProfileVersionExemption, PROFILE_COMPATIBILITY_FILENAME,
 } from '@deepseek-ai/dsh-app-boot'
 import type {} from '@deepseek-ai/dsh-hmr'
+import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type { ProfileContext, ProfileManifest } from '@deepseek-ai/dsh-app-boot'
 import { bundleManifest, readProfileRegistry, registryArguments, runProfilePnpm, saveManifest, viewProfilePackage } from './operations.ts'
 import { classifyInstallFailure } from './install-failure.ts'
 import { InvalidInstallSpecError, parseInstallSpec, type ParsedInstallSpec } from './install-spec.ts'
 import { attributeFailure, normalizeRegistry, NPMMIRROR_REGISTRY, registryPlan } from './registry.ts'
-import { writePluginEnabled } from './patch.ts'
+import { MCP_CLIENT, removeMcpInsertion, writePluginEnabled } from './patch.ts'
 import { incompatiblePlugin, ManagementFailure } from './failure.ts'
 import { approveBuilds, readPendingBuilds } from './build-approval.ts'
 import { checkGithubConnection } from './github-connection.ts'
 import type {
   BundleInfo, BundleRowInfo, ChangeResult, InspectOptions, InstallBundleOptions, ManagementError, PackageResult, PluginChange,
   PluginEntryId, PluginInfo, PluginInspectProblem, PluginInstallCancellation, PluginInstallProgress, PluginInstallRequestId,
-  PluginRegistries, PluginSpecInspection, Registry,
+  PluginRegistries, PluginSpecInspection, ProfileMcpChange, ProfileMcpKey, ProfileMcpServer, ProfileMcpSettings, Registry,
 } from './types.ts'
 export type * from './types.ts'
 export { classifyInstallFailure, type InstallFailureFacts } from './install-failure.ts'
@@ -72,7 +73,7 @@ const protectedModules = new Set([
   '@deepseek-ai/dsh-api-remotes',
   '@deepseek-ai/cordis-plugin-timer', '@deepseek-ai/dsh-client-connection',
   '@deepseek-ai/dsh-host-frontend-static', '@deepseek-ai/dsh-tools',
-  '@deepseek-ai/dsh-hmr',
+  '@deepseek-ai/dsh-hmr', '@deepseek-ai/dsh-agent-preset-registry',
 ])
 
 /** The profile files an installation writes and a failed or cancelled one restores. */
@@ -260,7 +261,8 @@ export class PluginManager extends TypertRemoteService {
       const actual = [...this.ctx.loader.entries()].find(row => row.id === entry.entryId)
       const candidates = rows.filter(row => row.id === actual?.options.id)
       const candidate = candidates[0]
-      if (protectedModules.has(entry.moduleName) || entry.entryId === this.ownerEntryId) {
+      const preset = snapshot.agentPresets?.find(row => actual?.options.id === 'preset-' + row.id)
+      if (preset?.isDefault || protectedModules.has(entry.moduleName) || entry.entryId === this.ownerEntryId) {
         return { ...entry, readOnlyReason: 'management-required' as const }
       }
       if (candidate === undefined || candidates.length > 1 || candidate.name !== entry.moduleName
@@ -416,6 +418,61 @@ export class PluginManager extends TypertRemoteService {
     }
   }
 
+  private readonly serverKey = randomUUID()
+
+  private profileServers(): Map<string, ProfileMcpServer> {
+    const rows = flatten(composeEntries([readProfilePatches('dsh', this.profile)]))
+    const inserted = new Set((loadOptionalPatches('dsh', this.profile.patchPath) ?? [])
+      .flatMap(patch => patch.insert ?? []).filter(row => row.name === MCP_CLIENT).map(row => row.id))
+    const servers = new Map<string, ProfileMcpServer>()
+    for (const row of rows) {
+      if (row.name !== MCP_CLIENT || !row.id || row.group || rows.some(other => other !== row && other.id === row.id)) continue
+      const config = row.config as Record<string, unknown> | undefined
+      if (!config || typeof config.serverName !== 'string' || (config.transport !== 'stdio' && config.transport !== 'streamable-http')) continue
+      if (row.disabled != null && typeof row.disabled !== 'boolean') continue
+      const removable = inserted.has(row.id)
+      const key = createHmac('sha256', this.serverKey).update(JSON.stringify([row, removable])).digest('hex') as ProfileMcpKey
+      servers.set(row.id, {
+        key, serverName: config.serverName, transport: config.transport, removable, enabled: !row.disabled,
+        toolLoading: config.toolLoading === 'on-demand' ? 'on-demand' : 'eager',
+      })
+    }
+    return servers
+  }
+
+  /**
+   * List profile MCP servers or apply a reviewed change under the profile writer lock.
+   * @param change - Optional toggle or removal for an unchanged server.
+   * @returns Redacted profile rows including disabled servers and the edit outcome.
+   */
+  @Remote
+  async profileMcp(change?: ProfileMcpChange): Promise<ProfileMcpSettings> {
+    if (!change) return { servers: [...this.profileServers().values()] }
+    const remove = change.action === 'remove'
+    const enabled = change.action === 'enable'
+    const result = await this.change(result => this.configure(async () => {
+      const match = [...this.profileServers()].find(([, server]) => server.key === change.key)
+      if (!match) throw new ManagementFailure('stale-approval')
+      const [id, server] = match
+      if (remove && !server.removable) throw new ManagementFailure('not-removable')
+      const path = this.profile.patchPath
+      const before = existsSync(path) ? await readFile(path, 'utf8') : undefined
+      if (remove) await removeMcpInsertion(path, before ?? '', id)
+      else await writePluginEnabled(path, id, MCP_CLIENT, enabled)
+      try {
+        const next = this.profileServers().get(id)
+        if (remove ? next !== undefined : next?.enabled !== enabled) throw new ManagementFailure('unaddressable')
+        result.warnings = await this.reload(enabled ? [id] : [])
+      } catch (error) {
+        if (before === undefined) await rm(path)
+        else await writeFileAtomic(path, before, { mode: 0o600 })
+        await this.reload()
+        throw error
+      }
+    }), { stage: remove ? 'remove' : 'enable', target: change.key, ...!remove && { enabled } }, 'plugin')
+    return { servers: [...this.profileServers().values()], application: result.application }
+  }
+
   /** Persist a plugin entry's desired enablement and apply it on live profiles.
    * @param id Loader entry identity returned by listPlugins.
    * @param enabled Whether the plugin should run.
@@ -427,8 +484,9 @@ export class PluginManager extends TypertRemoteService {
       const row = (await this.listPlugins()).find(item => item.entryId === id)
       if (row === undefined) throw new ManagementFailure('unknown-plugin')
       if (row.readOnlyReason !== undefined) throw new ManagementFailure(row.readOnlyReason)
+      const restore = await this.rollbackFile(this.profile.patchPath)
       await writePluginEnabled(this.profile.patchPath, row.patchId, row.moduleName, enabled)
-      result.warnings = await this.reload(enabled ? [row.patchId] : [])
+      result.warnings = await this.reload(enabled ? [row.patchId] : [], restore)
       const current = (await this.listPlugins()).find(item => item.entryId === id)
       return current?.enabled !== enabled && this.ownerContext.get('hmr') !== undefined ? 'overridden' : undefined
     }), { stage: 'enable', target: id, enabled }, 'plugin')
@@ -442,8 +500,9 @@ export class PluginManager extends TypertRemoteService {
   @Remote
   setBundleEnabled(name: string, enabled: boolean): Promise<ChangeResult> {
     return this.change(result => this.configure(async () => {
+      const restore = await this.rollbackFile(join(this.profile.dir, 'package.json'))
       await this.selectBundle(name, enabled)
-      result.warnings = await this.reload(enabled ? this.bundleRows(name).map(row => row.id) : [])
+      result.warnings = await this.reload(enabled ? this.bundleRows(name).map(row => row.id) : [], restore)
     }), { stage: 'enable', target: name, enabled }, 'bundle')
   }
 
@@ -557,9 +616,10 @@ export class PluginManager extends TypertRemoteService {
       result.target = name
       result.stage = 'enable'
       return this.configure(async () => {
+        const restore = await this.rollbackFile(join(this.profile.dir, 'package.json'))
         if (options?.enabled !== false) await this.selectBundle(name, true)
         if (Object.hasOwn(before, name)) return 'restart-required'
-        if (options?.enabled !== false) result.warnings = await this.reload()
+        if (options?.enabled !== false) result.warnings = await this.reload([], restore)
       })
     }, { stage: 'install', target: spec, enabled: options?.enabled !== false }, 'install')
     control.result = result
@@ -759,9 +819,35 @@ export class PluginManager extends TypertRemoteService {
     return hmr === undefined ? apply() : hmr.runExclusive(apply)
   }
 
-  private async reload(requiredIds: readonly string[] = []): Promise<string[]> {
+  private async rollbackFile(path: string) {
+    if (!this.ownerContext.get('hmr') || !this.ownerContext.get('agentPresets')) return
+    const before = existsSync(path) ? await readFile(path, 'utf8') : undefined
+    return async () => {
+      if (before === undefined) await rm(path, { force: true })
+      else await writeFileAtomic(path, before, { mode: 0o600 })
+    }
+  }
+
+  private async reload(requiredIds: readonly string[] = [], restore?: () => Promise<void>): Promise<string[]> {
     if (this.ownerContext.get('hmr') === undefined) return []
-    return reconcileProfilePatches(this.ownerContext.root, readProfilePatches('dsh', this.profile), 'dsh', requiredIds)
+    const reconcile = (ids: readonly string[]) => reconcileProfilePatches(this.ownerContext.root, readProfilePatches('dsh', this.profile), 'dsh', ids)
+    const registry = this.ownerContext.get('agentPresets')
+    const healthy = await registry?.resolve().then(preset => !preset.broken, () => false)
+    const warnings = await reconcile(requiredIds)
+    if (!healthy) return warnings
+    try {
+      const current = this.ownerContext.get('agentPresets')
+      if (!current) throw new Error('Missing agent preset registry')
+      const active = await current.resolve()
+      if (active.broken) throw new Error(active.broken)
+    } catch (error) {
+      if (restore) {
+        await restore()
+        await reconcile([])
+      }
+      throw error
+    }
+    return warnings
   }
 
   private async change(

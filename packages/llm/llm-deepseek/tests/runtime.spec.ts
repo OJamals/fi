@@ -184,8 +184,8 @@ describe('request image target', () => {
     const priced = adapter.imageRequestPricing('deepseek-official', 'vision')?.priceImages([{ type: 'image', attachment: imageRef }])
     expect(priced).toHaveLength(1)
     expect(priced?.[0]!.visualTokens).toBeGreaterThan(0)
-    const textOnly = adapter.imageRequestPricing('deepseek-official', 'unlisted')?.priceImages([{ type: 'image', attachment: imageRef }])
-    expect(textOnly?.[0]!.visualTokens).toBe(0)
+    const unknown = adapter.imageRequestPricing('deepseek-official', 'unlisted')?.priceImages([{ type: 'image', attachment: imageRef }])
+    expect(unknown).toEqual(priced)
   })
 
   it('prices descriptor text through the serializer\'s access resolution', () => {
@@ -392,7 +392,9 @@ describe('DeepSeekAdapter against a mock server', () => {
       policies.push(policy)
       return Promise.resolve(requestImage(ref))
     })
-    const adapter = adapterOf({ baseURL: server.url }, attachmentMocks.store)
+    const adapter = adapterOf({
+      baseURL: server.url, models: [{ id: 'deepseek-flash', inputModalities: ['text', 'image'] }],
+    }, attachmentMocks.store)
 
     await drain(adapter.stream({
       provider: 'deepseek-official',
@@ -1788,13 +1790,12 @@ describe('plugin registration and config', () => {
     await ctx.plugin(LlmDeepSeek, { baseURL: 'http://127.0.0.1:1' })
     expect(ctx.llm.listProviders()).toEqual([{ id: 'deepseek-official', name: 'DeepSeek' }])
     await expect(ctx.llm.listModels('deepseek-official')).resolves.toEqual([
-      { provider: 'deepseek-official', id: 'deepseek-flash', name: 'DeepSeek-V41-Flash', inputModalities: ['text', 'image'] },
+      { provider: 'deepseek-official', id: 'deepseek-flash', name: 'DeepSeek-V41-Flash' },
       {
         provider: 'deepseek-official',
         id: 'deepseek-v4-pro',
         name: 'DeepSeek-V4-Pro',
         description: 'Stronger agentic coding, knowledge, and difficult reasoning; suited to complex or quality-critical tasks at higher cost.',
-        inputModalities: ['text'],
       },
     ])
     await expect(ctx.llm.resolveModelInfo('deepseek-official', 'deepseek-flash'))
@@ -1802,7 +1803,6 @@ describe('plugin registration and config', () => {
         provider: 'deepseek-official',
         id: 'deepseek-flash',
         name: 'DeepSeek-V41-Flash',
-        inputModalities: ['text', 'image'],
         systemPromptUpdate: 'in-history',
         context: { contextWindow: 1_000_000 },
         defaultMaxTokens: 256_000,
@@ -1825,7 +1825,6 @@ describe('plugin registration and config', () => {
     const info = await ctx.llm.resolveModelInfo('deepseek-official', 'deepseek-v4-pro')
     expect(info).toMatchObject({
       id: 'deepseek-v4-pro',
-      inputModalities: ['text'],
       context: { contextWindow: 1_000_000 },
       defaultMaxTokens: 256_000,
     })
@@ -1916,13 +1915,12 @@ describe('plugin registration and config', () => {
     await ctx.plugin(LlmRuntime)
     LlmDeepSeek.apply(ctx, LlmDeepSeek.Config({ baseURL: 'http://127.0.0.1:1' }))
     await expect(ctx.llm.listModels('deepseek-official')).resolves.toEqual([
-      { provider: 'deepseek-official', id: 'deepseek-flash', name: 'DeepSeek-V41-Flash', inputModalities: ['text', 'image'] },
+      { provider: 'deepseek-official', id: 'deepseek-flash', name: 'DeepSeek-V41-Flash' },
       {
         provider: 'deepseek-official',
         id: 'deepseek-v4-pro',
         name: 'DeepSeek-V4-Pro',
         description: 'Stronger agentic coding, knowledge, and difficult reasoning; suited to complex or quality-critical tasks at higher cost.',
-        inputModalities: ['text'],
       },
     ])
   })
@@ -1946,7 +1944,7 @@ describe('plugin registration and config', () => {
       ],
     })
     await expect(ctx.llm.listModels('deepseek-official')).resolves.toEqual([
-      { provider: 'deepseek-official', id: 'private-fast', name: 'private-fast', inputModalities: ['text'] },
+      { provider: 'deepseek-official', id: 'private-fast', name: 'private-fast' },
       { provider: 'deepseek-official', id: 'private-reasoner', name: 'Private Reasoner', description: 'Higher reasoning budget', inputModalities: ['text', 'image'] },
     ])
     await expect(ctx.llm.resolveModelInfo('deepseek-official', 'private-fast'))
@@ -2004,7 +2002,7 @@ describe('plugin registration and config', () => {
     [[{
       id: 'm',
       inputModalities: ['audio'],
-    }], /expected "text" \| "image"/],
+    }], /expected \("text" \| "image"\)\[\]/],
     [[{ id: 'm' }, { id: 'm' }], /duplicate catalog model/],
   ]
 

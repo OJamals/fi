@@ -44,6 +44,25 @@ export const SUBSCRIPTION_PROVIDER_IDS = [
   'copilot', 'cursor', 'kiro', 'cline',
 ] as const
 
+const SERVICE_NAMES: Readonly<Record<string, string>> = {
+  anthropic: 'claude', 'openai-codex': 'codex', xai: 'grok', 'opencode-console': 'opencode',
+  'ollama-cloud': 'ollama cloud', copilot: 'github copilot', cline: 'cline free / pass',
+}
+
+/**
+ * Keep subscription service names independent of credential ids and provider branding.
+ * @param provider - stable model route id.
+ * @param displayName - optional user-selected profile name.
+ * @returns lowercase service or custom name.
+ */
+export function serviceName(provider: string, displayName = provider): string {
+  const label = displayName.toLowerCase()
+  if (label === provider || /^(anthropic|openai codex|chatgpt|xai|opencode( console)?|github copilot)$/.test(label)) {
+    return SERVICE_NAMES[provider] ?? label
+  }
+  return label
+}
+
 const NATIVE_SCOPES: Readonly<Record<string, string>> = {
   'ollama-cloud': 'fi-ollama', 'opencode-console': 'fi-opencode', antigravity: 'fi-antigravity',
   cursor: 'fi-subscriptions', kiro: 'fi-subscriptions', cline: 'fi-subscriptions',
@@ -142,13 +161,14 @@ export function selectOfferedRows(entries: readonly AuthorizationEntryView[], of
     if (entry === undefined) continue
     // Cline account keys and Ollama device approval belong to their subscription flows.
     const methods = entry.methods.filter(method => method.id === 'oauth'
-      || (key === 'fi-ollama/ollama-cloud' && method.id === 'device')
+      || ((key === 'fi-ollama/ollama-cloud' || key === 'fi-opencode/opencode-console') && method.id === 'device')
       || (key === 'fi-subscriptions/cline' && method.id === 'api-key'))
     if (methods.length === 0) continue
+    const provider = key === 'llm-pi-ai/github-copilot' ? 'copilot' : key.slice(key.indexOf('/') + 1)
     rows.push({
       key: entry.key,
-      provider: entry.key === 'llm-pi-ai/github-copilot' ? 'copilot' : entry.key.slice(entry.key.indexOf('/') + 1),
-      label: OFFERED.includes(entry.key) ? entry.label.toLowerCase() : entry.label,
+      provider,
+      label: OFFERED.includes(entry.key) ? serviceName(provider) : entry.label,
       methods: methods.map(method => ({ id: method.id, label: method.label })),
       stored: entry.stored,
       inFlight: entry.inFlight,
