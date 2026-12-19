@@ -1,0 +1,10 @@
+--- starter/index.html
++++ Claude/index.html
+@@ -103,2 +103,3 @@
+     function render() {
++      total = price * quantity * (applied ? 0.8 : 1)
+       get('minus').disabled = quantity === 1
+@@ -119,3 +120,2 @@
+       applied = true
+-      total *= 0.8
+       render()

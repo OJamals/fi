@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Night Shift Music Festival</title>
+</head>
+<body>
+  <h1>Night Shift</h1>
+  <p>Electronic music festival</p>
+  <p>Saturday, July 17, 2027 · 8 PM to 2 AM</p>
+  <p>Pier 9, Detroit</p>
+  <h2>Lineup</h2>
+  <ul>
+    <li>Sol Array</li>
+    <li>Echo Vale</li>
+    <li>Neon Tide</li>
+  </ul>
+  <h2>Tickets</h2>
+  <p>General admission · $40 each</p>
+  <button id="minus" aria-label="Remove one ticket">−</button>
+  <output id="count">1</output>
+  <button id="plus" aria-label="Add one ticket">+</button>
+  <p>Total <output id="total" aria-live="polite">$40</output></p>
+  <small>Fictional event · Demo only</small>
+  <script>
+    let quantity = 1
+    const get = id => document.getElementById(id)
+    function update(delta) {
+      quantity = Math.max(1, Math.min(6, quantity + delta))
+      get('minus').disabled = quantity === 1
+      get('plus').disabled = quantity === 6
+      get('count').textContent = quantity
+      get('total').textContent = '$' + 40 * quantity
+    }
+    get('minus').onclick = () => update(-1)
+    get('plus').onclick = () => update(1)
+    update(0)
+  </script>
+</body>
+</html>
