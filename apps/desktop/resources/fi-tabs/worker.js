@@ -2,27 +2,32 @@
 /** Serialize changes to Chrome groups while processing cancellation and connection events immediately. */
 import { desktop } from './connection.js'
 import { operate, refresh, releaseAll, resetTabs, toolbar } from './tabs.js'
+import { tabQueue } from './scheduler.js'
 
-let queue = resetTabs()
-function enqueue(task) {
-  const pending = queue.then(task)
-  queue = pending.catch(() => undefined)
-  return pending
-}
-
+const enqueue = tabQueue(resetTabs())
+const pageCommands = new Set(['read', 'click', 'fill', 'fillForm', 'scroll'])
 const running = new Map()
-function cancelAll() {
-  for (const { controller } of running.values()) controller.abort()
-  void enqueue(() => releaseAll())
+function cancelAll(owner) {
+  for (const job of running.values()) if (!owner || job.owner === owner) job.controller.abort()
+  void enqueue(() => releaseAll(owner))
+}
+function cancelTab(id) {
+  for (const job of running.values()) if (job.tabId === id) job.controller.abort()
 }
 const link = desktop((message, send) => {
   const { type, id, owner, input } = message
   if (type === 'cancel') { running.get(id)?.controller.abort(); return }
-  if (type === 'release') { void enqueue(() => releaseAll(owner)); return }
+  if (type === 'release' && owner) { cancelAll(owner); return }
   if (type !== 'command' || !owner || !id || running.has(id)) return
   const controller = new AbortController()
-  running.set(id, { controller, tabId: input.tabId })
-  void enqueue(() => operate(owner, input, controller.signal)).then(
+  running.set(id, { controller, owner, tabId: input.tabId })
+  const tabId = pageCommands.has(input.op) ? input.tabId : undefined
+  void enqueue(async () => {
+    controller.signal.throwIfAborted()
+    const result = await operate(owner, input, controller.signal)
+    controller.signal.throwIfAborted()
+    return result
+  }, tabId).then(
     result => send({ type: 'result', id, result }),
     error => send({ type: 'error', id, error: (error.message || 'Chrome could not access that page.').slice(0, 256) }),
   ).finally(() => running.delete(id))
@@ -34,10 +39,14 @@ chrome.runtime.onStartup.addListener(wake)
 chrome.runtime.onInstalled.addListener(wake)
 chrome.alarms.onAlarm.addListener(wake)
 void chrome.alarms.create('reconnect', { periodInMinutes: 1 })
-chrome.tabs.onRemoved.addListener(id => { void enqueue(() => refresh(id)) })
-chrome.tabs.onDetached.addListener(id => { void enqueue(() => refresh(id)) })
+function tabUnavailable(id) {
+  cancelTab(id)
+  void enqueue(() => refresh(id), id)
+}
+chrome.tabs.onRemoved.addListener(tabUnavailable)
+chrome.tabs.onDetached.addListener(tabUnavailable)
 chrome.tabs.onUpdated.addListener((id, change) => {
-  if ('groupId' in change || 'url' in change || 'status' in change || 'pinned' in change) void enqueue(() => refresh(id))
+  if ('groupId' in change || 'url' in change || 'status' in change || 'pinned' in change) void enqueue(() => refresh(id), id)
 })
 chrome.tabGroups.onUpdated.addListener(() => { void enqueue(() => toolbar('status')) })
 chrome.commands.onCommand.addListener(command => {
@@ -48,9 +57,7 @@ chrome.commands.onCommand.addListener(command => {
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (sender.url !== chrome.runtime.getURL('popup.html')) return false
   const { action, id } = message
-  if (action === 'release') {
-    for (const job of running.values()) if (job.tabId === id) job.controller.abort()
-  }
+  if (action === 'release') cancelTab(id)
   if (action === 'pause') {
     link.pause(true)
     cancelAll()

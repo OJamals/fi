@@ -34,7 +34,13 @@ On an ordinary HTTP or HTTPS page, choose **Assign this tab**, then ask in Deskt
 
 The blue **fi** group and toolbar badge mark assigned tabs. The popup lists them across windows. **Release** removes a tab from fi and leaves it open. Closing the popup does not interrupt work. Leaving the group, changing sites or disconnecting ends access. Pinned, incognito and personally grouped tabs are excluded. **New fi tab** (Command+Shift+Y on macOS, Ctrl+Shift+Y elsewhere) and **Next fi tab** (Option+Shift+Y on macOS, Alt+Shift+Y elsewhere) are manual shortcuts that change the selection.
 
-The Desktop `chrome` tool reads and acts on the assigned tab while it stays in the background. Use the latest snapshot for a click, fill or scroll. Read the tab again to check the result.
+The Desktop `chrome` tool targets a tab and document directly, including when Chrome is minimized. Independent tabs can make progress while another loads. Actions on one tab stay ordered. Frozen or discarded tabs, browser-restricted pages, cross-origin frames, site permissions and controls requiring a real user gesture can prevent actions.
+
+Use `read` with `find` to match a role, label or row context. Use `reuse` to repeat the last unique lookup on that document. Each read returns a fresh snapshot. A read with `since` can omit text or targets that match the previous snapshot. Check `textTruncated` and `targetsTruncated` separately. Continue with `offset` set to `nextOffset`, or scroll the page or a named region and read with `viewport`.
+
+Each action consumes one snapshot. For the next action, use the new snapshot from the returned `observation` or read the tab again. fi checks the target again after scrolling and refuses changed or covered controls. Use `fillForm` to review up to 16 edits together, including option labels and checkboxes. Submit separately. A partial result gives the confirmed prefix and the step that stopped the batch. Inspect the page before any further input.
+
+For an expected result, pass `expect` with text that should appear. Only `matched` confirms new text. A click without an expectation reports whether the observed page changed. A dispatch receipt alone cannot confirm that an operation succeeded. Never repeat input on an uncertain result. Try the [bike rental demo](../../README.md#try-the-bike-rental-demo).
 
 Desktop registers a per-user native messaging host for the bundled extension ID. On macOS the reader lives under fi’s Application Support directory, including for development builds under Documents. The reader returns the current loopback port and a per-launch secret. Both peers authenticate before exchanging commands. Commands and page observations use the normal tool log. The connector has no chat, model or general Desktop RPC interface.
 

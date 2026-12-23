@@ -122,7 +122,7 @@ describe('web e2e: plugin configuration pages', () => {
     const files = unzipSync(await readFile(await download.path()))
     expect(files['fi-tabs/LICENSE']).toEqual(new Uint8Array(await readFile(new URL('../../../LICENSE', import.meta.url))))
     for (const file of ['manifest.json', 'worker.js', 'tabs.js', 'popup.html', 'popup.js', 'panel.css', 'connection.js',
-      'page.js', 'fi.png', '_locales/en/messages.json', '_locales/zh_CN/messages.json']) {
+      'page.js', 'scheduler.js', 'fi.png', '_locales/en/messages.json', '_locales/zh_CN/messages.json']) {
       const source = await readFile(new URL(`../../desktop/resources/fi-tabs/${file}`, import.meta.url))
       expect(files[`fi-tabs/${file}`]).toEqual(new Uint8Array(source))
     }

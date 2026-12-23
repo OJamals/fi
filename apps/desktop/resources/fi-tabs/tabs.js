@@ -1,6 +1,7 @@
 /* global chrome */
 /** Membership requires a recorded assignment and the original Chrome group. Never adopt a group by name. */
-import { applyAction, readPage } from './page.js'
+import { applyAction, readPage, stopWatching } from './page.js'
+import { modifyGroup } from './scheduler.js'
 
 const assigned = new Map()
 const get = id => chrome.tabs.get(id).catch(() => undefined)
@@ -34,8 +35,10 @@ export async function release(id) {
   const record = assigned.get(id)
   if (!record) return
   assigned.delete(id)
-  await unmark(id, record.groupId)
-  await persist()
+  await modifyGroup(async () => {
+    await unmark(id, record.groupId)
+    await persist()
+  })
 }
 
 /** Release a single agent's tabs or all tabs on disconnect. */
@@ -47,9 +50,9 @@ export async function releaseAll(owner) {
 export async function refresh(id) {
   const record = assigned.get(id)
   if (!record) return
-  const tab = await get(id)
+  const [tab, owned] = await Promise.all([get(id), ownedGroup(record.groupId)])
   if (!tab || tab.incognito || tab.pinned || tab.groupId !== record.groupId || tab.windowId !== record.windowId
-    || !await ownedGroup(record.groupId)) {
+    || !owned) {
     await release(id)
     return
   }
@@ -67,6 +70,7 @@ export async function refresh(id) {
     return
   }
   if (record.capture?.tab.url !== tab.url || tab.status === 'loading') delete record.capture
+  if (record.hint?.url !== tab.url || tab.status === 'loading') delete record.hint
   return tab
 }
 
@@ -133,17 +137,148 @@ export async function toolbar(action, id) {
   return assign(tab, undefined, site(tab.url))
 }
 
-// A read can immediately follow open or a navigation click in the same agent program.
-async function waitForPage(tab, signal) {
-  const deadline = performance.now() + 5000
-  while (tab && !tab.discarded && !tab.frozen && (tab.pendingUrl || tab.status === 'loading' || assigned.get(tab.id)?.opening)) {
-    signal.throwIfAborted()
-    if (performance.now() >= deadline) break
-    await new Promise(resolve => setTimeout(resolve, 100))
-    signal.throwIfAborted()
-    tab = await refresh(tab.id)
+// Chrome can deliver a navigation or DOM event between inspection and waiting.
+// Retain one wakeup and always bound the wait outside the background page.
+function changes(id, signal) {
+  let pending = false
+  let resolve
+  const wake = () => {
+    if (resolve) resolve()
+    else pending = true
   }
-  return tab
+  const updated = (tabId, change) => {
+    if (tabId === id && ('status' in change || 'url' in change || 'frozen' in change)) wake()
+  }
+  const key = crypto.randomUUID()
+  const changed = (message, sender) => {
+    if (sender.tab?.id === id && message?.fiChange === key) wake()
+  }
+  chrome.tabs.onUpdated?.addListener(updated)
+  chrome.runtime?.onMessage.addListener(changed)
+  signal.addEventListener('abort', wake)
+  return {
+    key,
+    async wait(ms) {
+      signal.throwIfAborted()
+      if (pending) { pending = false; return }
+      let timer
+      await new Promise(done => { resolve = done; timer = setTimeout(done, ms) })
+      clearTimeout(timer)
+      resolve = undefined
+      signal.throwIfAborted()
+    },
+    dispose() {
+      signal.removeEventListener('abort', wake)
+      chrome.tabs.onUpdated?.removeListener(updated)
+      chrome.runtime?.onMessage.removeListener(changed)
+    },
+  }
+}
+
+function loading(tab) {
+  return tab && !tab.discarded && !tab.frozen && (tab.pendingUrl || tab.status === 'loading' || assigned.get(tab.id)?.opening)
+}
+
+async function waitForPage(tab, signal, deadline = performance.now() + 5000) {
+  if (!loading(tab)) return tab
+  const events = changes(tab.id, signal)
+  try {
+    while (loading(tab) && performance.now() < deadline) {
+      await events.wait(Math.min(250, deadline - performance.now()))
+      tab = await refresh(tab.id)
+    }
+    return tab
+  } finally {
+    events.dispose()
+  }
+}
+
+function requireReady(tab, record) {
+  if (!tab || assigned.get(tab.id) !== record) throw Error('Tab is no longer assigned.')
+  if (!site(tab.url) || tab.pendingUrl || tab.status !== 'complete' || tab.discarded || tab.frozen || record.opening) {
+    throw Error('Tab is loading or suspended. Read again when ready.')
+  }
+}
+
+function project(capture, base) {
+  const { tab, key: snapshot, data } = capture
+  const full = { tabId: tab.id, snapshot, ...data }
+  if (!base || base.documentId !== capture.documentId || base.scope !== capture.scope) return full
+  const { content, targets, ...rest } = data
+  const previous = base.data
+  const sameTargets = JSON.stringify(targets) === JSON.stringify(previous.targets)
+  const sameText = content === previous.content
+  if (sameTargets && sameText && JSON.stringify(data) === JSON.stringify(previous)) {
+    return { tabId: tab.id, snapshot, base: base.key, unchanged: true }
+  }
+  const patch = { tabId: tab.id, snapshot, base: base.key, ...rest,
+    ...(!sameText ? { content } : {}), ...(!sameTargets ? { targets } : {}) }
+  return JSON.stringify(patch).length < JSON.stringify(full).length ? patch : full
+}
+
+async function capturePage(tab, record, signal, options, base, watch) {
+  requireReady(tab, record)
+  signal.throwIfAborted()
+  const capture = await readPage(tab, crypto.randomUUID(), { ...options, installed: record.installed, watch: watch?.key })
+  record.installed = true
+  if (watch) watch.documentId = capture.documentId
+  const fresh = await refresh(tab.id)
+  signal.throwIfAborted()
+  requireReady(fresh, record)
+  if (fresh.url !== tab.url) throw Error('Tab changed while reading.')
+  if (options.reuse && record.hint?.documentId !== capture.documentId) throw Error('Lookup expired. Read this document again.')
+  capture.scope = JSON.stringify([options.find, options.viewport, options.offset])
+  record.capture = capture
+  if (options.find && !options.offset && !capture.data.targetsTruncated && capture.data.targets.length === 1) {
+    record.hint = { find: options.find, documentId: capture.documentId, url: tab.url }
+  }
+  return project(capture, base)
+}
+
+async function act(tab, record, input, signal, capture) {
+  const { expect, observe, timeoutMs = 1500 } = input
+  const events = expect ? changes(tab.id, signal) : undefined
+  let watched
+  try {
+    const result = await applyAction(capture, input, signal)
+    if (!result) throw Error('Page or control changed, is covered or unsupported. Read the tab again.')
+    const { prior, ...details } = result === true ? {} : result
+    const receipt = { tabId: tab.id, done: !details.stoppedAt, dispatched: true, ...details }
+    if (input.op === 'fill' || input.op === 'fillForm') receipt.verification = details.stoppedAt ? 'incomplete' : 'matched'
+    if (!observe && !expect && input.op !== 'fillForm' && input.op !== 'click' && !details.stoppedAt) return receipt
+    const deadline = performance.now() + timeoutMs
+    const present = prior === 'present' || (expect && capture.data.content.includes(expect))
+    try {
+      for (;;) {
+        signal.throwIfAborted()
+        const fresh = await waitForPage(await refresh(tab.id), signal, deadline)
+        const waiting = events && prior !== 'unknown' && !present && !details.stoppedAt && performance.now() < deadline
+        if (waiting) watched = { key: events.key }
+        const observation = await capturePage(fresh, record, signal, {}, observe === 'changes' || (!observe && !expect && input.op === 'click') ? capture : undefined,
+          waiting ? watched : undefined)
+        if (!expect) {
+          if (input.op === 'click') {
+            const after = record.capture
+            receipt.verification = capture.scope !== after.scope ? 'unknown'
+              : after.documentId !== capture.documentId || JSON.stringify(after.data) !== JSON.stringify(capture.data) ? 'changed' : 'unchanged'
+          }
+          return { ...receipt, observation }
+        }
+        const matched = record.capture.data.content.includes(expect)
+        const verification = details.stoppedAt ? 'incomplete' : present ? 'already_present'
+          : prior === 'unknown' ? 'unknown' : matched ? 'matched' : performance.now() >= deadline ? 'timeout' : undefined
+        if (verification) return { ...receipt, verification, observation }
+        await events.wait(Math.min(250, deadline - performance.now()))
+      }
+    } catch {
+      signal.throwIfAborted()
+      delete record.capture
+      return { ...receipt, verification: 'unknown', observationError: 'Read failed after dispatch. Do not repeat input.' }
+    }
+  } finally {
+    events?.dispose()
+    if (watched?.documentId) await stopWatching(tab.id, watched.key, watched.documentId)
+  }
 }
 
 /** Execute in a specific tab. A change of active window or selected tab never retargets an operation. */
@@ -185,32 +320,23 @@ export async function operate(owner, input, signal) {
     await release(tabId)
     return { tabId, done: true }
   }
-  if (op === 'read') {
-    delete record.capture
-    current = await waitForPage(current, signal)
-    if (!current) throw Error('Tab is no longer assigned.')
-  }
-  if (!site(current.url) || current.pendingUrl || current.status !== 'complete' || current.discarded || current.frozen) {
-    throw Error('Tab is loading or suspended. Read again when ready.')
-  }
+  const previous = record.capture
+  delete record.capture
+  if (op === 'read') current = await waitForPage(current, signal)
+  requireReady(current, record)
   record.owner = owner
   await badge(tabId, '•••')
   try {
     signal.throwIfAborted()
     if (op === 'read') {
-      const snapshot = crypto.randomUUID()
-      const capture = await readPage(current, snapshot)
-      signal.throwIfAborted()
-      if ((await refresh(tabId))?.url !== current.url) throw Error('Tab changed while reading.')
-      record.capture = { tab: current, documentId: capture.documentId, key: snapshot }
-      return { tabId, snapshot, ...capture.data }
+      const find = input.reuse ? record.hint?.find : input.find
+      if (input.reuse && !find) throw Error('No saved lookup in this tab. Supply find.')
+      const base = input.since && previous?.key === input.since ? previous : undefined
+      return await capturePage(current, record, signal, { find, reuse: input.reuse,
+        viewport: input.viewport, offset: input.offset }, base)
     }
-    const capture = record.capture
-    delete record.capture
-    if (!capture || capture.key !== input.snapshot || !await applyAction(capture, input, signal)) {
-      throw Error('Page or control changed, or action unsupported. Read the tab again.')
-    }
-    return { tabId, done: true }
+    if (!previous || previous.key !== input.snapshot) throw Error('Page or control changed. Read the tab again.')
+    return await act(current, record, input, signal, previous)
   } finally {
     if (assigned.has(tabId)) await badge(tabId, 'fi')
   }

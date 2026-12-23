@@ -34,7 +34,7 @@ function clientDocumentTitle(): Plugin {
 function chromeExtensionDownload(): Plugin {
   const files = [
     'LICENSE',
-    'manifest.json', 'fi.png', 'popup.html', 'panel.css', 'popup.js', 'tabs.js', 'connection.js', 'page.js', 'worker.js',
+    'manifest.json', 'fi.png', 'popup.html', 'panel.css', 'popup.js', 'tabs.js', 'connection.js', 'page.js', 'scheduler.js', 'worker.js',
     '_locales/en/messages.json', '_locales/zh_CN/messages.json',
   ]
   return {

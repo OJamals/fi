@@ -1,7 +1,10 @@
 version: 1
 scenario: chrome-signup
 profile: headless
-composition: default
+composition: chrome-signup
 recording: authored
 header:
-  class: default
+  class: chrome-signup
+  pin: true
+replay:
+  override: true

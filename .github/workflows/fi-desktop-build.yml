@@ -70,6 +70,9 @@ jobs:
           apps/desktop/tests/windows-directory-installer.spec.ts
           apps/desktop/tests/windows-update-publisher.spec.ts
           apps/desktop-host/tests/chrome-connector.spec.ts
+          apps/desktop/tests/chrome-tabs.spec.ts
+          apps/desktop/tests/chrome-worker.spec.ts
+          apps/desktop/tests/chrome-page.spec.ts
           packages/computer-use/cua/tests/control-verification.spec.ts
           packages/computer-use/cua/tests/coordinates.spec.ts
           packages/computer-use/cua/tests/region-ocr.spec.ts

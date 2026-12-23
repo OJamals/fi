@@ -14,7 +14,7 @@ On Linux, `--with-deps` installs dependencies through the system package manager
 
 Ordinary scenarios begin with no registered Workspace or Session and a durable marker recording a removed default Workspace, so explicit folder-selection scenarios retain control of their cwd. `launchWebScaffold({ firstUse: true })` leaves initialization eligible for startup scenarios.
 
-The [Chrome connector test](fi-tabs.e2e.ts) uses a fresh browser profile and a local Desktop Host to check automatic connection, assignment, background actions, release and pause. The [page capture test](fi-tabs-page.e2e.ts) checks visible controls and accessible names.
+The [Chrome connector test](fi-tabs.e2e.ts) uses a fresh browser profile and a local Desktop Host to check automatic connection, assignment, background actions, release and pause. The [page capture test](fi-tabs-page.e2e.ts) checks hidden-tab visibility, scoped reads, repeated observations, changed and covered targets, embedded controls, partial form edits and verification deadlines.
 
 ## Completion observations
 

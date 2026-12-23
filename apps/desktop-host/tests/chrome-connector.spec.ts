@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import ToolRuntime, { type ToolExecutionInput } from '@deepseek-ai/dsh-tools'
+import ToolRuntime, { jsonSchemaToTs, type ToolExecutionInput } from '@deepseek-ai/dsh-tools'
 import type { WebUpgradeRoute } from '@deepseek-ai/dsh-host-webserver'
 import { WebSocket } from 'ws'
 import { expect, it, onTestFinished, vi } from 'vitest'
@@ -72,6 +72,15 @@ it.skipIf(process.platform === 'win32')('returns the private endpoint only for t
   expect(existsSync(file)).toBe(false)
 })
 
+it('shows the Chrome operations and both form value types in the generated SDK', async () => {
+  const ctx = await setup()
+  const dispose = registerChromeTool(ctx, vi.fn(), vi.fn())
+  onTestFinished(dispose)
+  const declaration = jsonSchemaToTs(ctx.tools.get('chrome', agent)?.parameters)
+  expect(declaration).toContain('"fillForm"')
+  expect(declaration).toContain('value: string | boolean')
+})
+
 it('reviews discovery, assignment and the actual captured control, and fails closed without permission', async () => {
   const ctx = await setup()
   const request = vi.fn().mockResolvedValue('rejected')
@@ -80,7 +89,7 @@ it('reviews discovery, assignment and the actual captured control, and fails clo
   const dispatch = vi.fn(async (_owner: string, input: { op: string }) => {
     if (input.op === 'read') return { tabId: 17, snapshot, title: 'Store', content: 'Orders', truncated: false,
       url: 'https://example.test/', targets: [{ target: 0, kind: 'click', label: 'Show orders' }] }
-    return { tabId: 17, done: true }
+    return { tabId: 17, done: true, dispatched: true }
   })
   const dispose = registerChromeTool(ctx, dispatch, vi.fn())
   for (const input of [{ op: 'assign', tabId: 17, origin: 'https://example.test' }, { op: 'list', query: 'Store' },
@@ -99,7 +108,7 @@ it('reviews discovery, assignment and the actual captured control, and fails clo
   expect((await command(ctx, action)).isError).toBe(true)
   expect(request.mock.calls.at(-1)?.[0]).toMatchObject({ reason: 'Click — "Show orders" on https://example.test/' })
   request.mockResolvedValue('allowed-once')
-  expect((await command(ctx, action)).value).toEqual({ tabId: 17, done: true })
+  expect((await command(ctx, action)).value).toEqual({ tabId: 17, done: true, dispatched: true })
   expect((await command(ctx, action)).isError).toBe(true)
   expect(dispatch).toHaveBeenCalledTimes(2)
   dispose()
@@ -224,4 +233,65 @@ it('connects the shipped worker to the running host without opening the popup an
   await vi.waitFor(() => { expect(ctx.tools.get('chrome')).toBeDefined() })
   expect(discover).toHaveBeenCalledTimes(2)
   await popup('pause')
+})
+
+it('reviews one bounded form edit against the newest view and retains omitted targets only for that base', async () => {
+  const ctx = await setup()
+  const request = vi.fn().mockResolvedValue('allowed-once')
+  ctx.provide('approval', { request } as never)
+  const first = randomUUID()
+  const second = randomUUID()
+  const third = randomUUID()
+  const tabId = 43
+  const view = { tabId, snapshot: first, title: 'Trip', url: 'https://example.test/trip', content: 'Plan', truncated: false,
+    targets: [
+      { target: 0, kind: 'fill', label: 'City', context: 'Trip 2' },
+      { target: 1, kind: 'select', label: 'Route', options: ['Park', 'Hill'] },
+      { target: 2, kind: 'check', label: 'Later', role: 'radio' },
+      { target: 3, kind: 'click', label: 'Submit' },
+    ] }
+  const dispatch = vi.fn().mockResolvedValueOnce(view)
+    .mockResolvedValueOnce({ tabId, base: first, snapshot: second, unchanged: true })
+    .mockResolvedValueOnce({ tabId, dispatched: true, done: true, completed: 3, verification: 'matched',
+      observation: { tabId, base: second, snapshot: third, url: view.url, title: view.title, truncated: false, content: 'Ready' } })
+    .mockResolvedValueOnce({ tabId, done: true, dispatched: true, verification: 'timeout', observation: { ...view, snapshot: randomUUID() } })
+  const dispose = registerChromeTool(ctx, dispatch, vi.fn())
+  const read = { op: 'read', tabId }
+  expect((await command(ctx, read)).value).toEqual(view)
+  expect((await command(ctx, { ...read, since: first })).value).toMatchObject({ unchanged: true, snapshot: second })
+  const edit = { op: 'fillForm', tabId, snapshot: second }
+  const city = { target: 0, value: 'Detroit' }
+  for (const fields of [[], [city, city], [{ target: 1, value: 'Sky' }], [{ target: 2, value: false }],
+    [{ target: 3, value: true }], [city, { target: 4, value: 'Unknown' }]]) {
+    expect((await command(ctx, { ...edit, fields })).isError).toBe(true)
+  }
+  expect((await command(ctx, { ...edit, fields: [city], snapshot: first })).isError).toBe(true)
+  expect(request).not.toHaveBeenCalled()
+  const fields = [city, { target: 1, value: 'Hill' }, { target: 2, value: true }]
+  expect((await command(ctx, { ...edit, fields, observe: 'changes' })).value).toMatchObject({ completed: 3 })
+  expect(request).toHaveBeenCalledOnce()
+  expect(request.mock.calls[0]![0]).toMatchObject({
+    reason: 'Fill fields on https://example.test/trip\n"City" in "Trip 2" = "Detroit"\n"Route" = "Hill"\n"Later" = true',
+  })
+  const submit = { op: 'click', tabId, snapshot: third, target: 3, expect: 'Saved' }
+  expect((await command(ctx, submit)).value).toMatchObject({ dispatched: true, verification: 'timeout' })
+  expect((await command(ctx, submit)).isError).toBe(true)
+  expect(dispatch).toHaveBeenCalledTimes(4)
+  dispose()
+})
+
+it('refuses missing bases, inconsistent target numbering and replies for another tab', async () => {
+  const ctx = await setup()
+  const tabId = 20
+  const snapshot = randomUUID()
+  const stale = { tabId, snapshot, base: randomUUID(), unchanged: true }
+  const page = { tabId, snapshot, url: 'https://example.test/', title: 'Example', content: '', truncated: false, targets: [] }
+  const dispatch = vi.fn().mockResolvedValueOnce(stale).mockResolvedValueOnce({ ...page, tabId: 21 })
+    .mockResolvedValueOnce({ ...page, targets: [{ target: 1, kind: 'click', label: 'Different' }] })
+  const dispose = registerChromeTool(ctx, dispatch, vi.fn())
+  for (let i = 0; i < 3; i++) expect((await command(ctx, { op: 'read', tabId })).isError).toBe(true)
+  expect((await command(ctx, { op: 'read', tabId, find: { name: 'Hi' }, reuse: true })).isError).toBe(true)
+  expect((await command(ctx, { op: 'click', tabId, snapshot, target: 0 })).isError).toBe(true)
+  expect(dispatch).toHaveBeenCalledTimes(3)
+  dispose()
 })

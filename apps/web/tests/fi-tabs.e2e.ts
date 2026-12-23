@@ -78,8 +78,23 @@ it.skipIf(process.platform === 'win32')('auto-connects and operates a hidden Chr
     expect(JSON.stringify(first)).not.toMatch(/secret|private/u)
     await run({ op: 'fill', tabId, snapshot: first.snapshot, target: 0, value: 'Detroit' })
     const next = await read()
-    await run({ op: 'click', tabId, snapshot: next.snapshot, target: 1 })
-    expect(await target.locator('button').textContent()).toBe('Detroit')
+    const confirmed = await run({ op: 'click', tabId, snapshot: next.snapshot, target: 1, expect: 'Detroit' })
+    expect(confirmed).toMatchObject({ dispatched: true, verification: 'matched', observation: { content: 'Detroit\n' } })
+    await target.setContent('<title>Orders</title><input aria-label="Item"><textarea aria-label="Notes"></textarea>'
+      + '<select aria-label="Size"><option>Small</option><option>Large</option></select>'
+      + '<input type="checkbox" aria-label="Gift"><button onclick="this.textContent=\'Saved\'">Save</button>')
+    const form = await read()
+    const repeat = await run({ op: 'read', tabId, since: form.snapshot })
+    expect(repeat).toMatchObject({ base: form.snapshot, unchanged: true })
+    const batch = await run({ op: 'fillForm', tabId, snapshot: repeat.snapshot,
+      fields: ['Bike', 'For Sam', 'Large', true].map((value, index) => ({ target: index, value })) })
+    expect(batch).toMatchObject({ done: true, dispatched: true, completed: 4, verification: 'matched' })
+    expect(await target.evaluate(() => [document.querySelector('input')!.value, document.querySelector('textarea')!.value,
+      document.querySelector('select')!.value, document.querySelectorAll('input')[1]!.checked])).toEqual(['Bike', 'For Sam', 'Large', true])
+    const action = await run({ op: 'read', tabId, find: { role: 'button', name: 'Save' } })
+    const saved = await run({ op: 'click', tabId, snapshot: action.snapshot, target: 0, expect: 'Saved' })
+    expect(saved).toMatchObject({ dispatched: true, verification: 'matched' })
+    expect(await target.locator('button').textContent()).toBe('Saved')
     expect(await selection()).toBe(active)
     await run({ op: 'release', tabId })
     await expect(read()).rejects.toThrow('not assigned')
