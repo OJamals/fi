@@ -4,6 +4,8 @@ import { readFile } from 'node:fs/promises'
 import { similarity, type StaticModel } from 'mini-semantic-search'
 import { topics, type ProjectExchange } from './conversations.ts'
 
+// Collisions only trigger a full edge lookup. The mask requires a power of two.
+const filterWords = 128
 const digest = '0547510cb8bd398f598ed4c5ccabe86059c1fdbfaff6ad9fa17561974813b77f'
 let shared: Promise<Relations> | undefined
 
@@ -25,25 +27,42 @@ export function decodeRelations(data: Buffer): Relations {
   const words = data.toString('ascii', 4, end).split('\n')
   const start = end + 4 * (words.length + 1)
   const flags = start + 2 * data.readUInt32LE(start - 4)
+  // Offsets in the packed file need not be aligned to a typed array element.
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
+  // Only dictionary entries can populate this index. Unknown project names never become keys.
+  const ids = new Map<string, number>()
   return {
     id(word) {
+      const cached = ids.get(word)
+      if (cached !== undefined) return cached
       let low = 0
       let high = words.length
       while (low < high) {
         const mid = (low + high) >>> 1
         const value = words[mid] as string
-        if (value === word) return mid
+        if (value === word) {
+          ids.set(value, mid)
+          return mid
+        }
         if (value < word) low = mid + 1
         else high = mid
       }
       return undefined
     },
+    markNeighbors(word, bits) {
+      const high = view.getUint32(end + 4 * (word + 1), true)
+      for (let i = view.getUint32(end + 4 * word, true); i < high; i++) {
+        const id = view.getUint16(start + 2 * i, true)
+        const slot = (id >>> 5) & (filterWords - 1)
+        bits[slot] = (bits[slot] as number) | (1 << (id & 31))
+      }
+    },
     link(left, right) {
-      let low = data.readUInt32LE(end + 4 * left)
-      let high = data.readUInt32LE(end + 4 * (left + 1))
+      let low = view.getUint32(end + 4 * left, true)
+      let high = view.getUint32(end + 4 * (left + 1), true)
       while (low < high) {
         const mid = (low + high) >>> 1
-        const neighbor = data.readUInt16LE(start + 2 * mid)
+        const neighbor = view.getUint16(start + 2 * mid, true)
         if (neighbor === right) return data[flags + mid] as number
         if (neighbor < right) low = mid + 1
         else high = mid
@@ -57,6 +76,7 @@ export function decodeRelations(data: Buffer): Relations {
 export interface Relations {
   id(word: string): number | undefined
   link(left: number, right: number): number
+  markNeighbors(word: number, bits: Uint32Array): void
 }
 
 // Each bit identifies a neighbor list in the bundled index.
@@ -78,7 +98,7 @@ interface Term {
   vector?: Float32Array
 }
 
-function known(table: Relations, words: string[]): Term[] {
+function known(table: Relations, words: Iterable<string>): Term[] {
   const result: Term[] = []
   for (const word of words) {
     const id = table.id(word)
@@ -89,38 +109,90 @@ function known(table: Relations, words: string[]): Term[] {
 
 // Only immutable exchanges retain their word IDs. No queries or rankings survive a request.
 const indexed = new WeakMap<ProjectExchange, Term[]>()
+// The vocabulary's topic edges are symmetric. A 512-byte filter per reused
+// exchange rules out absent neighbors. A set bit still requires the exact lookup.
+const neighbors = new WeakMap<ProjectExchange, Uint32Array>()
 
-function terms(table: Relations, item: ProjectExchange): Term[] {
+function terms(table: Relations, item: ProjectExchange, words?: ReadonlySet<string>): Term[] {
   let value = indexed.get(item)
   if (!value) {
-    value = known(table, topics(item.user + ' ' + (item.assistant ?? '')))
+    value = known(table, words ?? topics(item.user + ' ' + (item.assistant ?? '')))
     indexed.set(item, value)
   }
   return value
+}
+
+/**
+ * Score the best association per unmatched query topic without reusing a literal match.
+ * @param table - public term associations.
+ * @param query - one vocabulary ID per original topic, including missing IDs.
+ * @param item - a partially matching exchange.
+ * @param exact - number of shared topics, including names outside the vocabulary.
+ * @param words - exchange topics already extracted for literal matching, when available.
+ * @returns Bounded topic evidence and whether two different source words support the match.
+ */
+export function exchangeSupport(
+  table: Relations, query: (number | undefined)[], item: ProjectExchange, exact: number, words?: ReadonlySet<string>,
+): { weight: number; independent: boolean } {
+  const reused = indexed.has(item)
+  const document = terms(table, item, words)
+  let bits = neighbors.get(item)
+  if (reused && !bits) {
+    bits = new Uint32Array(filterWords)
+    for (const term of document) table.markNeighbors(term.id, bits)
+    neighbors.set(item, bits)
+  }
+  let units = 0
+  let firstPartner: number | undefined
+  let independent = exact > 0
+  for (const id of query) {
+    if (id === undefined || (bits && !((bits[(id >>> 5) & (filterWords - 1)] as number) & (1 << (id & 31))))) continue
+    if (document.some(other => other.id === id)) continue
+    let flags = 0
+    for (const other of document) {
+      const edge = table.link(id, other.id)
+      if (!(edge & (base | mini | strong)) || query.includes(other.id)) continue
+      firstPartner ??= other.id
+      if (other.id !== firstPartner) independent = true
+      flags |= edge
+    }
+    // A strong association contributes once, even when both models found it.
+    if (flags) units += flags & strong ? 3 : 1
+  }
+  return { weight: Math.min(0.4, units * 0.05), independent }
 }
 
 function compare(model: StaticModel, left: Term, right: Term): number {
   return similarity(left.vector ??= model.embed(left.word), right.vector ??= model.embed(right.word))
 }
 
-function support(model: StaticModel, query: Term[], document: Term[], source: number, anchor: Term): number {
+function support(model: StaticModel, table: Relations, query: Term[], document: Term[], source: number, anchor: Term): number {
   let first = 0
   let second = 0
   // Exclude both sides of the anchor. Another topic cannot rely solely on that same word.
   let covered = 0
+  let corroboration = 0
   for (const other of document) {
     if (other === anchor) continue
     let maximum = 0
     for (const [i, term] of query.entries()) {
       if (term.id === source || term.id === other.id) continue
       const value = compare(model, term, other)
+      if (query.length > 3 && value > corroboration && value >= 0.2 && (table.link(term.id, other.id) & (base | mini))) {
+        corroboration = value
+      }
       if (value >= 0.05) covered |= 1 << i
       maximum = Math.max(maximum, value)
     }
     second = Math.max(second, Math.min(first, maximum))
     first = Math.max(first, maximum)
   }
-  if (query.length > 3 && query.some((term, i) => term.id !== source && !(covered & (1 << i)))) return 0
+  // A very close term pair plus a second, disjoint graph edge can support a longer
+  // paraphrase even when an incidental word has no counterpart in the excerpt.
+  if (query.length > 3 && query.some((term, i) => term.id !== source && !(covered & (1 << i)))) {
+    const term = query.find(t => t.id === source)
+    return term && corroboration && compare(model, term, anchor) >= 0.65 ? corroboration : 0
+  }
   return Math.min(1, Math.hypot(first, second) / Math.sqrt(Math.max(1, query.length / 3)))
 }
 
@@ -154,13 +226,13 @@ function alignment(
     if (cue !== undefined) {
       const flags = row[query.length] as number
       if (flags & answer) typed = true
-      if ((flags & strong) && !question.quantity) evidence = Math.max(evidence, support(model, query, document, cue, other))
+      if ((flags & strong) && !question.quantity) evidence = Math.max(evidence, support(model, table, query, document, cue, other))
     }
     for (let i = 0; i < query.length; i++) {
       const flags = row[i] as number
       if (flags & strong) {
         direct = true
-        evidence = Math.max(evidence, support(model, query, document, (query[i] as Term).id, other))
+        evidence = Math.max(evidence, support(model, table, query, document, (query[i] as Term).id, other))
       }
       if (flags & (base | mini)) {
         matched |= 1 << i
@@ -175,6 +247,8 @@ function alignment(
   const extra = 0.25 + relevance
   if (!matched || extra < threshold || query.length < 2) return score
   const count = query.filter((_, i) => matched & (1 << i)).length
+  // The type of the answer cannot confirm a lone weak link in a multi-topic question.
+  if (query.length > 3 && count < 2) return score
   // A failed strong association cannot qualify again solely through its component models.
   const agreement = !direct && (models & mini) && count >= Math.max(2, query.length / 2)
   if (!typed && !agreement && (!(models & base) || query.length < 3 || relevance < 0.25)) return score

@@ -66,17 +66,18 @@ The search runs locally. Your selected model provider can receive a matching exc
 Add **Ignore project memory** to a request to skip excerpts for that turn. See [project memory controls](docs/agent-presets.md#what-the-model-receives) to manage preferences, reset recall or disable sharing.
 
 <details>
-<summary>Project memory benchmark on 1,600 held-out questions</summary>
+<summary>Project memory benchmark on 11,832 questions</summary>
 
-We compared two development builds with the same context limit. Each question had either one target among 16 candidate memories or no target. The counts measure which excerpts fi sent to the prompt. No model generated answers.
+We compared two development builds with the same local model and 768-byte memory limit. Half the questions had a target in project memory. The rest tested whether fi would leave unrelated history out of the prompt.
 
-| Measure | Earlier selector | Beta selector |
+| Measure | Previous selector | Current selector |
 |---|---:|---:|
-| Questions that retrieved the target | 607 / 800 | 615 / 800 |
-| Unrelated questions that received an excerpt | 238 / 800 | 119 / 800 |
-| Total conversation memory tokens | 30,932 | 23,589 |
+| Questions that retrieved the target | 4,702 / 5,916 | 4,739 / 5,916 |
+| Unrelated questions that received an excerpt | 818 / 5,916 | 699 / 5,916 |
+| Total conversation memory tokens | 180,110 | 167,626 |
+| Median local ranking time | 14.88 µs | 13.46 µs |
 
-The beta used 24% fewer memory tokens. Most of the accuracy gain came from factual questions. Unrelated short requests received excerpts slightly more often. In a separate Web test, median warm prompt assembly took 2.19 ms, down from 2.24 ms.
+The current selector used 6.9% fewer tokens. It recovered more facts and project decisions but missed ten more short intent matches. In the project-chat sample, 216 of 540 unrelated questions still received an excerpt. These results measure retrieval. The selected model can still supply an unsupported answer.
 
 See the [datasets, latency measurements and error breakdown](packages/core/agent-tool-presentation/README.md#project-memory-benchmark).
 

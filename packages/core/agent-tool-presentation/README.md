@@ -61,9 +61,15 @@ Automatic checks project markers while reading live projections or validated loc
 
 With semantic recall enabled, Automatic loads [Potion Base 8M](https://huggingface.co/minishlab/potion-base-8M) from the installed [mini-semantic-search](https://www.npmjs.com/package/mini-semantic-search) package. The conversation projection stores short user and final assistant text with a compact vector per completed exchange. For a direct user decision, the index keeps the decision alone so an acknowledgment cannot dilute the match. The host expands common English phrases in the search query before comparing one vector against eligible exchanges. For example, “sign in” adds authentication as a search term. Only the original words earn an exact match. The host favors explicit decisions and suppresses repeated subjects. Expansions never enter stored excerpts or the prompt. The [project memory guide](../../../docs/agent-presets.md#what-the-model-receives) describes retention, provider visibility and opt-out.
 
-For a focused request, the selector omits competing weak answers with scores within 10% of the leader. Longer requests need stronger evidence when fewer than two words match. A repeated copy of the leading exchange does not count as a competitor. When the user repeats a question verbatim, the prompt can quote just the prior reply.
+For a focused request, Automatic omits weak answers with a close competitor. Repeated copies of a leading exchange count once. When the user repeats a question verbatim, the prompt can quote just the prior reply. A reply that consists entirely of a recognized expression of uncertainty supplies no answer. Automatic checks this when reading the exchange, including from existing checkpoints.
 
-For a question with up to eight topical terms and no direct match, the selector checks a shortlist against a local index of 53,264 English words. It looks for independent support beyond the strongest word pair. Other evidence includes matches across several topics, the expected answer type and distinct words supporting each topic. A question and excerpt with more than 32 possible term pairs require a direct match. An earlier question without a saved reply needs a score close to the direct threshold. These limits reduce accidental matches and comparison time. The second search returns at most one exchange.
+A shared subject can hide a mismatch in the requested detail. Automatic checks partial matches against a local index of 53,264 English words. Each unmatched query topic contributes its strongest association once. For a question and reply, independent evidence can offset missing words. A partial match to a decision or reply can fail a quantity question when it contains no recognizable number.
+
+For short requests, the leading partial match also depends on its advantage over the runner-up, the specificity of a shared word and the length of the excerpt. The pinned encoder’s vocabulary order approximates specificity. A broad request needs stronger evidence for an extra excerpt unless it names multiple topics or asks for a recap.
+
+If no match qualifies, Automatic can compare up to eight question terms against short statements with no literal topic overlap. This fallback skips unanswered questions, statements over 96 characters and comparisons over 32 term pairs. A close word pair and a second association between distinct words can support a paraphrase even when one word has no counterpart. The fallback returns at most one exchange.
+
+Automatic caches whole words from the encoder’s public vocabulary. It skips tokenizing an exchange for literal matching if no query word occurs in the text. A 512-byte filter on reused exchanges rules out absent associations. Possible matches still require an exact index lookup. The cache retains neither requests nor rankings.
 
 The [generator](scripts/build-relations.py) combines Potion Base, [Potion Retrieval 32M](https://huggingface.co/minishlab/potion-retrieval-32M) and [MiniLM](https://huggingface.co/Xenova/all-MiniLM-L6-v2) using public vocabulary. The [model notice](models/NOTICE.txt) lists the inputs and regeneration procedure. The host verifies and loads the packaged index once per module. The local encoder and checkpoints stay compatible with earlier chats.
 
@@ -83,32 +89,33 @@ The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-a
 
 ### Project memory benchmark
 
-The comparison uses the earlier development selector and the selector in `1.0.6-beta.1`. Both had a 768-byte conversation budget. The earlier selector already supported semantic recall. Desktop 1.0.5 shared structured preferences and tool guidance only.
+Two development builds used the same encoder, relation table and 768-byte conversation budget. Each arrow runs from the previous selector to the current one. A hit means the prompt contained the assigned target. A false positive means a question with no target received an excerpt. Wrong-only results omit the target on an answerable question and include another excerpt instead.
 
-| Held-out workload | Target retrieved | Unrelated requests with a result | Answerable requests with only wrong results | Incorrect excerpts in total |
-|---|---:|---:|---:|---:|
-| Factual questions | 369 → 376 of 400 | 151 → 30 of 400 | 12 → 1 | 174 → 33 |
-| Short requests | 238 → 239 of 400 | 87 → 89 of 400 | 14 → 24 | 177 → 117 |
-| Combined | 607 → 615 of 800 | 238 → 119 of 800 | 26 → 25 | 351 → 150 |
+| Workload | Hits | False positives | Wrong-only results |
+|---|---:|---:|---:|
+| Factual questions | 3,269 → 3,292 of 3,584 | 237 → 172 of 3,584 | 17 → 14 |
+| Short requests | 1,132 → 1,122 of 1,792 | 333 → 311 of 1,792 | 109 → 108 |
+| Project chats | 301 → 325 of 540 | 248 → 216 of 540 | 36 → 19 |
+| Combined | 4,702 → 4,739 of 5,916 | 818 → 699 of 5,916 | 162 → 141 |
 
-Each arrow runs from the earlier selector to the beta. A hit means the prompt included the assigned target. An incorrect excerpt counts even when the target also appeared. Short requests remain difficult. The beta included fewer extra excerpts but returned only incorrect matches for ten more answerable short requests.
+**Evaluation.** The first 7,120 questions were unseen during ranking development. An extra excerpt on one project question led to a stricter rule for additional quotes. The rule removed that excerpt without changing hits or false positives. A separate 4,712-question confirmation set then returned 1,907 hits and 267 false positives, compared with 1,889 and 303. The table combines both sets. A separate 3,400-question development set went from 1,356 to 1,380 hits and 184 to 145 false positives.
 
-**Sample.** Each dataset supplied 25 groups of 16 synthetic memories, 16 questions with one assigned target and 16 questions from absent topics or intents. We excluded prompts and passages from development and the first public sample before drawing the held-out set with seed `88617`. The normal conversation filters excluded four targets, which count as misses. The selector saw no labels.
+**Sample.** The public workloads used seeds `920187` and `61381711`. Each group had 16 candidates and 32 questions about present or absent topics or intents. The conversation filters excluded 22 targets, which count as misses. The selector received no labels.
 
-- [SQuAD 1.1](https://rajpurkar.github.io/SQuAD-explorer/) paired a development question of at least seven words with a 60–210 character sentence containing the annotated answer.
-- [CLINC150](https://github.com/clinc/oos-eval) paired a test request with a different training utterance of the same intent. The score measures intent matching. A similar request may contain no answer.
+- [SQuAD 1.1](https://rajpurkar.github.io/SQuAD-explorer/) paired a training question of at least seven words with a 60–210 character sentence containing its annotated answer.
+- [CLINC150](https://github.com/clinc/oos-eval) paired a request with a different training utterance of the same intent. Shared intent does not guarantee an answer or matching values.
+- The 108 independently written synthetic projects contained 719 exchanges. Each project had five answerable questions and five negative controls.
 
-**Context.** Across all 1,600 requests the conversation section, including separators and instructions, fell from 147,941 to 110,344 UTF-8 bytes and from 30,932 to 23,589 tokens with `o200k_base`. These figures exclude the rest of the prompt. The local word index grew from 4.09 to 11.65 MB. Median index load time across six fresh processes per build was 10.54 ms and 10.22 ms respectively.
+**Context.** The conversation sections, including instructions and separators, fell from 825,391 to 808,172 UTF-8 bytes and from 180,110 to 167,626 tokens with `o200k_base`. Peak size stayed at 461 bytes. Individual requests can use more memory when the selector finds a previously missed result.
 
-| Warm operation on macOS with Node.js 24.16.0 | Median | 95th percentile |
+| Warm ranking on macOS with Node.js 24.16.0 | Median | 95th percentile |
 |---|---:|---:|
-| Rank factual questions | 38.58 → 25.46 µs | 327.13 → 41.67 µs |
-| Rank short requests | 14.04 → 12.71 µs | 44.54 → 25.63 µs |
-| Assemble the entire Web prompt | 2.24 → 2.19 ms | 3.35 → 3.26 ms |
+| Factual questions | 16.33 → 14.58 µs | 31.33 → 25.79 µs |
+| Short requests | 11.79 → 11.33 µs | 22.83 → 22.08 µs |
+| Project chats | 14.88 → 12.38 µs | 47.38 → 40.79 µs |
+| Combined | 14.88 → 13.46 µs | 31.42 → 26.17 µs |
 
-**Timing.** Ranking used six timed passes per selector after warmup. Prompt assembly used four fresh Automatic profiles per build, each with five closed chats of 75 synthetic turns. The 316 warm prompts per build alternated between a direct and an indirect question. Neither build opened a historical transcript in that test. The measurements exclude model inference and cannot predict latency on other devices.
-
-**Regression checks.** The separate development set went from 90 to 100 hits on 100 answerable questions and from one to zero false matches on 60 unrelated requests. All ten earlier misses matched without adding rules for those questions. The [selector tests](tests/semantic.spec.ts) cover ranking, ambiguity and context limits. The [Web preset tests](../../../apps/cli/tests/web-agent-presets.e2e.ts) exercise restarts, corrections and project isolation. These tests use fixed examples separate from the held-out evaluation.
+**Timing.** Each selector ran eight timed passes after warmup, alternating execution order. With fresh exchange objects, the median changed from 41.33 to 37.08 µs for factual questions, 21.88 to 22.00 µs for short requests and 23.29 to 20.42 µs for project chats. These measurements exclude startup, prompt assembly, network calls and inference. The [selector tests](tests/semantic.spec.ts) cover ranking and context limits. The [Web preset tests](../../../apps/cli/tests/web-agent-presets.e2e.ts) exercise restarts, corrections and project isolation.
 
 ### What PTC mode requires
 
