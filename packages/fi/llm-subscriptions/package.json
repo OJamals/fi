@@ -1,6 +1,6 @@
 {
   "name": "@fi/llm-subscriptions",
-  "version": "1.0.6-beta.1",
+  "version": "1.0.6",
   "private": true,
   "description": "Native subscription authorization and inference for Cursor, Kiro, and Cline",
   "type": "module",
