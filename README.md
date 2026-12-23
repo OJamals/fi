@@ -8,9 +8,9 @@
 
 fi is an open-source coding app for macOS, Windows, and Linux.<br>Switch models in the same chat and let agents work across your code, desktop, and browser.
 
-**[Download Desktop 1.0.5](https://github.com/OJamals/fi/releases/tag/v1.0.5)** · [Build 1.0.6-beta.1](#run-from-source) · [Project memory](#project-memory) · [Chrome connector](#fi-for-chrome) · [Get started](#get-started)
+**[Download 1.0.5 stable](https://github.com/OJamals/fi/releases/tag/v1.0.5)** · [Try 1.0.6-beta.1](https://github.com/OJamals/fi/releases/tag/v1.0.6-beta.1) · [Project memory](#project-memory) · [Chrome connector](#fi-for-chrome) · [Get started](#get-started)
 
-[![Latest release](https://img.shields.io/github/v/release/OJamals/fi?label=release)](https://github.com/OJamals/fi/releases/latest) [![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![Latest stable release](https://img.shields.io/github/v/release/OJamals/fi?label=stable)](https://github.com/OJamals/fi/releases/latest) [![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 [![Beatlab demo. The user switches from Codex to Claude in the same chat and adds a bass line to a drum machine.](https://raw.githubusercontent.com/OJamals/fi/refs/heads/fi-readme-assets/2026-12-19/fi-beatlab-preview.webp)][film]
 
@@ -26,17 +26,20 @@ Build a drum machine with Codex, then ask Claude to add a bass line in the same 
 
 ## What’s new in 1.0.6 beta
 
-[Build `1.0.6-beta.1` from source](#run-from-source) to try these features. The [downloadable installers](#download) still contain 1.0.5.
+Download **fi Desktop 1.0.6-beta.1** for [macOS on Apple silicon][beta-mac] or [Windows x64][beta-win]. Install the beta manually to try these features. **1.0.5 remains the stable release.**
+
+[beta-mac]: https://github.com/OJamals/fi/releases/download/v1.0.6-beta.1/fi-1.0.6-beta.1-mac-arm64.dmg
+[beta-win]: https://github.com/OJamals/fi/releases/download/v1.0.6-beta.1/fi-1.0.6-beta.1-win-x64-unsigned.exe
 
 - **[Recall a decision in another chat](#project-memory).** Automatic searches earlier conversations in the same project, even when you phrase a question differently.
 - **[Work in background tabs](#fi-for-chrome).** Assign tabs to Desktop with the Chrome 3 connector. fi can work across tabs and check the results while you keep typing in your current tab.
 - **[Watch an approved app](apps/desktop/README.md#native-computer-use).** Open **Preview window** to follow native Computer Use on macOS and Windows.
 
-### In the 1.0.5 release
+### In 1.0.5 stable
 
 - **Reuse project preferences.** Automatic can carry choices such as a test runner or reply length across chats.
 - **Install plugins from their catalogs.** Open **Plugins → Plugin repositories** to browse Claude Code and Codex plugins. Manage hooks and MCP servers in Settings.
-- **Choose a model in Chrome.** The 1.0.5 release includes the 2.4.1 side panel. The [Chrome 3 connector](#fi-for-chrome) in this source tree moves the conversation into Desktop.
+- **Choose a model in Chrome.** Desktop 1.0.5 includes the 2.4.1 side panel. The beta’s [Chrome 3 connector](#fi-for-chrome) moves the conversation into Desktop.
 
 If you use custom profiles, review the changes to [agent presets](docs/upgrade-guide/v1.0.4/adaptive-cordis/guide.md), [image input checks](docs/upgrade-guide/v1.0.4/image-input/guide.md), and [subscription output limits](docs/upgrade-guide/v1.0.4/subscription-output/guide.md). When a model omits its image capabilities, fi may send a synthetic image to check support. Your provider may charge for that request.
 
@@ -108,7 +111,7 @@ Turn on **Agent Teams** or **Automation tasks** under **Plugins → Experimental
 
 ## Get started
 
-1. [Download fi](https://github.com/OJamals/fi/releases/latest) for macOS, Windows, or Linux and open a project folder.
+1. [Download fi 1.0.5 stable](https://github.com/OJamals/fi/releases/tag/v1.0.5) for macOS, Windows, or Linux and open a project folder.
 2. In **Settings → Models**, sign in with a subscription or add an [API key or custom endpoint](docs/user/guide/providers.md).
 3. Choose a model beside the message box. Ask “How do I run this project’s tests?” Then switch models and ask “Run them and explain any failures.”
 
@@ -117,13 +120,13 @@ Review [tool permissions](docs/SAFETY.md) before granting access to files, comma
 <details>
 <summary>Installer files and updates</summary>
 
-| Platform | Installer | Signing |
-|---|---|---|
-| macOS · Apple Silicon | [fi-1.0.5-mac-arm64.dmg](https://github.com/OJamals/fi/releases/download/v1.0.5/fi-1.0.5-mac-arm64.dmg) | Signed and notarized |
-| Windows · x64 | [fi-1.0.5-win-x64-unsigned.exe](https://github.com/OJamals/fi/releases/download/v1.0.5/fi-1.0.5-win-x64-unsigned.exe) | Unsigned |
-| Linux · x64 | [fi-1.0.5-linux-x64.AppImage](https://github.com/OJamals/fi/releases/download/v1.0.5/fi-1.0.5-linux-x64.AppImage) | Unsigned |
+| Platform | 1.0.5 stable | 1.0.6-beta.1 | Signing |
+|---|---|---|---|
+| macOS · Apple silicon | [DMG](https://github.com/OJamals/fi/releases/download/v1.0.5/fi-1.0.5-mac-arm64.dmg) | [DMG][beta-mac] | Signed and notarized |
+| Windows · x64 | [EXE](https://github.com/OJamals/fi/releases/download/v1.0.5/fi-1.0.5-win-x64-unsigned.exe) | [EXE][beta-win] | Unsigned |
+| Linux · x64 | [AppImage](https://github.com/OJamals/fi/releases/download/v1.0.5/fi-1.0.5-linux-x64.AppImage) | — | Unsigned |
 
-On macOS, drag fi into Applications. On Linux, make the AppImage executable. Desktop checks for updates automatically. You can also choose **Check for Updates** in the app menu.
+On macOS, drag fi into Applications. On Linux, make the AppImage executable. Desktop checks for updates automatically. Stable installations stay on the stable channel. You can also choose **Check for Updates** in the app menu.
 
 </details>
 
@@ -141,7 +144,7 @@ Choose **Settings → Models → Sign in with your subscription** for each provi
 
 ## fi for Chrome
 
-Use Desktop and the bundled **fi for Chrome 3.0** extension from the same [source build](#run-from-source). The connector works while another tab is selected or Chrome is minimized. You can leave native Computer Use off.
+[Desktop 1.0.6-beta.1](https://github.com/OJamals/fi/releases/tag/v1.0.6-beta.1) includes **fi for Chrome 3.0**. The connector works while another tab is selected or Chrome is minimized. You can leave native Computer Use off.
 
 1. In the updated Desktop app, open **Plugins → Computer Use → fi for Chrome → Set up in Chrome**.
 2. At `chrome://extensions`, remove any old side panel version, enable **Developer mode**, choose **Load unpacked** and select the entire `fi-tabs` folder. Use Chrome 116 or later.
@@ -193,10 +196,10 @@ Across all 84 browser attempts, Chromium recorded zero tab activations and the f
 
 ## Run from source
 
-For `1.0.6-beta.1`, use the [beta source branch](https://github.com/OJamals/fi/tree/codex/fi-visible-control). Install Node.js `^22.19.0 || >=24.0.0` and pnpm `11.7.0`.
+Install Node.js `^22.19.0 || >=24.0.0` and pnpm `11.7.0`. To build the beta, check out the [1.0.6-beta.1 release tag](https://github.com/OJamals/fi/tree/v1.0.6-beta.1).
 
 ```sh
-git clone --depth 1 --branch codex/fi-visible-control https://github.com/OJamals/fi.git
+git clone --depth 1 --branch v1.0.6-beta.1 https://github.com/OJamals/fi.git
 cd fi
 pnpm install
 pnpm run build
