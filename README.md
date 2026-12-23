@@ -8,7 +8,7 @@
 
 fi is an open-source coding app for macOS, Windows, and Linux.<br>Switch models in the same chat and let agents work across your code, desktop, and browser.
 
-**[Download 1.0.5 stable](https://github.com/OJamals/fi/releases/tag/v1.0.5)** · [Try 1.0.6-beta.1](https://github.com/OJamals/fi/releases/tag/v1.0.6-beta.1) · [Project memory](#project-memory) · [Chrome connector](#fi-for-chrome) · [Get started](#get-started)
+**[Download fi 1.0.6][stable]** · [macOS][mac] · [Windows][win] · [Linux][linux] · [Project memory](#project-memory) · [Chrome connector](#fi-for-chrome) · [Get started](#get-started)
 
 [![Latest stable release](https://img.shields.io/github/v/release/OJamals/fi?label=stable)](https://github.com/OJamals/fi/releases/latest) [![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
@@ -24,22 +24,18 @@ Build a drum machine with Codex, then ask Claude to add a bass line in the same 
 
 [film]: https://github.com/OJamals/fi/raw/refs/heads/fi-readme-assets/2026-12-19/fi-extended.mp4
 
-## What’s new in 1.0.6 beta
+## What’s new in 1.0.6
 
-Download **fi Desktop 1.0.6-beta.1** for [macOS on Apple silicon][beta-mac] or [Windows x64][beta-win]. Install the beta manually to try these features. **1.0.5 remains the stable release.**
+[fi Desktop 1.0.6][stable] is the latest stable release for [macOS on Apple silicon][mac], [Windows x64][win] and [Linux x64][linux].
 
-[beta-mac]: https://github.com/OJamals/fi/releases/download/v1.0.6-beta.1/fi-1.0.6-beta.1-mac-arm64.dmg
-[beta-win]: https://github.com/OJamals/fi/releases/download/v1.0.6-beta.1/fi-1.0.6-beta.1-win-x64-unsigned.exe
+[stable]: https://github.com/OJamals/fi/releases/tag/v1.0.6
+[mac]: https://github.com/OJamals/fi/releases/download/v1.0.6/fi-1.0.6-mac-arm64.dmg
+[win]: https://github.com/OJamals/fi/releases/download/v1.0.6/fi-1.0.6-win-x64-unsigned.exe
+[linux]: https://github.com/OJamals/fi/releases/download/v1.0.6/fi-1.0.6-linux-x64.AppImage
 
-- **[Recall a decision in another chat](#project-memory).** Automatic searches earlier conversations in the same project, even when you phrase a question differently.
+- **[Recall a decision in another chat](#project-memory).** Automatic searches earlier conversations in the same project, even when you phrase a question differently. It checks whether a passage addresses the detail you asked for and skips replies that only say “I don’t know.”
 - **[Work in background tabs](#fi-for-chrome).** Assign tabs to Desktop with the Chrome 3 connector. fi can work across tabs and check the results while you keep typing in your current tab.
 - **[Watch an approved app](apps/desktop/README.md#native-computer-use).** Open **Preview window** to follow native Computer Use on macOS and Windows.
-
-### In 1.0.5 stable
-
-- **Reuse project preferences.** Automatic can carry choices such as a test runner or reply length across chats.
-- **Install plugins from their catalogs.** Open **Plugins → Plugin repositories** to browse Claude Code and Codex plugins. Manage hooks and MCP servers in Settings.
-- **Choose a model in Chrome.** Desktop 1.0.5 includes the 2.4.1 side panel. The beta’s [Chrome 3 connector](#fi-for-chrome) moves the conversation into Desktop.
 
 If you use custom profiles, review the changes to [agent presets](docs/upgrade-guide/v1.0.4/adaptive-cordis/guide.md), [image input checks](docs/upgrade-guide/v1.0.4/image-input/guide.md), and [subscription output limits](docs/upgrade-guide/v1.0.4/subscription-output/guide.md). When a model omits its image capabilities, fi may send a synthetic image to check support. Your provider may charge for that request.
 
@@ -73,11 +69,12 @@ We compared two development builds with the same local model and 768-byte memory
 | Measure | Previous selector | Current selector |
 |---|---:|---:|
 | Questions that retrieved the target | 4,702 / 5,916 | 4,739 / 5,916 |
-| Unrelated questions that received an excerpt | 818 / 5,916 | 699 / 5,916 |
+| Questions without a saved answer that received an excerpt | 818 / 5,916 | 699 / 5,916 |
+| Project questions that retrieved the target | 301 / 540 | 325 / 540 |
 | Total conversation memory tokens | 180,110 | 167,626 |
 | Median local ranking time | 14.88 µs | 13.46 µs |
 
-The current selector used 6.9% fewer tokens. It recovered more facts and project decisions but missed ten more short intent matches. In the project-chat sample, 216 of 540 unrelated questions still received an excerpt. These results measure retrieval. The selected model can still supply an unsupported answer.
+The current selector used 6.9% fewer tokens. It recovered more facts and project decisions but missed ten more short intent matches. In the project-chat sample, 216 of 540 questions without a saved answer still received an excerpt. These results measure retrieval. The selected model can still supply an unsupported answer.
 
 See the [datasets, latency measurements and error breakdown](packages/core/agent-tool-presentation/README.md#project-memory-benchmark).
 
@@ -112,7 +109,7 @@ Turn on **Agent Teams** or **Automation tasks** under **Plugins → Experimental
 
 ## Get started
 
-1. [Download fi 1.0.5 stable](https://github.com/OJamals/fi/releases/tag/v1.0.5) for macOS, Windows, or Linux and open a project folder.
+1. [Download fi 1.0.6][stable] for macOS, Windows, or Linux and open a project folder.
 2. In **Settings → Models**, sign in with a subscription or add an [API key or custom endpoint](docs/user/guide/providers.md).
 3. Choose a model beside the message box. Ask “How do I run this project’s tests?” Then switch models and ask “Run them and explain any failures.”
 
@@ -121,11 +118,11 @@ Review [tool permissions](docs/SAFETY.md) before granting access to files, comma
 <details>
 <summary>Installer files and updates</summary>
 
-| Platform | 1.0.5 stable | 1.0.6-beta.1 | Signing |
-|---|---|---|---|
-| macOS · Apple silicon | [DMG](https://github.com/OJamals/fi/releases/download/v1.0.5/fi-1.0.5-mac-arm64.dmg) | [DMG][beta-mac] | Signed and notarized |
-| Windows · x64 | [EXE](https://github.com/OJamals/fi/releases/download/v1.0.5/fi-1.0.5-win-x64-unsigned.exe) | [EXE][beta-win] | Unsigned |
-| Linux · x64 | [AppImage](https://github.com/OJamals/fi/releases/download/v1.0.5/fi-1.0.5-linux-x64.AppImage) | — | Unsigned |
+| Platform | 1.0.6 stable | Signing |
+|---|---|---|
+| macOS · Apple silicon | [DMG][mac] | Signed and notarized |
+| Windows · x64 | [EXE][win] | Unsigned |
+| Linux · x64 | [AppImage][linux] | Unsigned |
 
 On macOS, drag fi into Applications. On Linux, make the AppImage executable. Desktop checks for updates automatically. Stable installations stay on the stable channel. You can also choose **Check for Updates** in the app menu.
 
@@ -145,7 +142,7 @@ Choose **Settings → Models → Sign in with your subscription** for each provi
 
 ## fi for Chrome
 
-[Desktop 1.0.6-beta.1](https://github.com/OJamals/fi/releases/tag/v1.0.6-beta.1) includes **fi for Chrome 3.0**. The connector works while another tab is selected or Chrome is minimized. You can leave native Computer Use off.
+[Desktop 1.0.6][stable] includes **fi for Chrome 3.0**. The connector works while another tab is selected or Chrome is minimized. You can leave native Computer Use off.
 
 1. In the updated Desktop app, open **Plugins → Computer Use → fi for Chrome → Set up in Chrome**.
 2. At `chrome://extensions`, remove any old side panel version, enable **Developer mode**, choose **Load unpacked** and select the entire `fi-tabs` folder. Use Chrome 116 or later.
@@ -197,10 +194,10 @@ Across all 84 browser attempts, Chromium recorded zero tab activations and the f
 
 ## Run from source
 
-Install Node.js `^22.19.0 || >=24.0.0` and pnpm `11.7.0`. To build the beta, check out the [1.0.6-beta.1 release tag](https://github.com/OJamals/fi/tree/v1.0.6-beta.1).
+Install Node.js `^22.19.0 || >=24.0.0` and pnpm `11.7.0`. To build the stable release, check out the [1.0.6 release tag](https://github.com/OJamals/fi/tree/v1.0.6).
 
 ```sh
-git clone --depth 1 --branch v1.0.6-beta.1 https://github.com/OJamals/fi.git
+git clone --depth 1 --branch v1.0.6 https://github.com/OJamals/fi.git
 cd fi
 pnpm install
 pnpm run build
