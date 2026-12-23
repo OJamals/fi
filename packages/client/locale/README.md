@@ -5,8 +5,6 @@ kind: "package-reference"
 
 # @deepseek-ai/dsh-client-locale
 
-English | [中文](README.zh.md)
-
 ## Summary
 
 Use `dsh-client-locale` to switch the web GUI between the shipped English and Chinese locales or languages added by client plugins. User selections take effect immediately; loopback pages persist them in `$FI_HOME/cordis.patch.yml`, while non-loopback pages keep them only for the current process. New browsers use the first supported language requested by the browser until an allowed stored preference arrives. Plugin authors add typed namespace dictionaries and translate through the public locale API; slot-rendered copy updates without a reload.
@@ -46,18 +44,17 @@ Use `ctx.locale.resolveText(text)` for [`LocalizedText`](../../util/package-mani
 An external client plugin registers the language definition and each translated namespace as owned effects; definitions and dictionaries may register in either order:
 
 ```js
+import { japaneseCommon } from './japanese-common.ts'
+
 export const inject = ['locale']
 
 export function apply(ctx) {
   ctx.effect(
-    () => ctx.locale.addLanguage({ id: 'ja', label: '日本語', fallback: 'en' }),
+    () => ctx.locale.addLanguage({ id: 'ja', label: 'Japanese', fallback: 'en' }),
     'my-locale: language',
   )
   ctx.effect(
-    () => ctx.locale.register('common', 'ja', {
-      cancel: 'キャンセル',
-      close: '閉じる',
-    }),
+    () => ctx.locale.register('common', 'ja', japaneseCommon),
     'my-locale: common dictionary',
   )
 }

@@ -5,8 +5,6 @@ kind: persistence-change
 
 # 2026-12-14-chat-options
 
-English | [中文](2026-12-14-chat-options.zh.md)
-
 ## Summary
 
 Records the per-chat instructions, temperature and output limit as a model/options event.

@@ -2,8 +2,6 @@
 
 Status: implemented
 
-English | [中文](2026-09-25-anthropic-messages-baseurl-v1-suffix.zh.md)
-
 ## Problem
 
 The settings surface's baseURL placeholder coaches the OpenAI-style convention, a root ending in `/v1`. pi-ai's Anthropic SDK wrapper appends `/v1/messages` to a route's configured baseURL verbatim, so a `anthropic-messages` route configured with that coached spelling requested `/v1/v1/messages` and 404ed every request. `dsh-llm-pi-ai`'s own model-listing discovery (`discovery.ts`) already normalizes this same coached suffix for its `GET /v1/models` probe; `resolveRouteModels` in `catalog.ts`, which stamps the baseURL that model requests actually use, did not.

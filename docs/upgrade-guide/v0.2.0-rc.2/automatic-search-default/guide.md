@@ -5,8 +5,6 @@ description: FI profiles without an explicit search preference now follow the ch
 
 # FI automatic search default
 
-English | [中文](guide.zh.md)
-
 ## Change
 
 The `fi-web-search-preferences` provider default changes from `deepseek-official` to `auto`. Profiles that omit `provider` use native subscription search when the initiating chat's model route has a matching stored OAuth grant; otherwise they use keyless Bing RSS search. Automatic routing uses the exact subscription chat model. Existing explicit engine choices remain effective. Explicit subscription search supports optional family/model overrides and still requires a grant before dispatch.

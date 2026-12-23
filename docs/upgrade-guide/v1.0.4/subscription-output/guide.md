@@ -5,8 +5,6 @@ description: "The native subscription adapter leaves output limits to the provid
 
 # Choose an output limit for native subscriptions
 
-English | [中文](guide.zh.md)
-
 ## Change
 
 In v1.0.4, `@fi/llm-subscriptions` used an 8,192-token default for Cline, Kiro, Cursor and native Copilot. An estimated context window could further reduce the limit for Kiro, Cursor and Copilot. These routes now use the provider's limit when both the request and profile omit an output cap. Longer replies can use more of your quota. An explicit request `maxTokens` takes precedence over the profile's `defaultMaxTokens`.

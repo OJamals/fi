@@ -5,8 +5,6 @@ description: "Host inbox readers must select queues, and prompt callers must giv
 
 # Update inbox readers and model switching
 
-English | [中文](guide.zh.md)
-
 ## Change
 
 The Host inbox projection separates queued and claimed messages. Preparation failures return unstarted messages to the queue. Prompt retries with the same request ID remain idempotent after delivery. Automatic compaction checks the selected model before switching and scales default headroom to the available window.

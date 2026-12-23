@@ -5,8 +5,6 @@ kind: "package-reference"
 
 # @fi/client-ui-model-signin
 
-English | [中文](README.zh.md)
-
 ## Summary
 
 Opening a saved subscription loads the available models automatically. Refresh failures leave saved choices editable.

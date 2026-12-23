@@ -2,8 +2,6 @@
 
 Status: implemented
 
-English | [中文](2026-09-25-live-subscription-model-discovery.zh.md)
-
 ## Problem
 
 fi's Claude Code, Codex, and Grok routes list only pi-ai's installed catalog for `anthropic`, `openai-codex`, and `xai`; a signed-in account's new release stays invisible until the vendored catalog catches up, unlike the fork's native Antigravity adapter, which already lists live models beyond its static fallback.

@@ -9,7 +9,6 @@ import { matchingSourceCompatibility, sourceKindGroups, validSourceCompatibility
 import type { CanonicalSchema, PersistenceRoot, PersistenceSchemaInventory, SchemaNode, SchemaTupleElement } from './persistence-schema-model.ts'
 import { extractPersistenceSchema } from './persistence-schema.ts'
 import { persistenceCatalogArtifacts } from './gen-persistence-catalog.ts'
-import { renderPersistencePair } from './persistence-artifacts.ts'
 import { loadPersistenceFinalization } from './persistence-finalization.ts'
 import type { PersistenceArtifact } from './persistence-artifacts.ts'
 
@@ -31,7 +30,7 @@ export interface PersistenceChange {
   readonly decision: PersistenceDecision
 }
 
-/** A document's machine record, independent of its translated prose. */
+/** A document's machine record, independent of its prose. */
 export interface PersistenceChangeRecord {
   readonly schemaVersion: 1
   readonly id: string
@@ -75,17 +74,11 @@ const CHANGE_DESCRIPTIONS = {
 /** Stable structural classification independent of diagnostic prose. */
 export type PersistenceTypeChangeKind = keyof typeof CHANGE_DESCRIPTIONS
 
-/** Author-supplied paragraphs used to complete one language of a change record. */
+/** Author-supplied paragraphs used to complete a change record. */
 export interface PersistenceChangeProse {
   readonly summary: string
   readonly compatibility: string
   readonly verification: string
-}
-
-/** English prose and optional legacy translations; the CLI supplies no compatibility or validation claims. */
-export interface PersistenceChangeProsePair {
-  readonly en: PersistenceChangeProse
-  readonly zh?: PersistenceChangeProse
 }
 
 interface ReportedChange extends PersistenceTypeChange {
@@ -647,7 +640,7 @@ function readPersistenceEntries(root: string, allowIncompleteId?: string): Persi
   const directory = join(root, HISTORY_DIRECTORY)
   if (!existsSync(directory)) throw new Error('persistence history is missing; use pnpm run persistence-changes --baseline ID for explicit initialization')
   const files = readdirSync(directory).sort()
-  const documents = files.filter(file => file.endsWith('.md') && !file.endsWith('.zh.md') && file !== 'README.md' && file !== 'AGENTS.md')
+  const documents = files.filter(file => file.endsWith('.md') && file !== 'README.md' && file !== 'AGENTS.md')
   const snapshots = new Set(files.filter(file => file.endsWith('.schema.json')))
   const entries = documents.map((filename) => {
     const source = readFileSync(join(directory, filename), 'utf8').replaceAll('\r\n', '\n')
@@ -656,16 +649,6 @@ function readPersistenceEntries(root: string, allowIncompleteId?: string): Persi
     const snapshotName = `${change.id}.schema.json`
     if (!snapshots.delete(snapshotName)) throw new Error(`${filename}: missing schema snapshot ${snapshotName}`)
     const snapshot = parsePersistenceSnapshot(JSON.parse(readFileSync(join(directory, snapshotName), 'utf8')))
-    const translatedName = `${change.id}.zh.md`
-    if (!files.includes(translatedName) && !files.includes(`${change.id}.i18n.yaml`) && !source.includes(translatedName)) {
-      return { record: change, snapshot }
-    }
-    if (!files.includes(translatedName)) throw new Error(`${filename}: missing Chinese counterpart`)
-    const translated = readFileSync(join(directory, translatedName), 'utf8').replaceAll('\r\n', '\n')
-    const englishBlock = source.match(/^```yaml persistence-change[^\S\n]*\n([\s\S]*?)^```[^\S\n]*$/mu)?.[1]
-    const chineseBlocks = [...translated.matchAll(/^```yaml persistence-change[^\S\n]*\n([\s\S]*?)^```[^\S\n]*$/gmu)]
-    if (chineseBlocks.length !== 1 || chineseBlocks[0]?.[1] !== englishBlock) throw new Error(`${filename}: bilingual machine records differ`)
-    if (!allowIncomplete && (translated.includes(EXPLANATION_PLACEHOLDER) || translated.includes(EVIDENCE_PLACEHOLDER))) throw new Error(`${translatedName}: complete compatibility and verification prose`)
     return { record: change, snapshot }
   })
   if (snapshots.size !== 0) throw new Error(`unreferenced persistence schema snapshot: ${[...snapshots].join(', ')}`)
@@ -759,43 +742,39 @@ function machineBlock(change: PersistenceChangeRecord): string {
     ...change.changes.flatMap(item => [`  - root: ${JSON.stringify(item.root)}`, `    previous: ${item.previous === null ? 'null' : JSON.stringify(item.previous)}`, `    after: ${item.after === null ? 'null' : JSON.stringify(item.after)}`, `    decision: ${item.decision}`]), '```'].join('\n')
 }
 
-function scaffold(change: PersistenceChangeRecord, chinese: boolean, paired: boolean, prose?: PersistenceChangeProse): string {
-  const summary = chinese ? '概述' : 'Summary'
-  const compatibility = chinese ? '兼容性' : 'Compatibility'
-  const verification = chinese ? '验证' : 'Verification'
-  return ['---', `description: ${JSON.stringify(chinese ? '记录持久化类型更改及其兼容性确认。' : 'Records a persistence type transition and its compatibility acknowledgement.')}`, 'kind: persistence-change', '---', '',
-    `# ${change.id}`, '', ...paired ? [chinese ? `[English](${change.id}.md) | 中文` : `English | [中文](${change.id}.zh.md)`, ''] : [],
-    `## ${summary}`, '', prose?.summary ?? EXPLANATION_PLACEHOLDER, '', '## ' + (chinese ? '目录' : 'Table of Contents'), '',
-    `- [${chinese ? '声明' : 'Declaration'}](#declaration)`, `- [${compatibility}](#compatibility)`, `- [${verification}](#verification)`, `- [${chinese ? '开发备注' : 'Dev Note'}](#dev-note)`, '',
-    '<a id="declaration"></a>', `## ${chinese ? '声明' : 'Declaration'}`, '', machineBlock(change), '',
-    '<a id="compatibility"></a>', `## ${compatibility}`, '', prose?.compatibility ?? EXPLANATION_PLACEHOLDER, '',
-    '<a id="verification"></a>', `## ${verification}`, '', prose?.verification ?? EVIDENCE_PLACEHOLDER, '', '<a id="dev-note"></a>', `## ${chinese ? '开发备注' : 'Dev Note'}`, '', chinese ? '无。' : 'None.', ''].join('\n')
+function scaffold(change: PersistenceChangeRecord, prose?: PersistenceChangeProse): string {
+  return ['---', 'description: "Records a persistence type transition and its compatibility acknowledgement."', 'kind: persistence-change', '---', '',
+    `# ${change.id}`, '', '## Summary', '', prose?.summary ?? EXPLANATION_PLACEHOLDER, '', '## Table of Contents', '',
+    '- [Declaration](#declaration)', '- [Compatibility](#compatibility)', '- [Verification](#verification)', '- [Dev Note](#dev-note)', '',
+    '<a id="declaration"></a>', '## Declaration', '', machineBlock(change), '',
+    '<a id="compatibility"></a>', '## Compatibility', '', prose?.compatibility ?? EXPLANATION_PLACEHOLDER, '',
+    '<a id="verification"></a>', '## Verification', '', prose?.verification ?? EVIDENCE_PLACEHOLDER, '',
+    '<a id="dev-note"></a>', '## Dev Note', '', 'None.', ''].join('\n')
 }
 
-/** Parse explicit authored prose without supplying compatibility or validation claims.
- * @param value - decoded JSON supplied through --prose.
- * @returns complete English and Chinese section text.
+/** Read the English prose for a persistence record.
+ * @param value - JSON supplied through --prose.
+ * @returns Authored summary, compatibility statement and verification evidence.
  */
-export function parsePersistenceProse(value: unknown): PersistenceChangeProsePair {
-  const pair = record(value, 'persistence prose')
-  keys(pair, ['en'], 'persistence prose', ['zh'])
-  for (const locale of Object.keys(pair)) {
-    const sections = record(pair[locale], `persistence prose ${locale}`)
-    keys(sections, ['summary', 'compatibility', 'verification'], `persistence prose ${locale}`)
-    for (const [name, value] of Object.entries(sections)) {
-      const text = textValue(value, `${locale}.${name}`)
-      if (text.trim().length === 0 || text.includes(EXPLANATION_PLACEHOLDER) || text.includes(EVIDENCE_PLACEHOLDER)) {
-        throw new Error(`${locale}.${name} requires authored prose without scaffold placeholders`)
-      }
+export function parsePersistenceProse(value: unknown): PersistenceChangeProse {
+  const input = record(value, 'persistence prose')
+  keys(input, ['en'], 'persistence prose')
+  const sections = record(input.en, 'persistence prose en')
+  keys(sections, ['summary', 'compatibility', 'verification'], 'persistence prose en')
+  function section(name: string): string {
+    const text = textValue(sections[name], `en.${name}`)
+    if (text.trim().length === 0 || text.includes(EXPLANATION_PLACEHOLDER) || text.includes(EVIDENCE_PLACEHOLDER)) {
+      throw new Error(`en.${name} requires authored prose without scaffold placeholders`)
     }
+    return text
   }
-  return pair as unknown as PersistenceChangeProsePair
+  return { summary: section('summary'), compatibility: section('compatibility'), verification: section('verification') }
 }
 
-function updateDocument(source: string, change: PersistenceChangeRecord, chinese: boolean, prose?: PersistenceChangeProse): string {
+function updateDocument(source: string, change: PersistenceChangeRecord, prose?: PersistenceChangeProse): string {
   source = source.replace(/^```yaml persistence-change[^\S\n]*\n[\s\S]*?^```[^\S\n]*$/mu, machineBlock(change))
   if (prose === undefined) return source
-  const headings = chinese ? ['概述', '兼容性', '验证'] : ['Summary', 'Compatibility', 'Verification']
+  const headings = ['Summary', 'Compatibility', 'Verification']
   for (const [index, text] of [prose.summary, prose.compatibility, prose.verification].entries()) {
     const lines = source.split('\n')
     const heading = `## ${headings[index]}`
@@ -869,21 +848,11 @@ function executeCommand(
   })) }
   const snapshot: PersistenceSchemaInventory = { formatVersion: current.formatVersion, roots, types: [] }
   validatePersistenceHistory([...prior, { record: change, snapshot }])
-  const paired = existing ? existsSync(join(directory, `${id}.zh.md`)) : prose?.zh !== undefined
-  if (existing && prose && paired !== (prose.zh !== undefined)) throw new Error(`${id}: supply the existing record languages`)
-  const document = (chinese: boolean): string => {
-    const supplied = chinese ? prose?.zh : prose?.en
-    return existing === undefined ? scaffold(change, chinese, paired, supplied)
-      : updateDocument(readFileSync(join(directory, `${id}${chinese ? '.zh' : ''}.md`), 'utf8'), change, chinese, supplied)
-  }
-  const english = document(false)
-  const chinese = paired ? document(true) : undefined
+  const english = existing === undefined ? scaffold(change, prose)
+    : updateDocument(readFileSync(join(directory, `${id}.md`), 'utf8'), change, prose)
   parseDocument(english, `${id}.md`, prose === undefined && existing === undefined)
-  if (chinese !== undefined) parseDocument(chinese, `${id}.md`, prose === undefined && existing === undefined)
   const recordFiles = [
-    ...chinese === undefined
-      ? [{ path: `${HISTORY_DIRECTORY}/${id}.md`, content: english }]
-      : renderPersistencePair(root, `${HISTORY_DIRECTORY}/${id}.md`, english, chinese),
+    { path: `${HISTORY_DIRECTORY}/${id}.md`, content: english },
     { path: `${HISTORY_DIRECTORY}/${id}.schema.json`, content: JSON.stringify(snapshot, null, 2) + '\n' },
   ]
   if (!update && recordFiles.some(file => existsSync(join(root, file.path)))) throw new Error(`${id}: acknowledgement file already exists`)

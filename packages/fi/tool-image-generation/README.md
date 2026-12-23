@@ -5,8 +5,6 @@ kind: "package-reference"
 
 # @fi/tool-image-generation
 
-English | [中文](README.zh.md)
-
 ## Summary
 
 Use this package to generate one to four raster images from text or edit ordered workspace images through an existing Codex, Grok, or Antigravity subscription login. The deployment explicitly enables each provider and image model. Calls never use API-key billing or fall back to another provider, and unsigned startup remains safe because authentication is resolved only when the tool runs.

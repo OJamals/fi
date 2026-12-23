@@ -5,8 +5,6 @@ kind: "package-reference"
 
 # @deepseek-ai/dsh-client-ui-agent-preset
 
-English | [中文](README.zh.md)
-
 ## Summary
 
 Custom Web profiles can enable `ui-agent-preset` and set `agent-preset-registry.config.allowSelectedDefault` to `true` to choose an agent preset, inspect its configuration and change the new-chat default. The shipped Web and Desktop profiles use automatic tool selection and leave this plugin disabled.

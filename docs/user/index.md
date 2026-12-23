@@ -7,5 +7,3 @@ head:
 ---
 
 # fi
-
-English | [中文](index.zh.md)

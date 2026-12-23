@@ -10,7 +10,7 @@ Start with the [download and setup guide](../README.md#get-started). Include you
 
 1. Browse [good first issues](https://github.com/OJamals/fi/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22), or open an issue describing a small improvement. Discuss large changes before implementing them.
 2. Follow [source setup](../README.md#run) and the [development guide](../docs/development.md). Read [AGENTS.md](../AGENTS.md); changes under `packages/` also require the architecture guide linked there.
-3. Keep your change focused. Update the owning documentation and any bilingual counterpart. Add behavior coverage for fixes; follow the repository's snapshot requirements for user-visible changes.
+3. Keep your change focused. Update the owning documentation. Add behavior coverage for fixes; follow the repository's snapshot requirements for user-visible changes.
 4. Run the checks relevant to your change and [pre-push checks](../.agents/skills/dsh-pre-push-checks/SKILL.md). Report the commands and results in your pull request, including any checks you could not run.
 5. Open a pull request against `main`. Explain the problem, resulting behavior, and validation. Include screenshots for UI changes and preserve attribution to upstream work.
 

@@ -2,8 +2,6 @@
 
 Status: implemented
 
-English | [中文](2026-09-25-upstream-dsh-0.1.7-sync.zh.md)
-
 ## Problem
 
 FI forked DeepSeek Harness on 2026-09-10, after the DSH 0.1.5 release line. Upstream `master` at tag `dsh-v0.1.7-rc.2` carries 3511 further commits, including Session format V4, tool-role messages, the volatile Config settings forms, profile-YAML Agent presets, DeepSeek Messages protocol support, MCP resources, Auto review, persistent Schedule, and job-seam consolidation. FI's own packages and product deltas must keep working on top of them.

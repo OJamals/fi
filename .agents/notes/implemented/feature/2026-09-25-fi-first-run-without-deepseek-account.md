@@ -2,8 +2,6 @@
 
 Status: implemented
 
-English | [中文](2026-09-25-fi-first-run-without-deepseek-account.zh.md)
-
 ## Problem
 
 fi is a model-universal product built on the vendored DeepSeek Harness (DSH) runtime, but its first launch still ran DSH's own onboarding: the packaged Desktop app opened a native welcome window (`apps/desktop/src/welcome-window.ts`) that gated the workspace behind a DeepSeek-account sign-in or a DeepSeek API key (`welcome-api.ts`'s `needsWelcome`), and, once past it, the embedded workspace still mounted DSH's DeepSeek-account settings UI (`packages/client/ui-settings-account`) and its Remote (`packages/api/account-controller`) — an account menu, a quota notice, a Models-page sign-in slot, and a desktop-onboarding overlay, all specific to a DeepSeek Platform account fi does not offer. A user who is not a DeepSeek Platform customer could not get past first run at all.

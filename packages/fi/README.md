@@ -5,8 +5,6 @@ kind: "package-group"
 
 # fi/ — Subscription providers
 
-English | [中文](README.zh.md)
-
 ## Summary
 
 Use these packages to sign in with a subscription account and configure its model route. The authorization bundle composes the sign-in interface and provider support as an opt-in layer. Credentials remain in the Harness credential store; the interface displays status without exposing tokens.

@@ -2,8 +2,6 @@
 
 Status: proposed
 
-English | [中文](2026-09-08-desktop-mandatory-update-api.zh.md)
-
 ## Problem
 
 Desktop requires mandatory-update decisions when its business server is local and when the user is not signed in. Mobile ordinary-update responses do not define Desktop artifact installation. Backend and Desktop owners need a self-contained protocol with explicit success, blocking, and error semantics, separate from updater artifact selection.
@@ -29,7 +27,7 @@ GET /api/v0/check_client_update?scenario=launch
 x-client-platform: desktop-win
 x-client-version: 0.1.3-rc.2
 x-client-bundle-id:
-x-client-locale: zh_CN
+x-client-locale: en_US
 x-client-timezone-offset: 28800
 x-client-arch: x64
 x-client-update-channel: nightly
@@ -80,8 +78,8 @@ This means the current client does not require a mandatory update, not that its 
   "msg": "Client version too low",
   "data": {
     "show_content": {
-      "title": "请更新 DeepSeek Harness",
-      "detail": "当前版本已停止支持，请下载并安装新版本。"
+      "title": "Update DeepSeek Harness",
+      "detail": "This version is no longer supported. Download and install the latest version."
     },
     "desktop_app_link": "https://example.com/harness/download"
   }

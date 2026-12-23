@@ -2,8 +2,6 @@
 
 Status: implemented
 
-English | [中文](2026-09-25-workspace-problems-diagnostics-registry.zh.md)
-
 ## Problem
 
 An older, since-superseded GUI line (`codex/model-universal`) built a coding-controller subsystem: a diagnostics registry, a project task runner with pass/fail verification and run history, model tools over both, a browser BFF, and a five-column-workbench client UI. An audit for this fork found no equivalent capability on `main`: `packages/lsp` deliberately excludes diagnostics from its read-only navigation tool, `packages/jobs` runs arbitrary background commands with no diagnostic-source concept, and `packages/goal`/`packages/schedule`/`packages/workflow` track objectives, follow-ups, and multi-phase runs, none of which is a diagnostics registry. A model or a future producer (a lint runner, a task-failure parser, an LSP diagnostics forward) has nowhere to publish structured diagnostics for a Workspace, and no tool to read them back.

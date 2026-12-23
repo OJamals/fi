@@ -2,8 +2,6 @@
 
 Status: implemented
 
-English | [中文](2026-09-11-subscription-oauth-sign-in.zh.md)
-
 ## Problem
 
 Subscription accounts require interactive authorization and stored grants, while the generic Models editor configures API-key routes. Sign-in, route setup, and recovery need one interface without moving provider authentication into the agent loop or changing durable Session data.

@@ -2,8 +2,6 @@
 
 Status: implemented
 
-English | [中文](2026-09-10-fi-product-identity.zh.md)
-
 ## Problem
 
 Official builds exposed several unrelated product identities: desktop packaging and recovery windows used the DeepSeek Harness name, browser chrome and install metadata used DSH branding, and the browser UI rendered fish artwork. Replacing only one location left installed applications, new-session presentation, and update artifacts inconsistent.

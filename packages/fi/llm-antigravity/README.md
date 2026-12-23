@@ -5,8 +5,6 @@ kind: "package-reference"
 
 # @fi/llm-antigravity
 
-English | [中文](README.zh.md)
-
 Antigravity OAuth adapter and Cloud Code transport for fi. Registers the Antigravity sign-in flow on fi's authorization seam and provides the transport that serves Gemini and Claude models through Google's paid Cloud Code endpoint.
 
 ## Table of Contents

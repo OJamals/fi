@@ -2,8 +2,6 @@
 
 Status: implemented
 
-English | [中文](2026-09-12-compact-model-discovery.zh.md)
-
 ## Problem
 
 Large provider catalogs make an expanded model menu difficult to scan. Separate subscription sign-in rows repeat controls and consume Models settings space even when the user is working with only one account.

@@ -5,8 +5,6 @@ kind: persistence-change
 
 # 2026-12-16-chat-output-preferences
 
-English | [中文](2026-12-16-chat-output-preferences.zh.md)
-
 ## Summary
 
 Adds optional output format and response detail preferences to model/options.

@@ -5,8 +5,6 @@ kind: "package-bundle"
 
 # @fi/runtime-bundle
 
-English | [中文](README.zh.md)
-
 ## Summary
 
 The private FI runtime layer mounts subscription adapters, provider compatibility, and preferred search after `@deepseek-ai/dsh-base`. Web, Desktop, headless, ACP, and full SDK profiles include it. GUI profiles additionally mount [authorization-bundle](../authorization-bundle/README.md), which owns the image tool composition.

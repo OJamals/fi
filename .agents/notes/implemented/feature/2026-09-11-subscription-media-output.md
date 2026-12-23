@@ -2,8 +2,6 @@
 
 Status: implemented
 
-English | [中文](2026-09-11-subscription-media-output.zh.md)
-
 ## Problem
 
 Subscription providers expose different image-generation protocols, while a conversation needs one durable representation for presentation, subsequent requests, and replay. Returning provider URLs or base64 as ordinary text loses attachment authorization and can retain oversized payloads in model history. A generated image can also make a later request fail when its adapter cannot represent images in assistant messages.

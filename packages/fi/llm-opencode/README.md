@@ -5,8 +5,6 @@ kind: "package-reference"
 
 # @fi/llm-opencode
 
-English | [中文](README.zh.md)
-
 ## Summary
 
 OpenCode Console subscription login appears in Settings → Models. The authorization bundle mounts this plugin; a bare mount registers the login and provider directory entry, while configured `providers.opencode-console` activates inference. Credentials remain in FI's canonical store under `fi-opencode/opencode-console`; the authorization controller creates the corresponding settings route after sign-in.

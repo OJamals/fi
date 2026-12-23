@@ -17,7 +17,7 @@ import {
   graphNodeId as nodeId,
   type PackageGraphNode,
 } from './package-graph.ts'
-import { renderGeneratedRegion } from './translation-pairing.ts'
+import { renderGeneratedRegion } from './generated-regions.ts'
 import { TypeScriptProject } from './ts-project.ts'
 
 const root = resolve(import.meta.dirname, '..')

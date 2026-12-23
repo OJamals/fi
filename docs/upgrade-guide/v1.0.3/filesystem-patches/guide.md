@@ -5,8 +5,6 @@ description: "Custom FileSystem implementations must support guarded patch, dele
 
 # Implement guarded patch operations in custom filesystem providers
 
-English | [中文](guide.zh.md)
-
 ## Change
 
 The `FileSystem` base class now requires `patchText`, `deleteFile` and `moveFile`. The bundled local, sandbox and SSH providers implement all three. The base bundle and Web presets expose `apply_patch` alongside `edit`. Explicitly denying either `write` or `edit` also blocks inherited patches.

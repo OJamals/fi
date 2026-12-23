@@ -5,8 +5,6 @@ kind: "package-reference"
 
 # @deepseek-ai/dsh-llm
 
-English | [中文](README.zh.md)
-
 ## Summary
 
 The `llm/refresh-models` event lets adapters refresh saved endpoints outside the inference path. A changed listing triggers `llm/adapters-updated` after discovery.

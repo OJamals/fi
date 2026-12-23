@@ -2,8 +2,6 @@
 
 Status: implemented
 
-English | [中文](2026-09-10-model-universal-onboarding.zh.md)
-
 ## Problem
 
 The first-run onboarding step presumed the official DeepSeek provider. Its readiness join special-cased the `deepseek-official` row — every other vendor fact ended the step silently — and the visible step asked for a DeepSeek API key, reusing the Models page's credential editor inside the onboarding modal. A fi user with no provider yet was funneled to one vendor's key field, while a user whose join was merely read-only or credential-unreadable was skipped with no route to any setup surface.

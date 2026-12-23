@@ -5,8 +5,6 @@ kind: "package-reference"
 
 # @deepseek-ai/dsh-client-ui-brand-official
 
-English | [中文](README.zh.md)
-
 ## Summary
 
 This package gives an `official` client build the self-lettered fi artwork in the sidebar and new-session hero. Light mode uses the default artwork; dark mode replaces its dark fill with white while preserving the cyan and purple accents. The sidebar renders the artwork alone, without adjacent fi text or a build-version badge. Other build profiles keep the shell's fish mark and local-build label. Choose it for deployments branded as fi; deployments with another identity provide a replacement brand package. It has no runtime state and does not affect model requests.

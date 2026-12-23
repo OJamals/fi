@@ -5,8 +5,6 @@ kind: "package-library"
 
 # @deepseek-ai/dsh-typert-generator
 
-English | [中文](README.zh.md)
-
 ## Summary
 
 `dsh-typert-generator` lets maintainers turn public TypeScript types into build artifacts and compiler-independent models. Packages opt in through the `./typert` and optional `./client/typert` exports, and generation rejects declarations, publish lists, Remote exports, or Zod projections that it cannot represent correctly. Repository builds emit executable schema factories and matching declarations, while tools can call `WorkspaceAnalyzer` for inspection or catalog generation without publishing artifacts. Generation runs only at build time and never in a live agent session.
@@ -76,7 +74,7 @@ The generator is built on one separation: extraction and emission are decoupled 
 | [`src/workspace.ts`](src/workspace.ts) | `WorkspaceTypertGenerator`: discovery, generation, export and files validation |
 | [`src/decorators.ts`](src/decorators.ts) | Shared TypeScript decorator transform for tsdown and Vitest |
 | [`src/tsdown-plugin.ts`](src/tsdown-plugin.ts) | tsdown plugin face: decorator lowering and artifact emission |
-| [`src/cordis-catalog.ts`](src/cordis-catalog.ts) | Catalog projection used by the generated Cordis catalogs |
+| [`src/cordis-catalog.ts`](src/cordis-catalog.ts) | Renders English Cordis API sections from declarations and their JSDoc |
 
 ### Analysis and faces
 

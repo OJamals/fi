@@ -5,8 +5,6 @@ kind: "package-bundle"
 
 # @fi/authorization-bundle
 
-English | [中文](README.zh.md)
-
 ## Summary
 
 `@fi/authorization-bundle` adds subscription sign-in and search settings UI to the shared [FI runtime layer](../runtime-bundle/README.md). FI Web and Desktop include it after base, web-app, and runtime-bundle. Custom GUI profiles use the same order. The layer obtains no credential or model route by itself; users configure grants and keys in settings.

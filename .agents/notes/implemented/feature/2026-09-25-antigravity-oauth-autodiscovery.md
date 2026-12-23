@@ -2,8 +2,6 @@
 
 Status: implemented
 
-English | [中文](2026-09-25-antigravity-oauth-autodiscovery.zh.md)
-
 ## Problem
 
 [The prior Agent Note](../bug-fix/2026-09-25-antigravity-oauth-client-configuration.md) moved the Antigravity Google OAuth client id and secret off a repository literal and onto `ANTIGRAVITY_OAUTH_CLIENT_ID`/`ANTIGRAVITY_OAUTH_CLIENT_SECRET`, resolved through `ctx.credentials` or the launch environment. That closed the secret-scanning exposure, but left every user needing to set two values by hand before Antigravity sign-in would work at all — a step with no equivalent in the source Antigravity CLI, which carries its own installed-app client. A user who already has the Antigravity CLI or app installed locally has that same client sitting on disk; fi had no way to find and reuse it.

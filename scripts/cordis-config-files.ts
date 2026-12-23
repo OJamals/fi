@@ -5,7 +5,7 @@ import { globSync } from 'node:fs'
 /**
  * Return repository-relative Cordis Loader YAML paths under `root`.
  *
- * Translation consistency records are YAML sidecars, never Loader inputs.
+ * Ignore obsolete documentation files that may remain in older worktrees.
  *
  * @param root Repository root to scan.
  * @returns Sorted repository-relative Loader configuration paths.

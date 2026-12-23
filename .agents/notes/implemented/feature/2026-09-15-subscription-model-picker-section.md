@@ -2,8 +2,6 @@
 
 Status: implemented
 
-English | [中文](2026-09-15-subscription-model-picker-section.zh.md)
-
 ## Problem
 
 The composer model picker presents every Host catalog group in one undifferentiated list. Users cannot tell which routes use an existing subscription grant and which routes require ordinary API-key configuration. The Antigravity adapter also advertises `Antigravity` while the other subscription routes appear under lowercase route names.

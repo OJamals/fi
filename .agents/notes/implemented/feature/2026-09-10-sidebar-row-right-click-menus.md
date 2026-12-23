@@ -2,8 +2,6 @@
 
 Status: implemented
 
-English | [中文](2026-09-10-sidebar-row-right-click-menus.zh.md)
-
 ## Problem
 
 Sidebar Workspace and Session rows carried their row verbs (Rename/Delete, Rename/Fork/Archive) only behind the hover-revealed `...` button, so pointer users had to dwell on a row to reach them. A right-click on a row did nothing: the rows had no `contextmenu` handling, and the Electron shell's native context menu only covers editable text and selections, so the affordance the desktop platform promises was absent exactly where users expect it.

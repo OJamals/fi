@@ -5,8 +5,6 @@ description: "FI profiles require explicit opt-in to the DeepSeek API-key provid
 
 # DeepSeek API-key provider opt-in
 
-English | [中文](guide.zh.md)
-
 ## Change
 
 FI's shared runtime bundle disables the legacy `llm-deepseek` plugin. Its `deepseek-official` route no longer appears in the third-party selector; pi-ai's `deepseek` provider remains available. Existing `llm-deepseek.enabled: true` settings alone do not enable a disabled plugin. Credentials and saved conversations are not deleted.

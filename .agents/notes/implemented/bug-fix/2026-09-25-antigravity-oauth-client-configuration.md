@@ -2,8 +2,6 @@
 
 Status: implemented
 
-English | [中文](2026-09-25-antigravity-oauth-client-configuration.zh.md)
-
 ## Problem
 
 `packages/fi/llm-antigravity/src/auth/compat.ts` shipped the Antigravity CLI's Google installed-app OAuth client id and secret as repository string literals, read by `oauth.ts`'s module-level config with an environment-variable override. `packages/fi/provider-compat/src/provider-settings.json` carried the same client id a second time, at `antigravityCli.oauth.clientId`, reproduced every sync by the vendored auth2api updater (`scripts/vendor/auth2api/update-provider-settings.mjs`) — fi's own code never read that copy; it duplicated the literal without using it. GitHub secret scanning flags the Google `\d+-[a-z0-9]+\.apps\.googleusercontent\.com` client id and the `GOCSPX-` secret identically to a leaked credential: this OAuth client authenticates every Antigravity sign-in against Google's account system, so its committed presence in git history is a standing exposure.

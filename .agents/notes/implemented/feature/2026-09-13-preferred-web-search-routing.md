@@ -2,8 +2,6 @@
 
 Status: implemented
 
-English | [中文](2026-09-13-preferred-web-search-routing.zh.md)
-
 ## Problem
 
 The base profile selects one web-search provider when `WebRuntime` starts. A settings write cannot replace that immutable selection. Users need to choose DeepSeek, Exa, Perplexity, Parallel, Tavily, Serper, Brave Search, or subscription-native search and manage direct-provider keys without changing the model-facing tool, duplicating OAuth, or carrying an FI patch through upstream web packages.

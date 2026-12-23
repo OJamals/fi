@@ -5,8 +5,6 @@ kind: "package-reference"
 
 # @fi/llm-subscriptions
 
-English | [中文](README.zh.md)
-
 ## Summary
 
 This private plugin connects FI to Cursor, Kiro, and Cline Free/Pass using their native account protocols. Settings → Models offers the authorization flows; successful sign-in creates the matching provider route. GitHub Copilot retains pi-ai device login and token refresh; this plugin supplies its live chat catalog and inference.

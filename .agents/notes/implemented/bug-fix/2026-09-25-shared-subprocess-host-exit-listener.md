@@ -2,8 +2,6 @@
 
 Status: implemented
 
-English | [中文](2026-09-25-shared-subprocess-host-exit-listener.zh.md)
-
 ## Problem
 
 Each `LocalSubprocessRuntime` instance installed its own synchronous Node `exit` listener (the mechanism described by the archived [synchronous host-exit cleanup note](../../archived/bug-fix/2026-08-11-synchronous-subprocess-exit-cleanup.md)). A host that concurrently loads many instances — for example, many subagent or workflow contexts — approaches Node's default `process` `EventEmitter` listener limit and emits `MaxListenersExceededWarning`, or worse, silently drops a warning-suppressed listener.

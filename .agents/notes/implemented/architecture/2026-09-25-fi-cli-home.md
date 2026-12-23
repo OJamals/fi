@@ -2,8 +2,6 @@
 
 Status: implemented
 
-English | [中文](2026-09-25-fi-cli-home.zh.md)
-
 ## Problem
 
 fi's CLI and Web profiles load DeepSeek Harness user data from `~/.dsh` by default, the shared upstream harness home. fi Desktop already resolves its own isolated home ([one Harness home for FI Desktop](2026-09-15-fi-desktop-data-home.md)), but fi's non-Desktop surfaces still load from the harness's own root, mixing fi state with any other DeepSeek Harness installation on the same machine and leaving fi's identity ([fi product identity](../feature/2026-09-10-fi-product-identity.md)) incomplete at the filesystem layer.

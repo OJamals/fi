@@ -2,8 +2,6 @@
 
 Status: implemented
 
-English | [中文](2026-09-14-claude-code-per-turn-effort-beta.zh.md)
-
 ## Problem
 
 The Anthropic subscription wrapper replaced pi-ai's request-specific `anthropic-beta` header with a captured static set. pi-ai emits a system message `output_config` for per-message effort, so Anthropic rejected that field when its enabling beta disappeared with `messages.<index>.output_config: Extra inputs are not permitted`.

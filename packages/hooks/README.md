@@ -5,8 +5,6 @@ kind: "package-group"
 
 # packages/hooks
 
-English | [中文](README.zh.md)
-
 ## Summary
 
 In [Settings → Hooks](../client/ui-plugin-manager/README.md), add a shell command or enable hooks from Claude Code and Codex plugins. Hooks can add context, block a prompt or tool call, or request another step. A deployment can also load an existing `hooks.json` through either bridge.

@@ -5,8 +5,6 @@ kind: "package-group"
 
 # packages/browser-use
 
-English | [中文](README.zh.md)
-
 ## Summary
 
 To work in an existing Chrome tab while another tab stays selected, use the [Desktop Chrome connector](../../apps/desktop/README.md#chrome-connector). Desktop registers the `chrome` tool when the extension connects. For deployments that manage their own browser sessions, this group lets one provider supply browser tools at a time.

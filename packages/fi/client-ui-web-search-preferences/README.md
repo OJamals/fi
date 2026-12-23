@@ -5,8 +5,6 @@ kind: "package-reference"
 
 # @fi/client-ui-web-search-preferences
 
-English | [中文](README.zh.md)
-
 ## Summary
 
 This browser plugin adds **Preferred web search** to Settings → Plugins. It extends the Host-owned `fi-web-search-preferences` settings section and manages API keys through the credentials API without exposing stored values.

@@ -1,7 +1,5 @@
 # Glossary
 
-English | [中文](glossary.zh.md)
-
 Domain vocabulary for fi uses one canonical term per concept. Terms link to their entries with standard Markdown anchors; implementation detail stays in package READMEs and Agent Notes.
 
 ## capability-seam

@@ -5,8 +5,6 @@ kind: "package-reference"
 
 # @deepseek-ai/dsh-plugin-compat
 
-English | [中文](README.zh.md)
-
 ## Summary
 
 Install a Claude or Codex plugin from a GitHub marketplace or a local directory. fi scans the files without running the plugin and enables supported skills. Review each MCP server and command hook before enabling it. You can also add standalone MCP servers.

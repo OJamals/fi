@@ -32,10 +32,10 @@ describe('compact persistence snapshots', () => {
     expect(restored).toEqual(original)
     expect(reviewPersistenceSchemas(original, restored)).toEqual(reviewPersistenceSchemas(original, original))
     for (const rendering of ['current', 'historical'] as const) {
-      expect(renderPersistenceSchemaIndex(restored, 'en', undefined, 2, rendering))
-        .toBe(renderPersistenceSchemaIndex(original, 'en', undefined, 2, rendering))
-      expect(renderPersistenceSchemaDefinitions(restored, 'en', undefined, 2, rendering))
-        .toBe(renderPersistenceSchemaDefinitions(original, 'en', undefined, 2, rendering))
+      expect(renderPersistenceSchemaIndex(restored, undefined, 2, rendering))
+        .toBe(renderPersistenceSchemaIndex(original, undefined, 2, rendering))
+      expect(renderPersistenceSchemaDefinitions(restored, undefined, 2, rendering))
+        .toBe(renderPersistenceSchemaDefinitions(original, undefined, 2, rendering))
     }
     expect(parseHistoricalPersistenceSnapshot(snapshot)).toEqual(original)
   })

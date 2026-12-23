@@ -1,7 +1,5 @@
 # Automatic Cordis and project memory
 
-English | [中文](agent-presets.zh.md)
-
 Web and Desktop use one agent called **Automatic**. Choose a model and a project folder, then describe the task. You can move from reviewing code to writing release notes in the same chat. Your permissions stay in effect throughout.
 
 ## How the agent adapts

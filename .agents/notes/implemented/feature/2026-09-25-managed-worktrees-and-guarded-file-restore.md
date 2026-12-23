@@ -2,8 +2,6 @@
 
 Status: implemented
 
-English | [中文](2026-09-25-managed-worktrees-and-guarded-file-restore.zh.md)
-
 ## Problem
 
 A coding session that runs directly in a Workspace's own directory changes the user's checkout before the user has reviewed the work: there is no isolation, and no way to undo one turn's edit to one file short of the user's own `git` fluency. An older, divergent GUI branch (`codex/model-universal`, since abandoned in favor of the current architecture) built both capabilities together — application-managed local Git worktrees, and exact-byte "file checkpoints" captured around every tool call inside them — directly inside its own `workspace-controller` package, with a parallel content-addressed blob store (`file-checkpoints.ts`, `checkpoint-storage.ts`) independent of that branch's per-turn changed-files feature. That branch's architecture has since been superseded on `main`: `main` grew `dsh-workspace-changes`, which already takes git working-tree snapshots at every turn's start and end (plus whole-file captures around file-tool edits) for the changed-files card, and `dsh-workspace`/`dsh-api-workspace-controller`, which already own Workspace registration, navigation, and a `workspace/session-activity` activity-check seam. Porting the old branch's file-checkpoint half verbatim would install a second full-worktree-content snapshot mechanism beside one that already exists, capturing overlapping content through a separate code path.

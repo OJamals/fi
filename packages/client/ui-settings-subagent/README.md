@@ -5,8 +5,6 @@ kind: "package-reference"
 
 # @deepseek-ai/dsh-client-ui-settings-subagent
 
-English | [中文](README.zh.md)
-
 ## Summary
 
 Open **Plugins → Subagent** to set delegation depth, parallelism and the default model. You can also choose which models agents may request. The page shows the sections your Host serves.

@@ -2,8 +2,6 @@
 
 Status: implemented
 
-English | [中文](2026-12-15-chat-history.zh.md)
-
 ## Problem
 
 A user may need to retry an earlier instruction after a command fails. Later turns can depend on both the messages and the files that followed that instruction. Another client can still be reading the original transcript. Archive also leaves a chat discoverable and restorable.

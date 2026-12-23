@@ -5,8 +5,6 @@ kind: "package-reference"
 
 # @deepseek-ai/dsh-tool-problems
 
-English | [中文](README.zh.md)
-
 ## Summary
 
 `dsh-tool-problems` registers the parameterless `problems` tool. It derives the caller's Workspace from the live agent Session, resolves that path through `ctx.fs`, reads the canonical `ctx.problems` snapshot, and returns bounded deterministic text. No diagnostics enter model context until the model calls the tool.

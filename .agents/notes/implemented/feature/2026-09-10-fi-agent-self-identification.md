@@ -2,8 +2,6 @@
 
 Status: implemented
 
-English | [中文](2026-09-10-fi-agent-self-identification.zh.md)
-
 ## Problem
 
 The fixed first-party system-prompt opener named the upstream product: every session opened with `You are an AI agent powered by DeepSeek Harness.` (the `harness:identity` section, `includeHarnessIdentity`, default true). fi sessions therefore introduced the model as a DeepSeek Harness agent, so the model self-identified with the upstream name inside a fi-branded application.

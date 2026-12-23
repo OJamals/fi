@@ -5,8 +5,6 @@ description: "fi Desktop no longer provides the bundled dsh terminal command or 
 
 # Desktop terminal command removal
 
-English | [中文](guide.zh.md)
-
 ## Change
 
 fi Desktop no longer ships its terminal launchers or **Manage dsh Command…** menu. Existing terminal registrations pointing into the application stop working after upgrading. The shared profile runtime remains available to the Desktop Host. Sessions, settings, credentials, and standalone CLI installations are unchanged.

@@ -5,8 +5,6 @@ description: "FI profiles and SDK clients resolve usable configured models inste
 
 # FI runtime defaults
 
-English | [中文](guide.zh.md)
-
 ## Change
 
 FI's Web, Desktop, headless, ACP, and full SDK profiles include `@fi/runtime-bundle`. Fresh profiles prefer a linked subscription model, then a configured API provider. Usable explicit model selections remain selected. With no usable route, configure a model before sending a prompt; existing chats retain their saved selections and refuse prompts after that route or model is removed.

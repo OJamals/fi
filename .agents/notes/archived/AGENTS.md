@@ -1,9 +1,7 @@
 # AGENTS.md — Archived Agent Notes
 
-Archived Agent Note triplets under the kind directories are frozen historical snapshots, not current authority. Never edit, reformat, translate, repair, delete, or move a sealed artifact; use an active Agent Note or current documentation for new decisions and facts.
+Archived Agent Notes under the kind directories record historical decisions. Never edit, reformat, repair, delete or move a sealed note. Use active notes and documentation for current guidance.
 
-The archival change may only relocate a complete English/Chinese/sidecar triplet, insert the identical `Archived: YYYY-MM-DD` line below both `Status: implemented` lines, re-record the sidecar, and repair or delete inbound links. Do not inspect, verify, or repair links out of archived notes.
+Follow [dsh-archive-agent-notes](../../skills/dsh-archive-agent-notes/SKILL.md). Move the English file, insert `Archived: YYYY-MM-DD` below `Status: implemented`, and repair or remove inbound links. Leave outbound links untouched. Run `pnpm run verify-archived-agent-notes --write` to append hashes for new notes. Verification rejects changed or missing sealed notes, unknown kind folders and invalid archive metadata.
 
-Run the [`dsh-archive-agent-notes`](../../skills/dsh-archive-agent-notes/SKILL.md) workflow and append new artifact hashes with `pnpm run verify-archived-agent-notes --write`. The normal verifier rejects changed or missing sealed artifacts, incomplete triplets, unknown kind folders, and invalid archive metadata.
-
-The authorized Figma-link removal from `feature/2026-08-10-durable-workflow-runs-in-chat` has three exact old-to-new seal exceptions in `scripts/archived-agent-notes.ts` for its English, Chinese, and pairing files. These exceptions permit no other content change, reversal, or deletion.
+The version 2 manifest retains English notes. When the base manifest is version 1, the verifier reconstructs the removed language link to check each original English digest. This transition permits no other changes to the text. Subsequent comparisons use the version 2 seals directly.

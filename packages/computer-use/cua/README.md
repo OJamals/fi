@@ -5,8 +5,6 @@ kind: "package-reference"
 
 # @deepseek-ai/dsh-cua
 
-English | [中文](README.zh.md)
-
 ## Summary
 
 Use the `cua` tool to inspect approved macOS and Windows apps, operate a specific control and check the result. If a window draws text that the accessibility tree omits, fi can read just that region locally. The provider loads its platform code only after the profile owner enables Computer Use.

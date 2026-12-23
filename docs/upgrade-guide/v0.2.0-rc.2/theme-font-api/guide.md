@@ -5,8 +5,6 @@ description: "Theme extensions select a font role when writing sizes and read pe
 
 # Select font roles in theme extensions
 
-English | [中文](guide.zh.md)
-
 ## Change
 
 The browser theme service replaces `setFontSize(px)` with `setFontSize(role, px)` and replaces `ThemeSnapshot.fontSize` with `ThemeSnapshot.fontSizes`. Roles are `text`, `code`, and `terminal`. Custom client plugins that call the service or read its snapshots must update. Existing user configuration retains the `fontSize` key for conversation text; no settings-file migration is required.

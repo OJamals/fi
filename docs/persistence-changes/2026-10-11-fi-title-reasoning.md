@@ -5,8 +5,6 @@ kind: persistence-change
 
 # 2026-10-11-fi-title-reasoning
 
-English | [中文](2026-10-11-fi-title-reasoning.zh.md)
-
 ## Summary
 
 Records the resolved reasoning effort for auxiliary session-title requests when the selected model exposes one.

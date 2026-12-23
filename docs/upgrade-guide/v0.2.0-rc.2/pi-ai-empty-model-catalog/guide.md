@@ -5,8 +5,6 @@ description: "An empty PI-AI model list now selects the installed provider catal
 
 # PI-AI empty model lists
 
-English | [中文](guide.zh.md)
-
 ## Change
 
 For `@deepseek-ai/dsh-llm-pi-ai`, a provider profile with `models: []` previously exposed no models. An empty list now uses the installed provider catalog, matching an omitted `models` field. A nonempty list still restricts the route to its configured models. This affects custom profiles and overlays that used an empty list to hide a provider route.

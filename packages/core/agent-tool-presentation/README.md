@@ -5,8 +5,6 @@ kind: "package-reference"
 
 # @deepseek-ai/dsh-agent-tool-presentation
 
-English | [中文](README.zh.md)
-
 ## Summary
 
 Web and Desktop use this plugin to generate tool guidance for the current task, project and relevant history. The [agent preset](../../preset/agent-preset-registry/README.md) controls how tools appear to the model. Custom profiles can choose a presentation per composition. Tool permissions apply independently.

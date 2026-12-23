@@ -2,8 +2,6 @@
 
 Status: implemented
 
-English | [中文](2026-09-11-creator-preset-metadata-english.zh.md)
-
 ## Problem
 
 Creator mode starts an authored preset by copying a shipped preset. The copy operation preserves the source description, but the shipped `preset.yml` files used Chinese source metadata. A Creator session could therefore produce an English-named preset whose picker entry ended with a Chinese description.

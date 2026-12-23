@@ -5,8 +5,6 @@ description: "The gemini-cli subscription route and Gemini Code Assist sign-in a
 
 # Replace the Gemini Code Assist route
 
-English | [中文](guide.zh.md)
-
 ## Change
 
 fi has removed the `gemini-cli` subscription route, including sign-in, discovery and inference. [Google ended consumer access](https://docs.cloud.google.com/gemini/docs/release-notes) and [closed new subscription sales](https://docs.cloud.google.com/gemini/docs/codeassist/sunset). Some existing contracts remain active with Google. This change also affects those users in fi. Antigravity, the Gemini API and Google Cloud’s `google-vertex` route remain separate.

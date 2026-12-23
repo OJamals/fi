@@ -5,8 +5,6 @@ description: "Web and Desktop ship one adaptive Cordis composition and retire th
 
 # Use the automatic Cordis composition
 
-English | [中文](guide.zh.md)
-
 ## Change
 
 Web and Desktop keep the Automatic ID `ptc`. Saved chats that used `standard`, `minimal` or `cordis` reopen on that same composition unless a custom profile defines their original ID. Their logs stay intact. The old Minimal persistent shell and the separate Creator tool list no longer ship. Automatic includes Cordis inspection and checks approval for plugin management.

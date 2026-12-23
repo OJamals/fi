@@ -5,8 +5,6 @@ kind: "package-reference"
 
 # @deepseek-ai/dsh-tool-subagent-control
 
-English | [中文](README.zh.md)
-
 ## Summary
 
 `dsh-tool-subagent-control` provides messaging, discovery and interruption tools. The `host` scope on `list_agents` and `send_message` lets separate chats and subagents on one Host communicate directly. Only an ancestor may stop a descendant’s current turn with `interrupt_agent`.

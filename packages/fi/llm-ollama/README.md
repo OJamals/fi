@@ -5,8 +5,6 @@ kind: "package-reference"
 
 # @fi/llm-ollama
 
-English | [中文](README.zh.md)
-
 ## Summary
 
 Sign in to Ollama Cloud from Settings → Models using your existing account and subscription. FI creates its own Ed25519 device identity, displays Ollama's approval link, and stores the private key only after `/api/me` confirms the account. This is Ollama's native device authorization, not OAuth 2.0. No Ollama daemon, copied API key, callback port, or other application's credential file is required.

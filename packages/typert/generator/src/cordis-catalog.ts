@@ -1005,7 +1005,7 @@ const GATE_NOTICE = 'This file is GENERATED from source (`scripts/gen-cordis-cat
 /**
  * Render one page's generated Cordis API region: the services mapped to
  * the page, then the event scopes mapped to it, markers included. Pure and
- * deterministic given sorted inputs; identical bytes land in both pair sides.
+ * deterministic given sorted inputs.
  * @param page - the owning `docs/subsystems/` page basename, e.g. `core.md`.
  * @param services - validated services mapped to this page.
  * @param events - validated events whose scopes map to this page.
@@ -1020,7 +1020,7 @@ export function renderPageRegion(page: string, services: ServiceEntry[], events:
     '',
     '## Cordis API',
     '',
-    'Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`) — the language sides differ only in locale-specific paired document paths. Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).',
+    'Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`). Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).',
     '',
   ]
   for (const s of services) lines.push(...renderService(s, page, policy.linkedTypePages))

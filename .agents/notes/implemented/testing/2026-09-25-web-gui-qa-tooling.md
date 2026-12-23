@@ -2,8 +2,6 @@
 
 Status: implemented
 
-English | [中文](2026-09-25-web-gui-qa-tooling.zh.md)
-
 ## Problem
 
 The Web GUI had no automated accessibility-regression check and no pixel-level visual-regression check. A survey of the field ranked axe-core (via `@axe-core/playwright`) and a Playwright pixel-baseline lane as the fit for this repo's already-real browser e2e harness. An older divergent GUI line (`codex/model-universal`) had prototyped both — an axe gate plus a `@playwright/test`-runner pixel lane with its own `global-setup.ts` spawning a `tsx` child process — but that branch's component layer (a three-way `sidebar`/`workbench`/`details` `AppFrame`, a `DetailsPanel.tsx`) and its `scaffold.ts`/`goldens.ts` split are superseded on `main`: `main`'s `AppFrame` is a two-column `sidebar`/`rightbar` shell, its settings dialog and composer already carry different markup, and none of those files apply. Both checks needed reimplementing against `main`'s current [`apps/web/tests`](../../../../apps/web/tests) infrastructure (`launchWebScaffold`, `scaffold.ts`, `support.ts`).

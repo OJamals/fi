@@ -5,8 +5,6 @@ kind: "package-group"
 
 # packages/computer-use
 
-English | [中文](README.zh.md)
-
 ## Summary
 
 Use [native Computer Use](cua/README.md) to operate approved macOS or Windows apps from fi. A local MCP client can use the same native operations through the [standalone profile](cua-mcp/README.md). For [background Chrome tabs](../../apps/desktop/README.md#chrome-connector), you can leave native Computer Use off.

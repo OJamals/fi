@@ -5,8 +5,6 @@ kind: "package-reference"
 
 # @fi/api-authorization-controller
 
-English | [中文](README.zh.md)
-
 ## Summary
 
 `@fi/api-authorization-controller` owns the `authorization` Remote namespace: a browser configuration page lists what can be signed into, runs one attempt, answers the questions it asks, and cancels it. An attempt is a conversation, so `begin` is a stream carrying the flow's notices, prompts, and settlement on the carrier the page opened. No secret crosses the namespace in either direction. It requires the authorization seam; without it every method refuses with a diagnostic naming the missing composition row.

@@ -5,8 +5,6 @@ description: "Custom DeepSeek gateways require an explicit hostname allowlist to
 
 # DeepSeek session logs on custom gateways
 
-English | [中文](guide.zh.md)
-
 ## Change
 
 If you enabled the legacy DeepSeek adapter, its session-log extension previously sent pending events to any configured Messages endpoint. By default only `deepseek.com` and its subdomains can now receive those events. Model requests still reach your configured gateway. This change leaves pi-ai and subscription routes unchanged.

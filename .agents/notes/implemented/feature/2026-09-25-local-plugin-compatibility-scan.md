@@ -2,8 +2,6 @@
 
 Status: implemented
 
-English | [中文](2026-09-25-local-plugin-compatibility-scan.zh.md)
-
 ## Problem
 
 Local Claude Code and Codex plugins contain executable hooks, MCP configuration, skills, and components that cannot be treated as a trusted package during import. fi already has the pieces an imported plugin's contributions would run on — `dsh-skill`'s provider seam (with `dsh-skill-filesystem` already able to load a directory of Claude-shaped `SKILL.md` files), `dsh-mcp-client`'s stdio/HTTP server bridge, and `dsh-hooks-claude-code`/`dsh-hooks-codex`'s single-`configPath` command-hook bridges — but none of them discover a plugin's own manifest layout, and nothing translates a Claude or Codex MCP server declaration into `dsh-mcp-client`'s config shape. The importer needs a complete inventory, explicit unsupported diagnostics, path containment, bounded reads, and a revalidation fingerprint without executing plugin content or changing the source tree, and every activation needs to be a decision a person made, not a decision the scan makes for them.

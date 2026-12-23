@@ -2,8 +2,6 @@
 
 Status: implemented
 
-English | [中文](2026-10-13-context-breakdown-system-prompt-state.zh.md)
-
 ## Problem
 
 `contextBreakdown` previously kept a price and system classification for every retained surface node. Its checkpoints and per-event array copies therefore grew with the message count, even though compaction events already record the replaced range's heuristic price.

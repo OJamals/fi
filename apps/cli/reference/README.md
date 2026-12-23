@@ -1,7 +1,5 @@
 # `fi-cli` CLI behavior reference
 
-English | [中文](README.zh.md)
-
 This reference defines the profile, plugin-management, and config-dump command modes. Argv is parsed once through [`src/args.ts`](../src/args.ts), and [`src/bin.ts`](../src/bin.ts) dynamically imports only the selected runner. Runtime environment variables use the `FI_` prefix; only the documented runtime `FI_<NAME>` names (`FI_RUNTIME_ENVIRONMENT_NAMES` in [`dsh-home-paths`](../../../packages/util/home-paths/README.md)) are aliased to `DSH_<NAME>`, which each also accepts as its former spelling. They take effect only when exported in the process environment, and a `.env` file cannot set them; other `FI_*` names are ordinary variables. Build, test, CI, and packaging variables keep the `DSH_` prefix and have no `FI_` spelling.
 
 ## Profile boot

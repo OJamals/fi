@@ -5,8 +5,6 @@ kind: "package-reference"
 
 # @deepseek-ai/dsh-problems
 
-English | [中文](README.zh.md)
-
 ## Summary
 
 `dsh-problems` is the canonical Host registry for coding diagnostics. Producers atomically replace one complete source contribution under a canonical Workspace path; consumers inspect or subscribe to detached, deterministically ordered snapshots. Revisions advance only when visible content changes.

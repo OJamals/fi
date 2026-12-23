@@ -5,8 +5,6 @@ kind: "package-reference"
 
 # @fi/web-search-subscription
 
-English | [中文](README.zh.md)
-
 ## Summary
 
 Use this package to search the web through an existing Codex, Grok, Antigravity, or Claude subscription login. Every mount selects one provider family and one model explicitly. A result succeeds only when the provider reports a completed native search and supplies native citation URLs; generated text without that evidence fails. OAuth is refreshed through its owning credential adapter and frozen for one request.

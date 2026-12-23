@@ -1,7 +1,5 @@
 # Browser use
 
-English | [中文](browser-use.zh.md)
-
 Browser use lets a model inspect and operate web pages through a configured backend. fi owns the task loop; the provider supplies browser operations and keeps browser state across turns of one live Session.
 
 ## Choose a provider
@@ -44,7 +42,7 @@ The [decision record](../../.agents/notes/implemented/architecture/2026-09-12-br
 
 ## Cordis API
 
-Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`) — the language sides differ only in locale-specific paired document paths. Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).
+Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`). Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).
 
 <a id="ctxbrowseruse--browseruseregistry"></a>
 

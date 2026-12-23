@@ -5,8 +5,6 @@ description: "Custom non-system replacements need adjacent metering events to up
 
 # Meter custom context replacements
 
-English | [中文](guide.zh.md)
-
 ## Change
 
 `contextBreakdown` now retains system prompts and aggregate prices instead of a price for every message. Its checkpoint version changes from 5 to 6; older cached rows are discarded and rebuilt from the session log. Session logs and other projection keys remain unchanged.

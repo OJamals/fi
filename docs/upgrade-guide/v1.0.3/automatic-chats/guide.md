@@ -5,8 +5,6 @@ description: "New Web and Desktop chats start automatically with PTC and no long
 
 # Chat tools adapt automatically
 
-English | [中文](guide.zh.md)
-
 ## Change
 
 Web and Desktop start new chats with `ptc`. The new-chat picker, header label and Agent presets settings page are absent from the shipped interface. fi chooses which tool instructions to show from the workspace and the conversation. The registry keeps old picker choices but ignores them in new chats. Existing sessions retain their recorded preset. Permission and plan controls stay separate.

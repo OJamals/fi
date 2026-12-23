@@ -2,8 +2,6 @@
 
 Status: implemented
 
-English | [中文](2026-09-25-web-search-exa-perplexity-credential-reference.zh.md)
-
 ## Problem
 
 `dsh-web-search-exa` and `dsh-web-search-perplexity` captured their API key once, at plugin registration: `apply()` read `config.apiKey ?? launchEnvironmentOf(ctx).get('EXA_API_KEY')?.value ?? ''` (respectively `PERPLEXITY_API_KEY`) into a fixed options object handed to the provider's constructor. A key stored or rotated through `ctx.credentials` after that point had no effect until the plugin reloaded, and a deployment with no key at registration time saw the generic `WEB_PROVIDER_CONFIGURED_UNAVAILABLE` from the `ctx.web` registry rather than a diagnosis naming the missing credential reference. `dsh-web-search-deepseek` had already solved both problems for itself — `resolveApiKey`/`apiKeyEnv` on a thunk-supplied options object, re-resolved fresh on every search, with a `WEB_PROVIDER_CREDENTIAL_MISSING` error naming the reference and where to store it — but the other two providers never received the same treatment, an asymmetry with no remaining justification.

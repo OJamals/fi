@@ -5,8 +5,6 @@ description: "MCP servers that redirect HTTP requests now require the final endp
 
 # Configure the final URL for each HTTP MCP server
 
-English | [中文](guide.zh.md)
-
 ## Change
 
 The Streamable HTTP client previously followed redirects. It now rejects them to keep custom headers and request data from reaching a different destination. Local stdio servers are unaffected.

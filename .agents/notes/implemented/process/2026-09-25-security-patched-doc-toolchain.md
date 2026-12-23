@@ -2,8 +2,6 @@
 
 Status: implemented
 
-English | [中文](2026-09-25-security-patched-doc-toolchain.zh.md)
-
 ## Problem
 
 The documentation toolchain resolved Mermaid, DOMPurify, and Browserslist through versions with published security advisories. A broad override would affect unrelated applications and could hide compatibility failures outside the documentation build.

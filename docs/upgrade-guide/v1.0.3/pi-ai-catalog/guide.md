@@ -5,8 +5,6 @@ description: "The pi-ai 1.10.0 catalog removes older model IDs, changes some req
 
 # Review pi-ai models and gateway settings
 
-English | [中文](guide.zh.md)
-
 ## Change
 
 fi now uses pi-ai 1.10.0. Compared with 1.4.0, the bundled catalog for providers fi can load removes 316 chat entries and adds 406. For example, Anthropic removes both Claude Sonnet 4.5 IDs. OpenAI removes `gpt-4.1-nano`, `gpt-5-chat-latest`, `o1` and others. Live subscription discovery and custom routes can still offer models missing from the bundled catalog. A removed entry loses its inherited defaults. Stale overrides can prevent a model from resolving.

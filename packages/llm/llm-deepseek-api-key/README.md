@@ -5,8 +5,6 @@ kind: "package-reference"
 
 # @deepseek-ai/dsh-llm-deepseek-api-key
 
-English | [中文](README.zh.md)
-
 ## Summary
 
 With `autoDiscover` enabled by default, the active model picker checks the saved API endpoint in the background. Configured rows take precedence. A failed refresh preserves the previous additions.
