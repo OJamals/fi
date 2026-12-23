@@ -9,11 +9,15 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The native provider lets agents inspect and operate approved desktop applications through one `cua` tool. It loads its platform code only after the profile owner enables Computer Use.
+Use the `cua` tool to inspect approved macOS and Windows apps, operate a specific control and check the result. If a window draws text that the accessibility tree omits, fi can read just that region locally. The provider loads its platform code only after the profile owner enables Computer Use.
 
 ## Table of Contents
 
 - [Use this package](#use-this-package)
+  - [Watch activity and manage access](#watch-activity-and-manage-access)
+  - [Find a control and verify an action](#find-a-control-and-verify-an-action)
+  - [Hover, scroll and edit](#hover-scroll-and-edit)
+  - [Read text and capture windows](#read-text-and-capture-windows)
 - [Understand the implementation](#understand-the-implementation)
 - [Further Exploration](#further-exploration)
 - [Model Experience](#model-experience)
@@ -29,7 +33,9 @@ Open **Plugins → Connections → Computer Use** on a trusted Host. Turn it on 
 
 On macOS, grant **Accessibility** to inspect controls and **Screen Recording** to capture windows. Follow the system prompt for the application identified by macOS. The source helper is named **fi Computer Use Dev**. Ad hoc signatures can require fresh permission after a rebuild. Leave system-wide input off unless an application needs it. Each live root session must approve that input separately.
 
-On macOS a blue border marks the window fi is using. When Accessibility reports the title bar buttons, a smaller outline fits around them. A simulated pointer with a **fi** badge follows moves and drags and pulses once per click. It rests near the top left until the first pointer action. The overlay ignores clicks and stays visible between reads. The bundled helper keeps the indicator visible until the turn ends, the target disappears or the connection closes. Switching targets clears the position. Set `native.controlOverlayIdleMs` above zero to hide it after an idle interval. The same window resumes at the last position within the turn. **Reduce motion** skips travel and ring expansion. With Chrome approved, fi can use existing tabs. When the [Chrome connector](../../../apps/desktop/README.md) is available, use its dedicated tool for background work.
+### Watch activity and manage access
+
+On macOS a blue border marks the window fi is using. When Accessibility reports the title bar buttons, a smaller outline fits around them. A simulated pointer with a **fi** badge follows moves and drags and pulses once per click. It rests near the top left until the first pointer action. The overlay ignores clicks and stays visible between reads. The bundled helper keeps the indicator visible until the turn ends, the target disappears or the connection closes. Switching targets clears the position. Set `native.controlOverlayIdleMs` above zero to hide it after an idle interval. The same window resumes at the last position within the turn. **Reduce motion** skips travel and ring expansion.
 
 During a turn, the chat shows the last approved application and action. Choose **Preview window** for a live view of that window. Changing targets, leaving the chat, hiding the page or ending the turn stops the preview. The bundled helpers capture frames on demand with the app’s existing permission. These frames stay out of model requests, tool results and saved attachments. The longest edge defaults to 640 pixels (`native.previewSize`), frames are at least 750 ms apart (`native.previewIntervalMs`) and activity expires after 30 seconds without another operation (`native.previewIdleMs`).
 
@@ -43,7 +49,9 @@ The Web bundle mounts `dsh-computer-use` and the `cua` entry. Set `enabled` and 
 
 With **Full access**, fi can use new apps without asking. It checks the chat’s current mode before each operation and saves no automatic grant. Blocked apps stay blocked. Other modes ask before first use. Use **Forget decision** to remove a saved grant or refusal for future requests. Existing session grants continue. Disable Computer Use to disconnect all active tools in the profile.
 
-Without the connector, for an existing browser tab inspect the running browser and its tab strip. Select the matching control with `invoke` or use the browser’s tab search. Read the page again and verify the site before reporting a result. If several tabs match, ask which one to use. This path uses the browser’s app permissions and works without a Chrome page attachment.
+### Find a control and verify an action
+
+For a background Chrome tab, use the [Chrome connector](../../../apps/desktop/README.md#chrome-connector). When working through native app permissions, inspect the running browser and its tab strip. Select the matching control with `invoke` or use the browser’s tab search. Read the page again and verify the site before reporting a result. If several tabs match, ask which one to use. This path uses the browser’s app permissions and works without a Chrome page attachment.
 
 If you know the app, pass its exact name in `params.selector` to `getApp` and set `observe: "state"` at the top level. Otherwise use `findApps` first. After approval, fi reads the sole visible window on the current desktop. If there are several candidates or none, choose from `windows`. Use `observe: "windows"` to request just the inventory. Denial stops the operation. On macOS, both `[42] AXButton` and `42 AXButton` identify element `42` in the current snapshot. For subsequent changes use `getState` with `params.showDiff: true` and omit `observe`.
 
@@ -52,6 +60,10 @@ With the bundled macOS or Windows helper, add top-level `find: {name: "fi", role
 Pass a window target to `readControl` to read `enabled`, `focused`, `selected` and `expanded` without fetching a tree or field values. Unsupported flags return `null`. Before using a retained control, the helper checks its identity and any recorded containing row. On `STALE_SNAPSHOT`, reacquire the target.
 
 On a single window action such as `hover` or `scroll`, use `expect: {name: "Open", timeoutMs: 1000}` for one exact control or `expect: {property: "selected", equals: true, timeoutMs: 1000}` for the targeted element. Omit `observe` and `find`. fi reads immediately and repeats only the observation every `native.verificationPollMs` (default 50) within 1–5000 ms. Only `verification: "matched"` confirms the condition. Check fresh state after `timeout`, `unknown` or `notDispatched` before deciding whether to act again.
+
+For example, to open an invoice, find the row by its invoice number. If two rows match, inspect the surrounding labels before choosing one. After opening the invoice, check for a heading unique to that invoice. If the check times out, read the window again before clicking. A second click could close a panel that opened late.
+
+### Hover, scroll and edit
 
 To reveal controls on a row, call `hover` with `appHandle`, `windowId`, `snapshotId` and the row’s `elementId`. It uses the same targets and permissions as `mouseMove`. On macOS, fi prefers accessibility actions. Otherwise it sends a move to the selected window without clicking or moving the system pointer. When a safe hover is unavailable, the error identifies the failed Accessibility lookup or missing paired actions and reports whether the window is in front on the current Space. Follow the recovery message and read fresh state before another attempt. A failed hover does not switch Spaces or activate a background window.
 
@@ -67,9 +79,11 @@ Keep submissions and decisions separate. If a step fails or the provider reports
 
 For a single action such as `invoke` with `params.windowId`, add `observe: "changes"` for a fresh tree diff or `observe: "state"` for a full read. The response includes `result` and `observation`. An immediate read can precede an asynchronous update. If the read fails, `observationError` accompanies the action result. Inspect fresh state before deciding whether another action is necessary. Holding and releasing keys or buttons requires separate calls.
 
-Screenshots require a model route with image input and an attachment store. For providers with a screenshot method, `getApp` reports `screenshotAvailable` for the current route, including under `result` when observing the window. Use this value after a route or configuration change. `getCapabilities` lists `screenshot` only when both requirements are met. System permissions are separate. When the current account and model omit image support, the [LLM service](../../llm/llm/README.md) checks a synthetic PNG before allowing screenshots. When fi withholds screenshots, both methods return `screenshotUnavailableReason` to distinguish missing storage, unavailable model information and text-only input. With `observe: "changes"`, a fresh capture returns `unchanged: true` and dimensions when the last delivered screenshot matches the agent, window, geometry, model route and exact PNG bytes. The comparison retains a digest and image dimensions. Omit `observe` to request the image again.
+### Read text and capture windows
 
 For labels missing from the accessibility tree, use `readText` with `appHandle`, `windowId`, `region: { x, y, width, height }` in integer thousandths of the window from its top left, and `maxLines` (1–100). The bundled macOS and Windows helpers require the same window access and capture permissions as screenshots. They recognize the crop locally and send only text, window geometry, line boxes in the same units and confidence (`null` on Windows). Each line is limited to 512 UTF-16 units. Check `truncated` and verify uncertain text before acting. Text-only models can use this operation. Windows requires a supported OCR language. macOS uses fast recognition when Vision supports all preferred languages in that mode. Other languages may be missed. Otherwise, the accurate model can take longer to load than the screenshot timeout allows.
+
+Screenshots require a model route with image input and an attachment store. For providers with a screenshot method, `getApp` reports `screenshotAvailable` for the current route, including under `result` when observing the window. Use this value after a route or configuration change. `getCapabilities` lists `screenshot` only when both requirements are met. System permissions are separate. When the current account and model omit image support, the [LLM service](../../llm/llm/README.md) checks a synthetic PNG before allowing screenshots. When fi withholds screenshots, both methods return `screenshotUnavailableReason` to distinguish missing storage, unavailable model information and text-only input. With `observe: "changes"`, a fresh capture returns `unchanged: true` and dimensions when the last delivered screenshot matches the agent, window, geometry, model route and exact PNG bytes. The comparison retains a digest and image dimensions. Omit `observe` to request the image again.
 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation

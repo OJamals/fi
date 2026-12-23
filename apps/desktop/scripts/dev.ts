@@ -87,9 +87,10 @@ async function launchElectron(): Promise<void> {
   const hostPort = debugPort('DSH_DESKTOP_HOST_INSPECT_PORT', 9230)
   const home = resolve(setting('DSH_HOME') ?? join(DEVELOPMENT_ROOT, 'home'))
   const userData = resolve(setting('DSH_DESKTOP_USER_DATA_DIR') ?? join(DEVELOPMENT_ROOT, 'electron-user-data'))
+  const primaryRuntime = resolve(setting('DSH_DESKTOP_PRIMARY_RUNTIME_DIR') ?? developmentRuntimeDirectory())
   const environment = childEnvironment({
     DSH_HOME: home,
-    DSH_DESKTOP_PRIMARY_RUNTIME_DIR: setting('DSH_DESKTOP_PRIMARY_RUNTIME_DIR') ?? developmentRuntimeDirectory(),
+    DSH_DESKTOP_PRIMARY_RUNTIME_DIR: primaryRuntime,
     DSH_DESKTOP_HOST_INSPECT_PORT: String(hostPort),
     DSH_DESKTOP_OPEN_DEVTOOLS: setting('DSH_DESKTOP_OPEN_DEVTOOLS') ?? '1',
     ELECTRON_ENABLE_LOGGING: process.env.ELECTRON_ENABLE_LOGGING ?? '1',
@@ -98,7 +99,7 @@ async function launchElectron(): Promise<void> {
   console.log(`desktop development: userData=${userData}`)
   console.log(`desktop development: inspectors main=${String(mainPort)}, renderer=${String(rendererPort)}, host=${String(hostPort)}`)
   if (process.platform === 'darwin') {
-    const executable = prepareDevelopmentApp({ electron, appRoot: APP_ROOT, directory: DEVELOPMENT_ROOT, home, userData,
+    const executable = prepareDevelopmentApp({ electron, appRoot: APP_ROOT, directory: DEVELOPMENT_ROOT, home, userData, primaryRuntime,
       mainPort, rendererPort, hostPort, openDevtools: environment.DSH_DESKTOP_OPEN_DEVTOOLS! })
     await run(executable, [], APP_ROOT, environment)
     return

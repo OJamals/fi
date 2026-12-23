@@ -22,7 +22,19 @@ Desktop microphone access is restricted to audio requests from the primary `dsh-
 
 Press F12 (Fn+F12 on media-key keyboards), Command+Option+I on macOS, or Ctrl+Shift+I on Windows to toggle DevTools for the focused application page, including in packaged builds. These native shortcuts use hidden application-menu items. Update overlays and packaged embedded browser guests disable DevTools.
 
+## Native Computer Use
+
+On macOS and Windows, enable [Computer Use](../../packages/computer-use/cua/README.md#use-this-package) to work in apps you approve. The chat shows which app fi is using and its latest action. Choose **Preview window** to watch that window or **Stop preview** to close the view. The preview stays out of the model request and saved attachments.
+
+For a task such as checking a delivery fee, ask fi to select Express once and report the fee shown afterward. fi can check the control state or wait for a new label. If the app draws the fee as an image, fi can [read text from just that region](../../packages/computer-use/cua/README.md#read-text-and-capture-windows) using local text recognition.
+
+On macOS, fi can warn the agent when someone else interacts with a recently used window. If a hover fails, the agent gets details about the control and window so it can choose another route. On Windows, the helper tracks held keys and buttons and attempts to release them at the original window if input is interrupted.
+
+To use approved apps from a local MCP client, see the [standalone Computer Use profile](../../packages/computer-use/cua-mcp/README.md#use-this-package).
+
 ## Chrome connector
+
+Use the bundled fi for Chrome 3.0 extension with this build of Desktop. If you used the 2.x side panel, follow the [upgrade guide](../../docs/upgrade-guide/v1.0.5/chrome-connector/guide.md). Your chats stay in Desktop. The toolbar controls which tabs fi can use.
 
 Choose **Plugins → Computer Use → fi for Chrome → Set up in Chrome**. At `chrome://extensions`, remove the old side panel extension if present, enable **Developer mode**, choose **Load unpacked** and select the bundled `fi-tabs` folder. For a Web download, unzip the archive first. Both copies require the matching Desktop app. After updating the same connector folder, choose **Reload**.
 
@@ -30,17 +42,33 @@ Choose **Plugins → Computer Use → fi for Chrome → Set up in Chrome**. At `
 
 Open **fi for Chrome** from the toolbar or press **Alt+Shift+F** (**Option+Shift+F** on macOS). The popup shows **Connected** when Desktop is available. If it shows **Waiting**, start Desktop and choose **Try again** or wait for automatic reconnection. One Chrome profile connects at a time. Choose **Pause access** in that profile to switch profiles. Pausing releases all tabs and persists until you choose **Resume access**.
 
-On an ordinary HTTP or HTTPS page, choose **Assign this tab**, then ask in Desktop. You can also ask fi to find an open tab by title or site, or to open a new background tab. Search shares matching tab titles and origins with the model. Assignment permits reading visible text and controls, including open shadow roots and same-origin frames. Desktop asks before searching other tabs, assigning, opening, clicking, filling or scrolling unless the chat has **Full access**. Sensitive fields such as passwords require manual entry.
+On an ordinary HTTP or HTTPS page, choose **Assign this tab**, then ask in Desktop. You can also ask fi to find an open tab by title or site, or to open a new background tab. Search shares matching tab titles and origins with the model. Assignment permits reading visible text and controls, including open shadow roots and same-origin frames. Desktop asks before searching other tabs, assigning, opening, clicking, filling or scrolling unless the chat has **Full access**. Page reads omit the text stored in input fields, including read-only fields. Ask about visible labels or confirmation text instead. Enter passwords and other sensitive values yourself.
 
 The blue **fi** group and toolbar badge mark assigned tabs. The popup lists them across windows. **Release** removes a tab from fi and leaves it open. Closing the popup does not interrupt work. Leaving the group, changing sites or disconnecting ends access. Pinned, incognito and personally grouped tabs are excluded. **New fi tab** (Command+Shift+Y on macOS, Ctrl+Shift+Y elsewhere) and **Next fi tab** (Option+Shift+Y on macOS, Alt+Shift+Y elsewhere) are manual shortcuts that change the selection.
 
-The Desktop `chrome` tool targets a tab and document directly, including when Chrome is minimized. Independent tabs can make progress while another loads. Actions on one tab stay ordered. Frozen or discarded tabs, browser-restricted pages, cross-origin frames, site permissions and controls requiring a real user gesture can prevent actions.
+### Work in background tabs
 
-Use `read` with `find` to match a role, label or row context. Use `reuse` to repeat the last unique lookup on that document. Each read returns a fresh snapshot. A read with `since` can omit text or targets that match the previous snapshot. Check `textTruncated` and `targetsTruncated` separately. Continue with `offset` set to `nextOffset`, or scroll the page or a named region and read with `viewport`.
+The Desktop `chrome` tool addresses the assigned tab and document directly. It leaves the selected tab alone, even when Chrome is minimized. Each tab processes actions in order. Reads in different tabs can overlap, so a slow page need not hold up another tab. Frozen or discarded tabs, browser-restricted pages, cross-origin frames, site permissions and controls requiring a real user gesture can prevent actions.
 
-Each action consumes one snapshot. For the next action, use the new snapshot from the returned `observation` or read the tab again. fi checks the target again after scrolling and refuses changed or covered controls. Use `fillForm` to review up to 16 edits together, including option labels and checkboxes. Submit separately. A partial result gives the confirmed prefix and the step that stopped the batch. Inspect the page before any further input.
+Try the [bike rental demo](../../README.md#try-the-bike-rental-demo) with a different tab selected. To follow a link in the assigned tab, ask fi to click the link. The `open` operation creates a new background tab. After a successful tab operation, the same agent can use [Chrome guidance](../../packages/core/agent-tool-presentation/README.md) for follow-ups such as “Click Show stations.”
 
-For an expected result, pass `expect` with text that should appear. Only `matched` confirms new text. A click without an expectation reports whether the observed page changed. A dispatch receipt alone cannot confirm that an operation succeeded. Never repeat input on an uncertain result. Try the [bike rental demo](../../README.md#try-the-bike-rental-demo).
+### Find controls and check results
+
+| Task | How to use the Chrome tool |
+|---|---|
+| Find one control | Use `read` with `find` to narrow by role, label or surrounding row. After a unique match, `reuse: true` runs the lookup again on the same document. |
+| Read a long page | Check `textTruncated` and `targetsTruncated` separately. Continue with `offset` set to `nextOffset`, or scroll the page or a named region and read with `viewport: true`. |
+| Check what changed | Pass the last snapshot as `since`. The reply can omit unchanged text or controls. Use the fresh snapshot even when nothing changed. |
+| Fill a draft | Use `fillForm` to review up to 16 edits together. Supply text, option labels or checkbox states. Submit separately. |
+| Verify an action | Use `expect` for new visible text, or `observe: "state"` for a fresh view. With `expect`, the default wait is 1.5 seconds. Set `timeoutMs` between 50 and 5000 to change it. |
+
+Each action consumes one snapshot. Use the next snapshot from `observation` or read the tab again. After scrolling, fi checks the document, row, control and click location again. If the control moved, changed or became covered, inspect the page before choosing a new target.
+
+Without `expect`, a click can report `changed` or `unchanged` for the observed page. Either result can leave the intended outcome uncertain. With `expect`, only `matched` confirms that the requested text appeared. `already_present` means the text was there before the action. After `timeout` or `unknown`, read the page before deciding what to do next. A click can reach the page even when verification fails.
+
+If a form edit stops, `completed` counts the consecutive edits confirmed from the start and `stoppedAt` gives the step where fi stopped, counting from one. Earlier changes can remain on the page. Inspect the form and correct only the fields that still need work.
+
+### Connection and logging
 
 Desktop registers a per-user native messaging host for the bundled extension ID. On macOS the reader lives under fi’s Application Support directory, including for development builds under Documents. The reader returns the current loopback port and a per-launch secret. Both peers authenticate before exchanging commands. Commands and page observations use the normal tool log. The connector has no chat, model or general Desktop RPC interface.
 
@@ -496,7 +524,7 @@ The downloaded bytes are inert, and the installation call is recorded rather tha
 
 ## Low-level development overrides
 
-An unpackaged Electron process uses `.desktop-build/development/project` under its application directory as its development project. `DSH_DESKTOP_PNPM_ENTRY` and `FI_DESKTOP_DSH_DIR` are optional overrides with application-path defaults. `FI_DESKTOP_PRIMARY_RUNTIME_DIR` is required for every unpackaged launch: the development launchers (`dev:desktop`, `start:desktop`, and the workspace-update qualification runner) set it to the primary-runtime directory of the target they prepared, and a launch without it fails with the fatal startup dialog. The launcher must set it because the shell cannot derive that directory from `process.arch`: the build target fixes Windows to x64 while the host may be arm64. Packaged applications ignore these variables, resolve signed resources from `process.resourcesPath`, and use the managed Desktop profile.
+An unpackaged Electron process uses `.desktop-build/development/project` under its application directory as its development project. `DSH_DESKTOP_PNPM_ENTRY` and `FI_DESKTOP_DSH_DIR` are optional overrides with application-path defaults. `FI_DESKTOP_PRIMARY_RUNTIME_DIR` is required for every unpackaged launch: the development launchers (`dev:desktop`, `start:desktop`, and the workspace-update qualification runner) set it to the primary-runtime directory of the target they prepared, and a launch without it fails with the fatal startup dialog. On macOS, the generated development app saves this path for later launches from Finder. The launcher must set it because the shell cannot derive that directory from `process.arch`: the build target fixes Windows to x64 while the host may be arm64. Packaged applications ignore these variables, resolve signed resources from `process.resourcesPath`, and use the managed Desktop profile.
 
 ## Known limitations
 

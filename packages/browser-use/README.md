@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Browser-use providers let models inspect and operate web pages. This group owns exclusive provider registration. Experimental providers supply browser tools and manage each Session's browser resources.
+To work in an existing Chrome tab while another tab stays selected, use the [Desktop Chrome connector](../../apps/desktop/README.md#chrome-connector). Desktop registers the `chrome` tool when the extension connects. For deployments that manage their own browser sessions, this group lets one provider supply browser tools at a time.
 
 ## Table of Contents
 
@@ -31,6 +31,7 @@ Choose one provider and mount the shared registration service.
 <a id="related-documentation"></a>
 ## Related documentation
 
+- [Background tabs and form edits](../../apps/desktop/README.md#find-controls-and-check-results) — find controls, verify outcomes and recover from partial edits.
 - [Browser use](../../docs/subsystems/browser-use.md) — capability ownership and provider choices.
 - [Experimental packages](../experimental/README.md) — Playwright MCP, Chrome DevTools MCP, and Stagehand providers.
 

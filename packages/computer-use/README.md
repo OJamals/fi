@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Computer-use providers let models observe and operate a desktop. This group owns exclusive provider registration. Each provider owns its operations, tools, and platform requirements; the experimental Cua Driver providers live in the experimental group.
+Use [native Computer Use](cua/README.md) to operate approved macOS or Windows apps from fi. A local MCP client can use the same native operations through the [standalone profile](cua-mcp/README.md). For [background Chrome tabs](../../apps/desktop/README.md#chrome-connector), you can leave native Computer Use off.
 
 ## Table of Contents
 
@@ -22,7 +22,7 @@ Computer-use providers let models observe and operate a desktop. This group owns
 <a id="packages"></a>
 ## Packages
 
-Choose one provider and mount the shared registration service.
+Mount the shared registration service with one provider. Each provider defines its own operations and platform requirements.
 
 | Package | Role | ctx key |
 |---|---|---|
