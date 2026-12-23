@@ -52,6 +52,8 @@ The [CLI behavior reference](reference/README.md) owns exact layer precedence, f
 
 ## Optional overlays
 
+The Web and Desktop profiles include [Automatic project memory](../../docs/agent-presets.md). Cross-chat search runs locally without an MCP server or a separate embedding API key. Headless profiles use their own tool configuration.
+
 `config/examples/` ships opt-in overlays for GitHub review webhooks, memory MCP servers, and runtime Cordis tools. They are never part of a default profile; the [user guides](../../docs/user/guide/index.md) and [developer practice guides](../../docs/user/develop/practice/index.md) own setup and safety instructions.
 
 ## Development

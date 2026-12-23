@@ -556,6 +556,13 @@ initializeDefault(resolveDirectory: () => Promise<string>): Promise<Workspace | 
 get(id: WorkspaceId): Workspace | undefined
 
 /**
+ * Read the live or last indexed header without opening a log. Membership and archive status are separate.
+ * @param id - Session identity to look up.
+ * @returns Immutable metadata, or undefined if the session is neither live nor indexed.
+ */
+indexedSessionHeader(id: SessionId): SessionHeader | undefined
+
+/**
  * Synchronous workspace projection in durable registry order. Every
  * entity's `sessionIds` getter is already filtered by the startup/live
  * canonical-cwd header index; this method performs no persistence reads.
@@ -649,7 +656,7 @@ unpinSession(sessionId: SessionId): Promise<void>
 async resolveByPath(path: string): Promise<Workspace | undefined>
 ```
 
-Types: [SessionId](core.md)
+Types: [SessionHeader](persistence.md) · [SessionId](core.md)
 
 Source: [`packages/workspace/workspace/src/index.ts`](../../packages/workspace/workspace/src/index.ts)
 

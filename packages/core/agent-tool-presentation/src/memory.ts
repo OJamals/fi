@@ -1,9 +1,14 @@
-/** Workspace-scoped recall from committed human requests and completed tool outcomes. */
+/** Project preferences and read-only tool evidence from completed direct requests. */
+import type { StaticModel } from 'mini-semantic-search'
+import type { ProjectExchange, conversationProjection } from './conversations.ts'
+import { semanticRecall, type SemanticLimits } from './semantic.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import type { SessionEvent, SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-query'
+import type {} from '@deepseek-ai/dsh-session-projection-cache'
 import type {} from '@deepseek-ai/dsh-workspace'
+import { learnable, projectPreferences, reset, type Fact } from './preferences.ts'
 import { avoidsTools, question } from './selection.ts'
 
 /** Limits supplied by the preset. */
@@ -11,112 +16,119 @@ export interface MemoryLimits {
   sessions: number
   events: number
   tools: number
+  workspacePreferences: boolean
+  semantic?: SemanticLimits & { model: StaticModel; projection: ReturnType<typeof conversationProjection> }
 }
 
 interface Episode {
   time: number
-  local: boolean
-  reset: boolean
+  seq: number
   terms: Set<string>
   outcomes: Map<string, boolean>
-  preferences: Map<string, string>
 }
 
-const stop = new Set('this that with about from please could would should what which when where have want help make show give your using into need'.split(' '))
+interface History {
+  local: boolean
+  facts: Fact[]
+  episodes: Episode[]
+  conversations?: ProjectExchange[]
+}
+
+const stop = new Set('this that with about from please could would should what which when where have want help make show give your using into need review explain inspect check find'.split(' '))
 
 function terms(text: string): Set<string> {
   return new Set((text.toLowerCase().match(/[\p{L}\p{N}_-]{4,}/gu) ?? []).filter(word => !stop.has(word)))
 }
 
-// Only closed choices can cross chats. Never copy a sentence, filename, command or tool output.
-const reset = /^(?:please )?(?:forget|clear|reset) (?:my |the )?(?:project |workspace )?(?:memory|preferences)[.!]?$/iu
-const learnable = new Set(['read', 'grep', 'glob', 'read_image', 'cordis_inspect_list', 'cordis_inspect_query', 'job_list', 'job_output'])
-
-const preference = new RegExp([
-  /^(?:please )?(?:remember (?:that )?)?/.source,
-  /(i prefer|we (?:use|prefer)|(?:always |only )use|switch to|keep (?:your )?(?:answers|replies)|stop using|never use)\s+/.source,
-  /(pnpm|npm|yarn|bun|vitest|jest|pytest|concise|brief|short|brevity|minimalism(?: and efficiency)?|detailed|verbose)/.source,
-  /(?: (?:answers|replies|here|in this (?:repo|project)|for (?:this (?:repo|project)|tests)))?$/.source,
-].join(''), 'u')
-
-function preferences(text: string): Map<string, string> {
-  const choices = new Map<string, string>()
-  for (const clause of text.toLowerCase().split(/[.!,;\n]/u)) {
-    const match = preference.exec(clause.trim())
-    const choice = match?.[2]
-    if (!choice) continue
-    const forget = match[1] === 'stop using' || match[1] === 'never use'
-    if (['pnpm', 'npm', 'yarn', 'bun'].includes(choice)) choices.set('package manager', forget ? '' : choice)
-    else if (['vitest', 'jest', 'pytest'].includes(choice)) choices.set('tests', forget ? '' : choice)
-    else choices.set('answers', forget ? '' : ['verbose', 'detailed'].includes(choice) ? 'detailed' : 'concise')
-  }
-  return choices
-}
-
-function episodes(events: readonly SessionEvent[], local: boolean): Episode[] {
-  const result: Episode[] = []
-  let current: Episode | undefined
-  for (const event of events) {
-    if (event.type === 'turn/start') current = undefined
+/** Extract discussion topics only from direct requests with learnable outcomes.
+ * @param events - one immutable session observation.
+ * @param local - whether the current chat already contains these preferences.
+ * @param limits - event and tool budgets.
+ * @param saved - completed choices from a live or checkpointed projection.
+ * @param conversations - completed exchanges from the host index, when available.
+ * @returns Preferences and recent outcomes without retaining any events.
+ */
+export function summarize(
+  events: readonly SessionEvent[], local: boolean, limits: MemoryLimits, saved?: Fact[], conversations?: ProjectExchange[],
+): History {
+  const tail = events.length > limits.events ? events.slice(-limits.events) : events
+  const facts = saved ?? tail.reduce(projectPreferences.apply, projectPreferences.init()).saved
+  const index = limits.semantic?.projection
+  const excerpts = index && !local ? conversations ?? index.fromHistory(events, limits.events) : undefined
+  const episodes: Episode[] = []
+  const result = { local, facts, episodes, ...excerpts && { conversations: excerpts } }
+  if (!limits.tools || !facts.some(item => item.key === 'tools')) return result
+  let request: Extract<SessionEvent, { type: 'user/message' }> | undefined
+  let outcomes = new Map<string, boolean>()
+  for (const event of tail) {
+    if (event.type === 'turn/start') request = undefined
     if (event.type === 'user/message' && event.data.source.kind === 'user') {
-      const text = question(event.data.content.map(block => block.type === 'text' ? block.text : '').join(' '))
-      current = {
-        time: event.time, local, reset: reset.test(text), terms: terms(text), outcomes: new Map(), preferences: preferences(text),
-      }
+      request = event
+      outcomes = new Map()
     }
-    if (!current) continue
+    if (!request) continue
     if (event.type === 'tool/ptc-dispatch' && learnable.has(event.data.name)) {
-      current.outcomes.set(event.data.name, !event.data.isError)
+      outcomes.set(event.data.name, !event.data.isError)
     }
     if (event.type === 'turn/end') {
-      if (event.data.reason.kind === 'completed') result.push(current)
-      current = undefined
+      if (event.data.reason.kind === 'completed' && outcomes.size) {
+        const text = question(request.data.content.map(block => block.type === 'text' ? block.text : '').join(' '))
+        episodes.push({ time: request.time, seq: request.seq, terms: terms(text), outcomes })
+      }
+      request = undefined
     }
   }
-  return result.reverse()
+  episodes.reverse()
+  return result
 }
 
-/** Fuse topic overlap and recency. One vote per binding per completed task prevents retries inflating support.
- * @param history - bounded event tails with the current session first.
+const explicit = {
+  'package manager': /\b(?:npm|pnpm|yarn|bun)\b/iu,
+  tests: /\b(?:vitest|jest|pytest)\b/iu,
+  answers: /\b(?:concise|brief|short|brevity|minimalism|detailed|verbose|details?|long|length)\b/iu,
+}
+
+/** Fuse topic overlap and recency with one vote per binding per completed task.
+ * @param history - completed choices and bounded outcomes from eligible chats.
  * @param request - current human question.
  * @param names - permitted SDK names.
  * @param selected - bindings already selected from the current task.
  * @param limits - limit on additional tools.
  * @param manager - package manager indicated by the current checkout, if unambiguous.
- * @returns Structured preferences and useful binding names, never raw history.
+ * @returns Structured hints, useful binding names and an optional bounded conversation section.
  */
 export function reflect(
-  history: readonly (readonly SessionEvent[])[], request: string, names: readonly string[], selected: ReadonlySet<string>,
+  history: readonly History[], request: string, names: readonly string[], selected: ReadonlySet<string>,
   limits: MemoryLimits, manager?: string,
-): { hints: string[]; tools: string[] } {
+): { hints: string[]; tools: string[]; context?: string } {
   if (reset.test(request)) return { hints: [], tools: [] }
-  const recent = history
-    .flatMap((events, index) => episodes(events.length > limits.events ? events.slice(-limits.events) : events, index === 0))
-    .sort((a, b) => b.time - a.time)
-  const stopAt = recent.findIndex(episode => episode.reset)
-  if (stopAt !== -1) recent.length = stopAt
-  const choices = preferences(request)
+  const facts = history.flatMap(chat => chat.facts.map(item => ({ item, chat })))
+    .sort((a, b) => b.item.time - a.item.time)
+  const cleared = facts.find(entry => entry.item.key === 'reset')
+  const retained = (chat: History, item: { time: number; seq: number }) => !cleared || (chat === cleared.chat
+    ? item.seq > cleared.item.seq : item.time > cleared.item.time)
+  const choices = new Set<string>()
   const hints: string[] = []
   const coding = selected.has('bash') || selected.has('pwsh')
-  if (coding && manager && !choices.has('package manager') && !/\b(?:npm|pnpm|yarn|bun)\b/iu.test(request)) {
-    hints.push('lockfile for ' + manager)
+  if (coding && manager && !explicit['package manager'].test(request)) hints.push('lockfile for ' + manager)
+  for (const { item, chat } of facts) {
+    const { key } = item
+    if (key === 'reset' || key === 'tools' || choices.has(key) || !retained(chat, item)) continue
+    choices.add(key)
+    if (chat.local || !item.value || (key !== 'answers' && !coding) || explicit[key].test(request)) continue
+    if (key === 'package manager' && manager) continue
+    hints.push(key + ' = ' + item.value)
   }
-  for (const episode of recent) {
-    for (const [key, value] of episode.preferences) {
-      if (choices.has(key)) continue
-      choices.set(key, value)
-      if (episode.local || !value || (key !== 'answers' && !coding)) continue
-      if (key === 'package manager' && (manager || /\b(?:npm|pnpm|yarn|bun)\b/iu.test(request))) continue
-      if (key === 'tests' && /\b(?:vitest|jest|pytest)\b/iu.test(request)) continue
-      if (key === 'answers' && /\b(?:concise|brief|short|brevity|minimalism|detailed|verbose|detail|long|length)\b/iu.test(request)) continue
-      hints.push(key + ' = ' + value)
-    }
-  }
-  if (!limits.tools || avoidsTools(request) || !request) return { hints, tools: [] }
+  const { semantic } = limits
+  const context = semantic && semanticRecall(semantic.model, request,
+    history.flatMap(chat => chat.conversations?.filter(item => retained(chat, item)) ?? []), semantic)
+  const common = { hints, ...context && { context } }
+  if (!limits.tools || !request || avoidsTools(request) || !history.some(chat => chat.episodes.length)) return { ...common, tools: [] }
   const query = [...terms(request)]
-  const related = recent.filter(episode => episode.outcomes.size).map(episode => ({
-    episode, overlap: query.filter(word => episode.terms.has(word)).length, relevance: 0,
-  })).filter(item => item.overlap > 0)
+  const related = history.flatMap(chat => chat.episodes.filter(item => retained(chat, item)))
+    .sort((a, b) => b.time - a.time)
+    .map(episode => ({ episode, overlap: query.filter(word => episode.terms.has(word)).length, relevance: 0 }))
+    .filter(item => item.overlap > 0)
   for (const [rank, item] of [...related].sort((a, b) => b.overlap - a.overlap).entries()) item.relevance = 1 / (1 + rank)
   const scores = new Map<string, number>()
   const failed = new Set<string>()
@@ -131,39 +143,109 @@ export function reflect(
       scores.set(name, (scores.get(name) ?? 0) + weight)
     }
   }
-  return { hints, tools: [...scores].sort((a, b) => b[1] - a[1]).slice(0, limits.tools).map(([name]) => name) }
+  return { ...common, tools: [...scores].sort((a, b) => b[1] - a[1]).slice(0, limits.tools).map(([name]) => name) }
 }
 
-/** Read bounded history exclusively from the current registered workspace. Recheck membership after I/O.
+function ordinary(header: SessionHeader): boolean {
+  return !header.origin && !header.isSeeded && !header.parentSession && !header.delegationDepth
+}
+
+/** Read project preferences from the host cache and limit log reads to recent evidence.
  * @param ctx - preset scope.
  * @param agent - current chat.
- * @param limits - number of neighboring chats and events to consider.
+ * @param limits - history and outcome budgets.
  * @param signal - request cancellation.
- * @returns Event tails for local learning.
+ * @param markers - concurrent code project check that gates tool evidence before any log reads.
+ * @returns Eligible history, rechecked against current membership after I/O.
  */
-export async function workspaceHistory(ctx: Context, agent: Agent, limits: MemoryLimits, signal?: AbortSignal): Promise<SessionEvent[][]> {
+export async function workspaceHistory(
+  ctx: Context, agent: Agent, limits: MemoryLimits, signal?: AbortSignal, markers?: Promise<{ found: boolean }>,
+): Promise<History[]> {
   const registry = ctx.get('workspaceRegistry')
   const query = ctx.get('sessionQuery')
-  const { cwd, origin } = agent.session.header
-  if (!limits.sessions || !registry || !query || !cwd || origin || agent.session.header.isSeeded) return []
-  const workspace = registry.list().find(item => item.path === cwd && item.sessionIds.includes(agent.id))
+  const { header } = agent.session
+  if (!limits.sessions || !registry || !query || !header.cwd || !ordinary(header)) return []
+  const resolve = async (path: string) => {
+    try {
+      return await registry.resolveByPath(path)
+    } catch (error) {
+      signal?.throwIfAborted()
+      ctx.logger.debug('Workspace directory unavailable: %s', String(error))
+      return undefined
+    }
+  }
+  const workspace = registry.list().find(item => item.path === header.cwd) ?? await resolve(header.cwd)
   if (!workspace) return []
-  const eligible = () => workspace.sessionIds.filter(id => id !== agent.id && !registry.deletedSessionIds?.has(id)
-    && !registry.archivedSessionIds.includes(id))
-  const ids = [agent.id, ...eligible().slice(0, limits.sessions)]
-  const tails = await Promise.all(ids.map(async (id) => {
+  const members = (ids: readonly SessionId[]) => {
+    const archived = new Set(registry.archivedSessionIds)
+    return new Set(ids.filter(id => !archived.has(id) && !registry.deletedSessionIds?.has(id)))
+  }
+  const ids = members(workspace.sessionIds)
+  if (!ids.delete(agent.id)) return []
+  const candidates = new Map<SessionId, SessionHeader>()
+  const unresolved = new Set<string>()
+  for (const id of [agent.id, ...ids]) {
+    const meta = registry.indexedSessionHeader(id)
+    if (!meta?.cwd || !ordinary(meta)) continue
+    candidates.set(id, meta)
+    if (meta.cwd !== workspace.path && meta.cwd !== header.cwd) unresolved.add(meta.cwd)
+  }
+  // The workspace list preserves missing directories. A moved alias must still identify this project.
+  if (unresolved.size) {
+    await Promise.all([...unresolved].map(async (path) => {
+      if (await resolve(path) === workspace) unresolved.delete(path)
+    }))
+  }
+  const history = new Map<SessionId, History>()
+  const cache = limits.workspacePreferences ? ctx.get('sessionProjectionCache') : undefined
+  const sessions = limits.workspacePreferences ? ctx.get('sessions') : undefined
+  const read = async (
+    id: SessionId, meta: SessionHeader, local: boolean, effective: MemoryLimits, saved?: Fact[], conversations?: ProjectExchange[],
+  ): Promise<void> => {
     try {
       using source = await query.observeSession(id, { projectionMode: 'none', ...signal && { signal } })
-      if (source.header.origin || source.header.cwd !== cwd || source.header.isSeeded) return []
-      return source.events.slice(-limits.events)
+      if (!ordinary(source.header) || source.header.cwd !== meta.cwd || source.header.createdAt !== meta.createdAt) {
+        history.delete(id)
+        return
+      }
+      history.set(id, summarize(source.events, local, effective, saved, conversations))
     } catch (error) {
       signal?.throwIfAborted()
       ctx.logger.debug('Skipped unreadable workspace history: %s', String(error))
-      return []
     }
-  }))
+  }
+  const pending: { local: boolean; toolsOnly: boolean; load: (effective: MemoryLimits) => Promise<void> }[] = []
+  for (const [id, meta] of candidates) {
+    if (meta.cwd && unresolved.has(meta.cwd)) continue
+    const local = id === agent.id
+    const live = sessions?.get(id)
+    const saved = (live ? ctx.sessionProjections.stateOf(live, 'projectPreferences') : cache?.cachedState(meta, projectPreferences))?.saved
+    const projection = !local && limits.semantic?.projection
+    const conversations = projection
+      ? (live ? ctx.sessionProjections.stateOf(live, projection.key) : cache?.cachedState(meta, projection))?.saved
+      : undefined
+    if (saved) history.set(id, { local, facts: saved, episodes: [], ...conversations && { conversations } })
+    const toolsOnly = saved !== undefined && (!projection || conversations !== undefined)
+    if (toolsOnly && (!limits.tools || !saved.some(item => item.key === 'tools'))) continue
+    pending.push({ local, toolsOnly, load: effective => read(id, meta, local, effective, saved, conversations) })
+  }
+  const effective = markers && !(await markers).found ? { ...limits, tools: 0 } : limits
   signal?.throwIfAborted()
-  if (registry.get(workspace.id) !== workspace || !workspace.sessionIds.includes(agent.id)) return []
-  const allowed = new Set(eligible())
-  return tails.filter((_, index) => index === 0 || (ids[index] !== undefined && allowed.has(ids[index])))
+  const reads: Promise<void>[] = []
+  let budget = limits.sessions
+  for (const { local, toolsOnly, load } of pending) {
+    if (toolsOnly && !effective.tools) continue
+    if (!local && !budget) break
+    if (!local) budget--
+    reads.push(load(effective))
+  }
+  await Promise.all(reads)
+  signal?.throwIfAborted()
+  if (registry.get(workspace.id) !== workspace) return []
+  const allowed = members(workspace.sessionIds)
+  if (!allowed.has(agent.id)) return []
+  return [...candidates.keys()].flatMap((id) => {
+    const entry = history.get(id)
+    return entry && allowed.has(id) ? [entry] : []
+  })
 }

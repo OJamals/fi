@@ -215,6 +215,131 @@ beforeAll(async () => {
 }, 120_000)
 
 describe('shipped Automatic Cordis', () => {
+  it('shares completed preferences beyond the recent chat window after restart without loading unrelated transcripts', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'fi-project-preferences-'))
+    const folder = join(home, 'writing')
+    const alias = join(home, 'alias')
+    let app = await bootWeb(home, [], [], undefined, true)
+    try {
+      await mkdir(folder)
+      await symlink(folder, alias, 'junction')
+      const project = await app.workspaceRegistry.create(folder)
+      const open = async (cwd = project.path) => {
+        const handle = await app.agents.create({
+          sessionId: SessionId(randomUUID()), meta: { cwd, agentPreset: 'ptc' },
+          setup: agentCtx => app.agentPresets.mount(agentCtx).then(() => undefined),
+        })
+        const current = app.workspaceRegistry.get(project.id)
+        if (!current) throw new Error('Missing writing project')
+        await current.attachSession(handle.agent.id)
+        return handle
+      }
+      const message = (agent: Agent, turn: number, text: string) => {
+        agent.session.append('turn/start', { turn })
+        agent.session.append('user/message', createUserMessage({
+          source: { kind: 'user' }, content: [{ type: 'text', text }],
+        }), { surfaceOp: 'append' })
+        agent.session.append('turn/end', { turn, reason: { kind: 'completed' } })
+      }
+      const hints = async (agent: Agent) => {
+        const assembly = await app.systemPrompt.assemble(assembleContextFor(agent))
+        return assembly.sections.find(section => section.name === 'project:observations')?.text
+      }
+      const excerpts = async (agent: Agent) => {
+        const assembly = await app.systemPrompt.assemble(assembleContextFor(agent))
+        return assembly.sections.find(section => section.name === 'project:conversations')?.text
+      }
+      const design = 'What color is the landing page?'
+      const first = await open(alias)
+      message(first.agent, 1, 'I prefer concise answers. Always use Vitest.')
+      message(first.agent, 2, 'We decided that the homepage background is indigo.')
+      message(first.agent, 3, 'The launch checklist API key is never-copy-this.')
+      message(first.agent, 4, 'The standard warranty covers repairs for two years.')
+      const id = first.agent.id
+      const next = await open()
+      message(next.agent, 1, 'Draft the introduction.')
+      expect(await hints(next.agent)).toContain('answers = concise')
+      expect(app.sessionProjections.snapshot(first.agent.session).values).not.toHaveProperty('projectPreferences')
+      expect(app.sessionProjections.snapshot(first.agent.session).values).not.toHaveProperty('projectConversations')
+      expect(await excerpts(next.agent)).toBeUndefined()
+      message(next.agent, 2, design)
+      expect(await excerpts(next.agent)).toContain('indigo')
+      await first.dispose()
+      await next.dispose()
+      for (let i = 0; i < 5; i++) {
+        const extra = await open()
+        message(extra.agent, 1, 'Write a paragraph.')
+        await app.sessionProjectionCache.write(extra.agent.session)
+        await extra.dispose()
+      }
+      await app.fiber.dispose()
+      app = await bootWeb(home, [], [], undefined, true)
+      const reader = await open()
+      message(reader.agent, 1, design)
+      const observations = vi.spyOn(app.sessionQuery, 'observeSession')
+      try {
+        expect(await hints(reader.agent)).toContain('answers = concise')
+        const recalled = await excerpts(reader.agent)
+        expect(recalled).toContain('indigo')
+        expect(recalled).not.toContain('never-copy-this')
+        expect(Buffer.byteLength(recalled ?? '') + 2).toBeLessThanOrEqual(768)
+        expect(observations).not.toHaveBeenCalled()
+      } finally {
+        observations.mockRestore()
+      }
+      message(reader.agent, 2, 'How long is the product guarantee?')
+      expect(await excerpts(reader.agent)).toContain('repairs for two years')
+      await app.workspaceRegistry.archiveSession(id)
+      message(reader.agent, 3, 'How long is the product guarantee?')
+      expect(await excerpts(reader.agent)).toBeUndefined()
+      message(reader.agent, 4, design)
+      expect(await hints(reader.agent)).toBeUndefined()
+      expect(await excerpts(reader.agent)).toBeUndefined()
+      await app.workspaceRegistry.unarchiveSession(id)
+      message(reader.agent, 5, 'Run tests.')
+      expect(await hints(reader.agent)).toContain('tests = vitest')
+      const correction = await open()
+      message(correction.agent, 1, 'Switch to Jest.')
+      message(reader.agent, 6, 'Run tests.')
+      expect(await hints(reader.agent)).toContain('tests = jest')
+      message(correction.agent, 2, 'We decided that the homepage background is orange.')
+      message(reader.agent, 7, design)
+      expect(await excerpts(reader.agent)).toContain('orange')
+      expect(await excerpts(reader.agent)).not.toContain('indigo')
+      message(correction.agent, 3, 'Forget project memory')
+      message(reader.agent, 8, design)
+      expect(await excerpts(reader.agent)).toBeUndefined()
+      message(reader.agent, 9, 'Run tests.')
+      expect(await hints(reader.agent)).toBeUndefined()
+      await correction.dispose()
+      await reader.dispose()
+
+      const fallback = await open()
+      message(fallback.agent, 1, 'I prefer detailed answers.')
+      message(fallback.agent, 2, 'We decided that the homepage background is green.')
+      const fallbackId = fallback.agent.id
+      await app.sessionProjectionCache.write(fallback.agent.session)
+      await fallback.dispose()
+      await app.fiber.dispose()
+      await rm(join(home, 'storages', 'session_projcache', 'sessions', fallbackId + '.json'))
+      app = await bootWeb(home, [], [], undefined, true)
+      const afterRestart = await open()
+      message(afterRestart.agent, 1, design)
+      const fallbackReads = vi.spyOn(app.sessionQuery, 'observeSession')
+      try {
+        expect(await hints(afterRestart.agent)).toContain('answers = detailed')
+        expect(await excerpts(afterRestart.agent)).toContain('green')
+        expect(fallbackReads).toHaveBeenCalledWith(fallbackId, { projectionMode: 'none' })
+      } finally {
+        fallbackReads.mockRestore()
+        await afterRestart.dispose()
+      }
+    } finally {
+      await app.fiber.dispose()
+      await rm(home, { recursive: true, force: true })
+    }
+  }, 30_000)
+
   it('shares one revision across saved IDs and learns only from active chats in the same project', async () => {
     const home = await mkdtemp(join(tmpdir(), 'fi-automatic-'))
     const app = await bootWeb(home, [], [], undefined, true)
@@ -272,6 +397,48 @@ describe('shipped Automatic Cordis', () => {
       expect(await recall(project)).toContain('lockfile for yarn')
       await app.workspaceRegistry.deleteSession(id)
       expect(await recall(project, 'Fix tests with npm')).toBeUndefined()
+
+      const evidence = await chat(project, 'Inspect renderer')
+      const log = evidence.agent.session
+      log.append('turn/start', { turn: 2 })
+      log.append('user/message', createUserMessage({
+        source: { kind: 'user' }, content: [{ type: 'text', text: 'Inspect renderer' }],
+      }), { surfaceOp: 'append' })
+      const call = {
+        name: 'read_image', arguments: {},
+        rootCallId: ToolCallId('root'), parentCallId: ToolCallId('root'), subCallId: ToolCallId('nested'),
+      }
+      log.append('tool/ptc-dispatch-start', call)
+      log.append('tool/ptc-dispatch', { ...call, isError: false, content: [] })
+      log.append('turn/end', { turn: 2, reason: { kind: 'completed' } })
+      const target = await chat(project, 'Review renderer')
+      const sdk = async () => (await app.systemPrompt.assemble(assembleContextFor(target.agent)))
+        .sections.find(section => section.name === 'tools:sdk')?.text
+      expect(await sdk()).toContain('  read_image: {')
+      const again = (turn: number) => {
+        const session = target.agent.session
+        session.append('turn/start', { turn })
+        session.append('user/message', createUserMessage({
+          source: { kind: 'user' }, content: [{ type: 'text', text: 'Review renderer' }],
+        }), { surfaceOp: 'append' })
+        session.append('turn/end', { turn, reason: { kind: 'completed' } })
+        return sdk()
+      }
+      log.append('turn/start', { turn: 3 })
+      log.append('user/message', createUserMessage({
+        source: { kind: 'user' }, content: [{ type: 'text', text: 'We decided that the homepage background is indigo.' }],
+      }), { surfaceOp: 'append' })
+      log.append('turn/end', { turn: 3, reason: { kind: 'completed' } })
+      const isolated = await chat(other, 'What color is the landing page?')
+      const separate = await app.systemPrompt.assemble(assembleContextFor(isolated.agent))
+      expect(separate.sections.find(section => section.name === 'project:conversations')).toBeUndefined()
+      await isolated.dispose()
+      const sourceId = evidence.agent.id
+      await evidence.dispose()
+      expect(await again(2)).toContain('  read_image: {')
+      await app.workspaceRegistry.archiveSession(sourceId)
+      expect(await again(3)).not.toContain('  read_image: {')
+      await target.dispose()
     } finally {
       await app.fiber.dispose()
       await rm(home, { recursive: true, force: true })

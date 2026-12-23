@@ -23,6 +23,9 @@ import z from '@deepseek-ai/schemastery'
 import type { ToolPresentationMode } from '@deepseek-ai/dsh-tools'
 // Type-only: brings the `ctx.tools` Context merge into this program.
 import type {} from '@deepseek-ai/dsh-tools'
+import { StaticModel } from 'mini-semantic-search'
+import { conversationProjection } from './conversations.ts'
+import { loadRelations } from './relations.ts'
 import { installAdaptiveSdk } from './adaptive.ts'
 
 /** Cordis plugin name. */
@@ -49,7 +52,17 @@ export interface Config {
   adaptive?: boolean
   /** Recent human requests used for SDK selection, including the current input. */
   requestWindow?: number
-  /** Other chats to consider in the same project. Zero disables cross-chat recall. */
+  /** Share checkpointed preferences across registered project chats, including folders without code markers. */
+  workspacePreferences?: boolean
+  /** Maximum UTF-8 bytes of project conversation excerpts and framing. Zero disables semantic recall. */
+  semanticMemoryBytes?: number
+  /** Maximum number of prior exchanges to include in a prompt. */
+  semanticMemoryItems?: number
+  /** Maximum exchanges to check for independent word associations when sentence retrieval returns nothing. */
+  semanticMemoryCandidates?: number
+  /** Minimum similarity including the exact term bonus, unless more than half of the query terms match. */
+  semanticMemoryThreshold?: number
+  /** Other session logs to inspect for recent evidence. Zero disables all history recall. */
   memorySessions?: number
   /** Maximum recent events examined per chat. */
   memoryEvents?: number
@@ -59,6 +72,9 @@ export interface Config {
   projectMarkers?: string[]
 }
 
+const DEFAULT_SEMANTIC_CANDIDATES = 24
+const DEFAULT_SEMANTIC_ITEMS = 2
+const DEFAULT_SEMANTIC_THRESHOLD = 0.4
 const DEFAULT_REQUEST_WINDOW = 2
 const DEFAULT_MEMORY_EVENTS = 256
 const DEFAULT_LEARNED_TOOLS = 2
@@ -68,6 +84,11 @@ export const Config: z<Config> = z.object({
   mode: z.union(['native', 'ptc', 'both'] as const).required(),
   adaptive: z.boolean(),
   requestWindow: z.natural().min(1).default(DEFAULT_REQUEST_WINDOW),
+  workspacePreferences: z.boolean().default(false),
+  semanticMemoryBytes: z.natural().max(4096).default(0),
+  semanticMemoryItems: z.natural().min(1).max(6).default(DEFAULT_SEMANTIC_ITEMS),
+  semanticMemoryCandidates: z.natural().min(1).max(128).default(DEFAULT_SEMANTIC_CANDIDATES),
+  semanticMemoryThreshold: z.number().min(0.05).max(1).default(DEFAULT_SEMANTIC_THRESHOLD),
   memorySessions: z.natural().max(32).default(0),
   memoryEvents: z.natural().min(1).max(2048).default(DEFAULT_MEMORY_EVENTS),
   learnedTools: z.natural().max(8).default(DEFAULT_LEARNED_TOOLS),
@@ -78,9 +99,13 @@ export const Config: z<Config> = z.object({
  * Declare the tool presentation for every agent this composition covers.
  * @param ctx - the mounting composition's scope context (a preset's standing scope).
  * @param config - the selected presentation.
+ * @returns Resolves after any required local embedding table loads and the presentation is declared.
  */
-export function apply(ctx: Context, config: Config): void {
+export async function apply(ctx: Context, config: Config): Promise<void> {
   if (config.adaptive && config.mode !== 'ptc') throw new Error('Adaptive SDK documentation requires mode: ptc')
+  if (config.semanticMemoryBytes && (!config.adaptive || !config.workspacePreferences)) {
+    throw new Error('Semantic memory requires adaptive mode and workspacePreferences')
+  }
   if (config.mode === 'native') {
     ctx.tools.presentAs('native')
     return
@@ -88,11 +113,21 @@ export function apply(ctx: Context, config: Config): void {
   // The wait is the loud failure: an entry still pending on `ptcRuntime` is
   // what `dsh-agent-preset-registry` reports as an unusable row, naming this id.
   if (config.adaptive) {
+    const bytes = config.semanticMemoryBytes ?? 0
+    const retrieval = bytes && config.memorySessions ? await Promise.all([StaticModel.load(), loadRelations()]) : undefined
+    if (ctx.fiber.uid === null) return
     ctx.inject(['ptcRuntime', 'sessionProjections'], (scope: Context) => {
       installAdaptiveSdk(scope, {
         markers: config.projectMarkers ?? [], window: config.requestWindow ?? DEFAULT_REQUEST_WINDOW,
+        workspacePreferences: config.workspacePreferences ?? false,
         sessions: config.memorySessions ?? 0, events: config.memoryEvents ?? DEFAULT_MEMORY_EVENTS,
         tools: config.learnedTools ?? DEFAULT_LEARNED_TOOLS,
+        ...retrieval && { semantic: {
+          model: retrieval[0], relations: retrieval[1], projection: conversationProjection(retrieval[0]), bytes,
+          items: config.semanticMemoryItems ?? DEFAULT_SEMANTIC_ITEMS,
+          candidates: config.semanticMemoryCandidates ?? DEFAULT_SEMANTIC_CANDIDATES,
+          threshold: config.semanticMemoryThreshold ?? DEFAULT_SEMANTIC_THRESHOLD,
+        } },
       })
     })
     return

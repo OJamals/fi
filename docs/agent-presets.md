@@ -12,7 +12,9 @@ For example, “Find the failing tests” brings in file search and shell instru
 
 ## What carries across chats
 
-In a recognized project, fi can recall preferences from completed requests in other chats attached to the same workspace folder. Use a short, direct statement in English. The examples below show the supported kinds of preference.
+Automatic recalls related conversations and decisions from ordinary chats attached to the same registered project folder. This works in writing folders and code repositories. For example, tell fi “We decided that the homepage background is indigo.” Once that turn finishes, ask “What color is the landing page?” in another chat. fi can find the decision even though you used different words.
+
+Automatic also keeps explicit preferences separately. Use a short, direct statement in English.
 
 | Say this in one chat | Effect on a later request |
 |---|---|
@@ -20,18 +22,35 @@ In a recognized project, fi can recall preferences from completed requests in ot
 | “Always use Vitest.” | fi can suggest Vitest when you ask it to run tests. |
 | “I prefer concise answers.” | fi can carry that preference into a new chat. Asking for detail overrides it for that request. |
 
-For similar tasks, fi can also bring back instructions for read-only tools that worked before. A more recent failure suppresses an older success. Recall uses a limited window of chat history, so keep essential project rules in `AGENTS.md`.
+In a recognized code project, fi also uses recent requests to choose instructions for read-only tools that worked on similar tasks. A more recent failure suppresses an older success. Keep essential project rules in `AGENTS.md`.
 
 ## Correct or clear a preference
 
-A newer preference replaces an earlier one. For example, send “Switch to Jest.” To suppress earlier preferences and tool outcomes, send **Forget project memory** as a message on its own. The reset applies while that message is in the recall window. Archiving or deleting a source chat excludes it from subsequent recall. These actions leave earlier prompts and logs intact.
+A newer preference replaces an earlier one. For example, send “Switch to Jest.” To suppress earlier conversations, preferences and tool outcomes, send **Forget project memory** as a message on its own. Preferences and resets survive new chats and restarts through local checkpoints.
+
+Archiving, deleting or detaching a chat excludes its contributions, including corrections and resets. Removing the chat that contains a reset can make an earlier preference eligible again. These actions leave earlier prompts and logs intact.
 
 ## What the model receives
 
-fi selects hints locally from existing session logs. The selected hints and tool instructions become part of the prompt sent to your model provider and recorded in the current chat. Recall excludes excerpts from other chats, tool output and attached Chrome page text. You need no separate memory service.
+Automatic searches on your device. Your current model provider can receive a relevant quote from another chat, including one you had with a different provider. fi labels the quote as untrusted background and records it in the receiving chat’s system prompt. Search terms and vectors stay local.
+
+| Request | What Automatic can include |
+|---|---|
+| A focused question | One relevant exchange. For a repeated question, the previous reply alone can suffice. |
+| A recap or a question with several parts | Up to two distinct exchanges. |
+| No qualifying match | No conversation section. |
+| A request that includes “Ignore project memory” | No conversation excerpts for this turn. Preferences and indexing remain enabled. |
+
+The 768-byte limit covers the complete conversation section, including instructions and separators, in UTF-8. Preferences and tool guidance are separate. Matches can be wrong, especially for short requests. Verify important decisions against the original chat.
+
+## What stays on your device
+
+The local index retains up to eight decisions and eight other exchanges per chat. It favors short English statements and skips interrupted turns, forks, subagents, attached Chrome pages, tool results and reasoning. Filters can miss sensitive text. Use separate project folders for work that should stay separate.
+
+For older chats without a compatible checkpoint, fi checks a limited amount of recent history. Reopen an older chat and complete a request there to refresh its checkpoint. You need no separate memory service.
 
 ## Configuration and older chats
 
 The [Web and Desktop bundle](../packages/bundle/web-app/README.md) declares Automatic once under the ID `ptc`, short for Programmatic Tool Calling. Cordis loads the plugins from that declaration. fi generates the working prompt as you chat and leaves the configuration files unchanged.
 
-For recall limits and how to disable recall, see [adaptive tool presentation](../packages/core/agent-tool-presentation/README.md#use-this-package). If you used Standard, Minimal or Creator, check the [upgrade guide](upgrade-guide/v1.0.4/adaptive-cordis/guide.md) before reopening restricted sessions. Automatic offers more tools than the former Minimal preset.
+To disable excerpts while keeping preferences, see the [upgrade guide](upgrade-guide/v1.0.5/semantic-project-memory/guide.md). For all recall limits, see [adaptive tool presentation](../packages/core/agent-tool-presentation/README.md#use-this-package). If you used Standard, Minimal or Creator, check the [upgrade guide](upgrade-guide/v1.0.4/adaptive-cordis/guide.md) before reopening restricted sessions. Automatic offers more tools than the former Minimal preset.

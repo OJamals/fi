@@ -2374,6 +2374,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'The persisted projection cache service. Opens the `session_projcache` domain at init, checkpoints live sessions on a throttled write-behind (count/interval triggers from Config) plus three mandatory points — session creation, `turn/end`, and session disposal (the live-to-cold moment) — and serves the cached rows for a session header. Every durable write is fail-soft: failures log a warning and the cache self-heals on the next write.',
     methods: [
       {
+        signature: 'cachedState<K extends keyof SessionProjectionStateMap, S extends SessionProjectionStateMap[K]>( meta: SessionHeader, definition: Pick<ProjectionDefinition<K, S>, \'key\' | \'stateSchema\' | \'stateVersion\'>, ): S | undefined',
+        description: 'Read a host projection from the pending final checkpoint or the last durable record without publishing a client view.',
+        parameters: [{ name: 'meta', description: 'Header identifying the session lifecycle.' }, { name: 'definition', description: 'Owner of the state schema and version.' }],
+        returns: 'Frozen state shared across reads of the same checkpoint and schema, or undefined for a missing or incompatible row. Pending state cannot seed a durable restore.',
+      },
+      {
         signature: 'cachedSnapshot( meta: SessionHeader, keys?: readonly Extract<keyof SessionProjectionMap, string>[], ): ProjectionSnapshot | undefined',
         description: 'The zero-I/O listing read: whole values viewed straight from the stored rows (version-matching keys only) of the record bound to the caller\'s lifecycle. The header is the only identity witness a listing holds, so this face matches the lifecycle identity (`formatVersion`, `createdAt`, `cwd`, `isSeeded`) and not the inherited cut: within one format generation the cut is fixed at fork time, so it distinguishes no lifecycle the other fields do not, and a viewed value never seeds a fold. The view is as stale as the last durable checkpoint but never wrong and never from an unrelated log. Its `asOfSeq` is the lowest watermark among the served rows: the stored record\'s own position, which the header cannot relate to the log the caller later opens. The Session list therefore labels the block as cached, and the client lets every value the connected Session produces supersede it whatever this number says.',
         parameters: [{ name: 'meta', description: 'the listed session\'s header (identity witness; no log read).' }, { name: 'keys', description: 'optional projection keys required by the caller\'s audience.' }],
@@ -4001,6 +4007,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Look up a workspace by id.',
         parameters: [{ name: 'id', description: 'Workspace id.' }],
         returns: 'the workspace, or `undefined` when unknown.',
+      },
+      {
+        signature: 'indexedSessionHeader(id: SessionId): SessionHeader | undefined',
+        description: 'Read the live or last indexed header without opening a log. Membership and archive status are separate.',
+        parameters: [{ name: 'id', description: 'Session identity to look up.' }],
+        returns: 'Immutable metadata, or undefined if the session is neither live nor indexed.',
       },
       {
         signature: 'list(): Workspace[]',

@@ -121,6 +121,15 @@ The persisted projection cache service. Opens the `session_projcache` domain at 
 
 ```ts cordis-catalog
 /**
+ * Read a host projection from the pending final checkpoint or the last durable record without publishing a client view.
+ * @param meta - Header identifying the session lifecycle.
+ * @param definition - Owner of the state schema and version.
+ * @returns Frozen state shared across reads of the same checkpoint and schema, or undefined for a missing or incompatible row.
+ * Pending state cannot seed a durable restore.
+ */
+cachedState<K extends keyof SessionProjectionStateMap, S extends SessionProjectionStateMap[K]>( meta: SessionHeader, definition: Pick<ProjectionDefinition<K, S>, 'key' | 'stateSchema' | 'stateVersion'>, ): S | undefined
+
+/**
  * The zero-I/O listing read: whole values viewed straight from the stored
  * rows (version-matching keys only) of the record bound to the caller's
  * lifecycle. The header is the only identity witness a listing holds, so

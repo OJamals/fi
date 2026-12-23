@@ -171,7 +171,7 @@ export interface Config {
 
 - `inject`: `tools`
 - `refs`: [`ToolPresentationMode`](subsystems/tools.md)
-- `source`: [`packages/core/agent-tool-presentation/src/index.ts:39`](../packages/core/agent-tool-presentation/src/index.ts)
+- `source`: [`packages/core/agent-tool-presentation/src/index.ts:42`](../packages/core/agent-tool-presentation/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config. */
@@ -188,7 +188,17 @@ export interface Config {
   adaptive?: boolean
   /** Recent human requests used for SDK selection, including the current input. */
   requestWindow?: number
-  /** Other chats to consider in the same project. Zero disables cross-chat recall. */
+  /** Share checkpointed preferences across registered project chats, including folders without code markers. */
+  workspacePreferences?: boolean
+  /** Maximum UTF-8 bytes of project conversation excerpts and framing. Zero disables semantic recall. */
+  semanticMemoryBytes?: number
+  /** Maximum number of prior exchanges to include in a prompt. */
+  semanticMemoryItems?: number
+  /** Maximum exchanges to check for independent word associations when sentence retrieval returns nothing. */
+  semanticMemoryCandidates?: number
+  /** Minimum similarity including the exact term bonus, unless more than half of the query terms match. */
+  semanticMemoryThreshold?: number
+  /** Other session logs to inspect for recent evidence. Zero disables all history recall. */
   memorySessions?: number
   /** Maximum recent events examined per chat. */
   memoryEvents?: number
@@ -2830,7 +2840,7 @@ export type JsonlCompression = 'zstd' | 'none'
 ## `@deepseek-ai/dsh-session-projection-cache`
 
 - `inject`: `storageDomain` · `sessionProjections` · `sessions`
-- `source`: [`packages/session/session-projection-cache/src/index.ts:75`](../packages/session/session-projection-cache/src/index.ts)
+- `source`: [`packages/session/session-projection-cache/src/index.ts:77`](../packages/session/session-projection-cache/src/index.ts)
 
 ```ts config-catalog
 /**

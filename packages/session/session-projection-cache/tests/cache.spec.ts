@@ -263,6 +263,49 @@ describe('SessionProjectionCache write policy', () => {
     expect((await storedRows(root, id))?.['cache-test/marks']?.val).toEqual({ marks: ['live'] })
   })
 
+  it('serves the last closing chat to host recall while listing reads stay durable', async () => {
+    const { ctx, cache } = await harness()
+    const id = SessionId('closing')
+    const open = async () => {
+      const created = whenWritten(ctx, id)
+      const owner = await ctx.plugin(Object.assign((inner: Context) => {
+        inner.sessions.create(id)
+      }, { inject: ['sessions'] }))
+      await created
+      const session = ctx.sessions.get(id)
+      if (!session) throw new Error('missing live session')
+      return { owner, session }
+    }
+    const first = await open()
+    const pending = Promise.withResolvers<undefined>()
+    const next = Promise.withResolvers<undefined>()
+    const write = vi.spyOn(cache['requireTable'](), 'put')
+    try {
+      expect(cache.cachedState(first.session.header, marksUnit())).toBeNull()
+      mark(first.session, ['pending'])
+      write.mockReturnValueOnce(pending.promise)
+      await first.owner.dispose()
+      expect(cache.cachedState(first.session.header, marksUnit())).toEqual({ marks: ['pending'] })
+      expect(cache.cachedSnapshot(first.session.header)?.values['cache-test/marks']).toEqual({ marks: [] })
+      expect(cache.cachedState(first.session.header, marksUnit(2))).toBeUndefined()
+      expect(cache.cachedState({ ...first.session.header, cwd: '/different' }, marksUnit())).toBeUndefined()
+      const second = await open()
+      mark(second.session, ['replacement'])
+      write.mockReturnValueOnce(next.promise)
+      await second.owner.dispose()
+      pending.resolve(undefined)
+      await pending.promise
+      await Promise.resolve()
+      expect(cache.cachedState(second.session.header, marksUnit())).toEqual({ marks: ['replacement'] })
+      next.resolve(undefined)
+      await vi.waitFor(() => { expect(cache.cachedState(second.session.header, marksUnit())).toBeNull() })
+    } finally {
+      pending.resolve(undefined)
+      next.resolve(undefined)
+      write.mockRestore()
+    }
+  })
+
   it('flushes when the in-turn event count reaches the configured threshold', async () => {
     const { ctx, root } = await harness({ config: { writeEveryEvents: 3, writeIntervalMs: 60_000 } })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -501,6 +544,26 @@ describe('SessionProjectionCache listing read', () => {
     expect(cache.cachedSnapshot(headerOf(id))).toBeUndefined()
   })
 
+  it('reuses frozen host state only while both the checkpoint and its schema are unchanged', async () => {
+    const { ctx, cache } = await harness()
+    const session = ctx.sessions.create(SessionId('verified'))
+    const unit = marksUnit()
+    mark(session, ['first'])
+    await cache.write(session)
+    const read = () => cache.cachedState(session.header, unit)
+    const prior = read()
+    expect(prior).toEqual({ marks: ['first'] })
+    expect(Object.isFrozen(prior?.marks)).toBe(true)
+    expect(read()).toBe(prior)
+    expect(cache.cachedState(session.header, marksUnit(2))).toBeUndefined()
+    expect(cache.cachedState({ ...session.header, cwd: '/another' }, unit)).toBeUndefined()
+    expect(cache.cachedState(session.header, { ...unit, stateSchema: z.null() })).toBeUndefined()
+    mark(session, ['second'])
+    await cache.write(session)
+    expect(read()).toEqual({ marks: ['second'] })
+    expect(prior).toEqual({ marks: ['first'] })
+  })
+
   it('keeps host-only checkpoint state out of cached wire snapshots', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-projcache-'))
     roots.push(root)
@@ -511,6 +574,11 @@ describe('SessionProjectionCache listing read', () => {
     const { ctx, cache } = await harness({ root })
     ctx.sessionProjections.register(secretUnit)
     const header = headerOf(SessionId('host-state'))
+    expect(cache.cachedState(header, secretUnit)).toBe('private prompt text')
+    expect(cache.cachedState({ ...header, cwd: '/elsewhere' }, secretUnit)).toBeUndefined()
+    expect(cache.cachedState(header, { ...secretUnit, stateVersion: 2 })).toBeUndefined()
+    expect(cache.cachedState(header, { ...secretUnit, stateSchema: z.string().max(1) })).toBeUndefined()
+    expect(cache.cachedState(header, marks3Unit)).toBeUndefined()
 
     expect(cache.cachedSnapshot(header)).toEqual({
       asOfSeq: 4,

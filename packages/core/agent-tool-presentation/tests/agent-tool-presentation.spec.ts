@@ -6,13 +6,14 @@
  * than at the first prompt assembly.
  */
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { StaticModel } from 'mini-semantic-search'
 import { Context } from '@deepseek-ai/cordis'
-import { createScope } from '@deepseek-ai/dsh-scope'
+import { createScope, scopeTarget } from '@deepseek-ai/dsh-scope'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import { PtcRuntime } from '@deepseek-ai/dsh-ptc-runtime'
 import type { PtcRunRequest, PtcRunResult } from '@deepseek-ai/dsh-ptc-runtime'
-import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, type ImageBlock, ToolCallId } from '@deepseek-ai/dsh-llm'
 import ToolRuntime, { RUN_CODE_NAME, defineTool, type ToolExecutionToken } from '@deepseek-ai/dsh-tools'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import SessionProjections from '@deepseek-ai/dsh-session-projection'
@@ -101,6 +102,126 @@ describe('the tool-presentation row', () => {
     expect(ctx.tools.get('describe_tool', agent)).toBeUndefined()
     expect((await ctx.systemPrompt.assemble({ agent, scope: agent })).tools.map(tool => tool.name)).toEqual(['echo'])
     await ctx.fiber.dispose()
+  })
+
+  it('looks up visible SDK documentation and excludes the transport and hidden tools', async ({ onTestFinished }) => {
+    const ctx = await host()
+    onTestFinished(() => ctx.fiber.dispose())
+    await ctx.plugin(SessionProjections)
+    const { agent, inner } = await mount(ctx, { mode: 'ptc', adaptive: true })
+    const lookup = (name: string) => ctx.tools.execute({
+      name: 'describe_tool', arguments: { name }, agent, signal: new AbortController().signal,
+      parent: Symbol('ptc') as ToolExecutionToken, callId: ToolCallId('lookup'),
+    })
+    const tool = ctx.tools.get('describe_tool', agent)
+    expect(tool?.presentCall?.({ name: 'echo' })).toMatchObject({ kind: 'read', rawInput: 'echo' })
+    const result = await lookup('echo')
+    expect(result.isError).toBe(false)
+    if (result.isError) throw new Error('expected echo documentation')
+    expect(tool?.output.render({ name: 'echo' }, result.value)).toEqual([{ type: 'text', text: result.value }])
+    expect(result.value).toContain('Echo tool.')
+    expect((await lookup(RUN_CODE_NAME)).isError).toBe(true)
+    inner.tools.restrict({ deny: ['echo'] })
+    expect((await lookup('echo')).isError).toBe(true)
+  })
+
+  it('supports programmatic defaults and leaves unscoped presentation intact', async ({ onTestFinished }) => {
+    const ctx = await host()
+    onTestFinished(() => ctx.fiber.dispose())
+    await ctx.plugin(SessionProjections)
+    const id = SessionId('image')
+    const agent = { id, session: Session.create(id) } as Agent
+    const inner = createScope(ctx, agent).ctx
+    await inner.plugin({ name, inject: [...inject], apply }, { mode: 'ptc', adaptive: true })
+    const unscoped = await ctx.systemPrompt.assemble({ scope: agent })
+    expect(unscoped.sections.find(section => section.name === 'tools:sdk')?.text).toContain('Echo tool.')
+    ctx.emit(scopeTarget(ctx.tools, agent), 'tools/result', {
+      name: 'echo', arguments: { value: 'ok' }, signal: new AbortController().signal, callId: ToolCallId('direct'),
+      rootCallId: ToolCallId('direct'), token: Symbol('direct') as ToolExecutionToken,
+    }, { isError: false, value: 'ok', content: [] })
+    agent.session.append('user/message', createUserMessage({
+      content: [{ type: 'image', attachment: {
+        attachmentId: ('sha256:' + 'b'.repeat(64)) as ImageBlock['attachment']['attachmentId'],
+        mediaType: 'image/png', bytes: 70, width: 1, height: 1, name: 'echo.png',
+      } }], source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    agent.session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'echo' }], source: { kind: 'ptc-mode' },
+    }), { surfaceOp: 'append' })
+    const scoped = await ctx.systemPrompt.assemble({ agent, scope: agent })
+    expect(scoped.sections.find(section => section.name === 'tools:sdk')?.text).not.toContain('Echo tool.')
+  })
+
+  it('updates deferred tool instructions when a named binding becomes available during the same request', async () => {
+    const ctx = await host()
+    await ctx.plugin(SessionProjections)
+    const { agent, row } = await mount(ctx, { mode: 'ptc', adaptive: true, workspacePreferences: true, memorySessions: 1 })
+    try {
+      agent.session.append('user/message', createUserMessage({
+        content: [{ type: 'text', text: 'Use custom_lookup' }], source: { kind: 'user' },
+      }), { surfaceOp: 'append' })
+      const sdk = async () => (await ctx.systemPrompt.assemble({ agent, scope: agent }))
+        .sections.find(section => section.name === 'tools:sdk')?.text
+      expect(await sdk()).not.toContain('custom_lookup')
+      const remove = ctx.tools.register(defineTool({
+        name: 'custom_lookup', description: 'Lookup after registration.', parameters: {},
+        output: { schema: { type: 'string' }, render: () => [] },
+        execute: async () => 'result',
+      }))
+      expect(await sdk()).toContain('Lookup after registration.')
+      remove()
+      expect(await sdk()).not.toContain('custom_lookup')
+      expect(ctx.sessionProjections.stateOf(agent.session, 'projectPreferences')).toBeDefined()
+      await row.dispose()
+      expect(ctx.sessionProjections.stateOf(agent.session, 'projectPreferences')).toBeUndefined()
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('keeps history disabled with a zero session budget', async () => {
+    const ctx = await host()
+    await ctx.plugin(SessionProjections)
+    try {
+      const { agent } = await mount(ctx, { mode: 'ptc', adaptive: true, workspacePreferences: true, memorySessions: 0 })
+      expect(ctx.sessionProjections.stateOf(agent.session, 'projectPreferences')).toBeUndefined()
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('does not register a projection after its owner unloads during model loading', async ({ onTestFinished }) => {
+    const ctx = await host()
+    onTestFinished(() => ctx.fiber.dispose())
+    await ctx.plugin(SessionProjections)
+    const scope = createScope(ctx, {})
+    const model = await StaticModel.load()
+    const pending = Promise.withResolvers<StaticModel>()
+    const load = vi.spyOn(StaticModel, 'load').mockReturnValueOnce(pending.promise)
+    onTestFinished(() => { load.mockRestore() })
+    const activation = apply(scope.ctx, {
+      mode: 'ptc', adaptive: true, workspacePreferences: true, memorySessions: 2, semanticMemoryBytes: 768,
+    })
+    await scope.dispose()
+    pending.resolve(model)
+    await activation
+    expect(ctx.sessionProjections.stateOf(Session.create(SessionId('inactive')), 'projectConversations')).toBeUndefined()
+  })
+
+  it('loads semantic recall only for the enabled preset and removes its index at disposal', async ({ onTestFinished }) => {
+    const ctx = await host()
+    onTestFinished(() => ctx.fiber.dispose())
+    await ctx.plugin(SessionProjections)
+    const id = SessionId('semantic')
+    const agent = { id, session: Session.create(id) } as Agent
+    const inner = createScope(ctx, agent).ctx
+    const row = inner.plugin({ name, inject: [...inject], apply }, {
+      mode: 'ptc', adaptive: true, workspacePreferences: true, memorySessions: 1, semanticMemoryBytes: 768,
+    })
+    await row.await()
+    expect(ctx.sessionProjections.stateOf(agent.session, 'projectConversations')).toEqual({ saved: [] })
+    await row.dispose()
+    expect(ctx.sessionProjections.stateOf(agent.session, 'projectConversations')).toBeUndefined()
   })
 
   it('shows direct calls only for the available interaction instructions', async () => {
@@ -192,9 +313,16 @@ describe('the tool-presentation row', () => {
     }
   })
 
-  it('rejects non-PTC adaptation, invalid windows and paths outside the project root', () => {
-    expect(() => { apply(new Context(), { mode: 'both', adaptive: true }) }).toThrow('requires mode: ptc')
+  it('rejects non-PTC adaptation, invalid windows and paths outside the project root', async () => {
+    await expect(apply(new Context(), { mode: 'both', adaptive: true })).rejects.toThrow('requires mode: ptc')
     expect(() => Config({ mode: 'ptc', adaptive: true, requestWindow: 0 })).toThrow()
+    await expect(apply(new Context(), { mode: 'ptc', adaptive: true, semanticMemoryBytes: 400 }))
+      .rejects.toThrow('workspacePreferences')
+    expect(() => Config({ mode: 'ptc', semanticMemoryBytes: 4097 })).toThrow()
+    expect(() => Config({ mode: 'ptc', semanticMemoryItems: 0 })).toThrow()
+    expect(() => Config({ mode: 'ptc', semanticMemoryCandidates: 0 })).toThrow()
+    expect(() => Config({ mode: 'ptc', semanticMemoryCandidates: 129 })).toThrow()
+    expect(() => Config({ mode: 'ptc', semanticMemoryThreshold: 2 })).toThrow()
     for (const marker of ['../other', '..', '.', 'a/b', 'a\\b']) {
       expect(() => Config({ mode: 'ptc', adaptive: true, projectMarkers: [marker] })).toThrow()
     }

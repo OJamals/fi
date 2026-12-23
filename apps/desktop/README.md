@@ -22,6 +22,10 @@ Desktop microphone access is restricted to audio requests from the primary `dsh-
 
 Press F12 (Fn+F12 on media-key keyboards), Command+Option+I on macOS, or Ctrl+Shift+I on Windows to toggle DevTools for the focused application page, including in packaged builds. These native shortcuts use hidden application-menu items. Update overlays and packaged embedded browser guests disable DevTools.
 
+## Project memory
+
+Start a chat in the same project folder to ask about an earlier decision. Desktop runs [Automatic](../../docs/agent-presets.md#what-carries-across-chats) locally and can include a short quote in the prompt sent to your current model provider. This works across restarts. See [how to control sharing](../../docs/upgrade-guide/v1.0.5/semantic-project-memory/guide.md) before switching providers for sensitive projects.
+
 ## Native Computer Use
 
 On macOS and Windows, enable [Computer Use](../../packages/computer-use/cua/README.md#use-this-package) to work in apps you approve. The chat shows which app fi is using and its latest action. Choose **Preview window** to watch that window or **Stop preview** to close the view. The preview stays out of the model request and saved attachments.

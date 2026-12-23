@@ -658,6 +658,7 @@ describe('Workspace session ordering', () => {
   it('prepends new attaches and keeps repeat attach idempotent', async () => {
     const dir = await makeDir('attach-order')
     const result = await harness()
+    expect(result.registry.indexedSessionHeader(SessionId('s1'))).toBeUndefined()
     result.setSessions([
       header('s1', dir, 1),
       header('s2', dir, 2),
@@ -669,6 +670,7 @@ describe('Workspace session ordering', () => {
     await workspace.attachSession(SessionId('s1'))
     expect(workspace.sessionIds).toEqual(['s2', 's1'])
     expect(storedRecord(result.pool, workspace.id).sessionIds).toEqual(['s2', 's1'])
+    expect(result.registry.indexedSessionHeader(SessionId('s1'))).toEqual(header('s1', dir, 1))
   })
 
   it('moves one id before an anchor or to the end, durably', async () => {
@@ -1101,6 +1103,15 @@ describe('workspace mutation and status', () => {
 })
 
 describe('chat deletion', () => {
+  it('uses the indexed origin to exclude a child from individual deletion', async () => {
+    const dir = await makeDir('delete-child')
+    const child = { ...header('child', dir), origin: 'subagent' as const, delegationDepth: 1 }
+    const { registry } = await harness({ sessions: [header('parent', dir), child] })
+    expect(registry.indexedSessionHeader(child.id)?.origin).toBe('subagent')
+    await expect(registry.deleteSession(child.id)).rejects.toThrow('A subagent belongs to its parent chat')
+    expect(registry.deletedSessionIds?.has(child.id)).toBeFalsy()
+  })
+
   it('removes archived and pinned chats across restarts without touching their stored sessions', async () => {
     const dir = await makeDir('delete-chat')
     const sessions = [header('kept', dir), header('archived', dir), header('pinned', dir)]

@@ -74,6 +74,8 @@ The first successful registration records its identity durably. Repeated calls r
 
 A session joins the project of the directory it runs in: create a session in a project's directory and it appears under that project, newest first. A session can only belong to one project. A new session must have a recorded directory that resolves to the project's directory. Already-accounted sessions keep their project and order when their fully qualified recorded path is missing, including a dangling symlink; renaming or reordering the project does not remove that ownership. Missing headers, invalid recorded paths, existing mismatched directories, and filesystem failures other than ENOENT remain excluded. Keeping ownership does not recreate the directory or relax new-session attachment, so a fork can still fail to attach while the directory is missing.
 
+`indexedSessionHeader(id)` returns live or previously indexed metadata without reading the log. Check the workspace’s `sessionIds` and the registry’s archive and deletion sets separately before using a header for project recall.
+
 ### Hiding and restoring sessions, and removing projects
 
 `deleteSession(id)` saves the chat id in `deletedSessionIds`, removes its pin and archive state, and requests that activity owners stop work. Repeated deletion is harmless. The registry excludes deleted ids from membership even when a stored header matches the project directory. The [chat history decision](../../../.agents/notes/implemented/feature/2026-12-15-chat-history.md) explains why the original log remains.

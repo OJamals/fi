@@ -69,7 +69,11 @@ When you launch `fi-cli --profile web` over SSH, the URL line still prints but t
 
 ### Per-session agent setup
 
-Web and Desktop ship one Automatic Cordis composition, [`ptc`](presets/ptc.patch.yml). Its [adaptive presentation](../../core/agent-tool-presentation/README.md) generates instructions for the current task, project and relevant chat history. The model calls only `run_code` directly. The registry ignores saved picker choices and reopens `standard`, `minimal` and `cordis` histories on Automatic unless the profile explicitly declares those IDs. Plugin management still checks approval per operation.
+Web and Desktop ship one Automatic Cordis composition, [`ptc`](presets/ptc.patch.yml). Its [adaptive presentation](../../core/agent-tool-presentation/README.md) generates instructions for the current task and recalls [preferences, decisions and related conversations](../../../docs/agent-presets.md#what-carries-across-chats) from chats in the same project. The default preset allows 768 UTF-8 bytes for quoted conversation history. Compatible checkpoints let Automatic search across the project. The five-session limit applies to reading other logs for missing checkpoints or tool outcomes. Each read considers up to 256 events.
+
+Set `semanticMemoryBytes` to `0` to keep preferences and tool guidance without conversation excerpts. Set `memorySessions` to `0` to disable all cross-chat recall. Apply the [preset override](../../../docs/upgrade-guide/v1.0.5/semantic-project-memory/guide.md) before starting a new chat.
+
+The model calls only `run_code` directly. The registry ignores saved picker choices and reopens `standard`, `minimal` and `cordis` histories on Automatic unless the profile explicitly declares those IDs. Plugin management still checks approval per operation.
 
 -----
 

@@ -18,7 +18,7 @@
 
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { snapshotJsonValue } from '@deepseek-ai/dsh-util-values'
+import { deepFreeze, snapshotJsonValue } from '@deepseek-ai/dsh-util-values'
 import { SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type {
   Session,
@@ -28,6 +28,8 @@ import type {
 } from '@deepseek-ai/dsh-session'
 import type {
   ProjectionCheckpoint,
+  ProjectionDefinition,
+  SessionProjectionStateMap,
   ProjectionSnapshot,
   SessionProjectionMap,
 } from '@deepseek-ai/dsh-session-projection'
@@ -108,6 +110,8 @@ export class SessionProjectionCache extends Service {
 
   private table?: KvTable<SessionId, CheckpointRecord>
   private readonly dirty = new Map<Session, DirtyState>()
+  private readonly detaching = new Map<SessionId, CheckpointRecord>()
+  private readonly verified = new WeakMap<object, { schema: object; state: unknown }>()
 
   constructor(ctx: Context, public config: Config) {
     super(ctx, 'sessionProjectionCache')
@@ -137,6 +141,32 @@ export class SessionProjectionCache extends Service {
     const record = this.requireTable().get(id)
     if (record === undefined) return undefined
     return identityMatches(record.identity, expected) ? record : undefined
+  }
+
+  /**
+   * Read a host projection from the pending final checkpoint or the last durable record without publishing a client view.
+   * @param meta - Header identifying the session lifecycle.
+   * @param definition - Owner of the state schema and version.
+   * @returns Frozen state shared across reads of the same checkpoint and schema, or undefined for a missing or incompatible row.
+   * Pending state cannot seed a durable restore.
+   */
+  cachedState<K extends keyof SessionProjectionStateMap, S extends SessionProjectionStateMap[K]>(
+    meta: SessionHeader,
+    definition: Pick<ProjectionDefinition<K, S>, 'key' | 'stateSchema' | 'stateVersion'>,
+  ): S | undefined {
+    const record = this.detaching.get(meta.id) ?? this.requireTable().get(meta.id)
+    if (!record || !currentLifecycleMatches(record.identity, lifecycleIdentityOf(meta))) return undefined
+    const row = record.rows[definition.key]
+    if (row?.ver !== definition.stateVersion) return undefined
+    const schema = definition.stateSchema
+    const prior = this.verified.get(row)
+    // Only this exact schema can have produced the cached value for this immutable row.
+    if (prior?.schema === schema) return prior.state as S
+    const parsed = schema.safeParse(row.val)
+    if (!parsed.success) return undefined
+    const state = deepFreeze(parsed.data)
+    this.verified.set(row, { schema, state })
+    return state
   }
 
   /**
@@ -263,11 +293,13 @@ export class SessionProjectionCache extends Service {
     // from events no stored log contains). At detach the store entry is
     // already gone; persistence's own retirement drain covers that path and
     // any residual overreach is caught by the cold read's anchored floor.
-    if (this.ctx.sessions.get(session.id) === session) await this.ctx.sessions.flush(session)
+    const live = this.ctx.sessions.get(session.id) === session
+    if (live) await this.ctx.sessions.flush(session)
     await this.put(
       session.id,
       identityOf(session.header, session.inheritedEventCount),
       rows,
+      !live,
     )
   }
 
@@ -386,12 +418,18 @@ export class SessionProjectionCache extends Service {
   }
 
   /** Replace one session's stored record with its log identity and a detached snapshot of `rows`. */
-  private async put(id: SessionId, identity: CheckpointIdentity, rows: ProjectionCheckpoint): Promise<void> {
+  private async put(id: SessionId, identity: CheckpointIdentity, rows: ProjectionCheckpoint, closing = false): Promise<void> {
     const detached = snapshotJsonValue(rows)
     if (detached === undefined) {
       throw new TypeError('projection checkpoint is not losslessly JSON-serializable (a unit state violates the plain-JSON contract)')
     }
-    await this.requireTable().put(id, { identity, rows: detached as CheckpointRecord['rows'] })
+    const record = { identity, rows: detached as CheckpointRecord['rows'] }
+    if (closing) this.detaching.set(id, record)
+    try {
+      await this.requireTable().put(id, record)
+    } finally {
+      if (this.detaching.get(id) === record) this.detaching.delete(id)
+    }
   }
 
   private requireTable(): KvTable<SessionId, CheckpointRecord> {

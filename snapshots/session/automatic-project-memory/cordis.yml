@@ -1,0 +1,5 @@
+- insert:
+    - id: workspace
+      name: '../../../packages/workspace/workspace/src/index.ts'
+    - id: project-memory-fixture
+      name: './project-memory-fixture.mjs'

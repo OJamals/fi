@@ -329,6 +329,15 @@ export class WorkspaceRegistry extends Service {
   }
 
   /**
+   * Read the live or last indexed header without opening a log. Membership and archive status are separate.
+   * @param id - Session identity to look up.
+   * @returns Immutable metadata, or undefined if the session is neither live nor indexed.
+   */
+  indexedSessionHeader(id: SessionId): SessionHeader | undefined {
+    return this.ctx.get('sessions')?.get(id)?.header ?? this.headers.get(id)
+  }
+
+  /**
    * Synchronous workspace projection in durable registry order. Every
    * entity's `sessionIds` getter is already filtered by the startup/live
    * canonical-cwd header index; this method performs no persistence reads.
@@ -394,7 +403,7 @@ export class WorkspaceRegistry extends Service {
     return this.enqueueOperation(async () => {
       if (this.deleted?.has(sessionId)) return
       if (!(await this.sessionKnown(sessionId))) throw new WorkspaceUnknownSessionError(sessionId, 'delete')
-      const header = this.ctx.get('sessions')?.get(sessionId)?.header ?? this.headers.get(sessionId)
+      const header = this.indexedSessionHeader(sessionId)
       if (header?.origin === 'subagent') throw new Error('A subagent belongs to its parent chat')
       const state = this.requireState()
       const deleted = new Set(this.deleted).add(sessionId)
@@ -547,8 +556,7 @@ export class WorkspaceRegistry extends Service {
    */
   private async sessionKnown(id: SessionId): Promise<boolean> {
     if (this.deleted?.has(id)) return false
-    if (this.ctx.get('sessions')?.get(id) !== undefined) return true
-    if (this.headers.has(id)) return true
+    if (this.indexedSessionHeader(id)) return true
     await this.indexHeaders(await this.listStoredHeaders())
     return this.headers.has(id)
   }

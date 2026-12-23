@@ -2,23 +2,27 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-fs'
+import type { MessageId } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import { defineTool, RUN_CODE_NAME, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { AssembleContext, AssembledSection } from '@deepseek-ai/dsh-system-prompt'
 import { reflect, workspaceHistory, type MemoryLimits } from './memory.ts'
+import { projectPreferences, reset } from './preferences.ts'
 import { avoidsTools, discovery, question, selectBindings } from './selection.ts'
 
 const resume = /^(?:please )?(?:continue|keep going|go on|go ahead|proceed|try again|retry|do that|yes|ok|okay)(?:,? please)?[.!?]*$/iu
 const resumeZh = /^(?:请)?(?:继续|接着来|再试一次|好的)[。！？，.!?]*$/u
 
 /** Only a continuation can inherit a prior task. Stop before reading committed history when the new input suffices. */
-function currentTask(ctx: Context, agent: Agent, limit: number): string {
+function currentTask(ctx: Context, agent: Agent, limit: number) {
   const session = agent.session
   let remaining = limit
+  let messageId: MessageId | undefined
   function scan(messages: Readonly<ReturnType<typeof session.deriveMessages>>): string | undefined {
     for (let index = messages.length - 1; index >= 0; index--) {
       const message = messages[index]
       if (message?.role !== 'user' || message.source.kind !== 'user') continue
+      messageId ??= message.id
       const text = question(message.content.map(block => block.type === 'text' ? block.text : '').join(' '))
       if (!resume.test(text) && !resumeZh.test(text)) return text
       if (--remaining === 0) return ''
@@ -26,14 +30,18 @@ function currentTask(ctx: Context, agent: Agent, limit: number): string {
     return undefined
   }
   const pending = ctx.sessionProjections.stateOf(session, 'inbox')?.claim.pending ?? []
-  return scan(pending) ?? scan(session.deriveMessages()) ?? ''
+  const request = scan(pending) ?? scan(session.deriveMessages()) ?? ''
+  return { request, messageId }
 }
 
 interface Task {
   chromeState: 'offline' | 'connected' | 'active'
   selected: Set<string>
   hints: string[]
+  context: string | undefined
   request: string
+  messageId: MessageId | undefined
+  names: readonly string[]
 }
 
 const locks = new Map([
@@ -86,6 +94,8 @@ function relevant(section: AssembledSection, task: Task): boolean {
  * @param config - project markers and limits for current input and workspace history.
  */
 export function installAdaptiveSdk(ctx: Context, config: MemoryLimits & { markers: readonly string[]; window: number }): void {
+  if (config.workspacePreferences && config.sessions) ctx.sessionProjections.register(projectPreferences)
+  if (config.semantic) ctx.sessionProjections.register(config.semantic.projection)
   const tasks = new WeakMap<AssembleContext, Task>()
   const previous = new WeakMap<Agent, Task>()
   // A previous tab action informs documentation only. Never keep the connector or its captures alive.
@@ -119,22 +129,29 @@ export function installAdaptiveSdk(ctx: Context, config: MemoryLimits & { marker
 
   ctx.tools.presentAs('ptc', async (agent, names, context) => {
     if (!agent || !names.includes(discovery)) return new Set(names)
-    const request = currentTask(ctx, agent, config.window)
-    const pending = ctx.sessionProjections.stateOf(agent.session, 'inbox')?.claim.pending
+    const { request, messageId } = currentTask(ctx, agent, config.window)
     const last = previous.get(agent)
     const chrome = names.includes('chrome') ? ctx.tools.get('chrome', agent) : undefined
     const chromeState = !chrome ? 'offline' : chromeActivity.get(agent)?.deref() === chrome ? 'active' : 'connected'
-    if (last && last.chromeState === chromeState && last.request === request && !pending?.some(message => message.source.kind === 'user')) {
+    if (last && last.chromeState === chromeState && last.request === request && last.messageId === messageId
+      && last.names.length === names.length && names.every((name, index) => name === last.names[index])) {
       tasks.set(context, last)
       return last.selected
     }
-    const state = avoidsTools(request) ? { found: false } : await project(ctx, agent, config.markers, context.signal)
+    const recall = request && !reset.test(request)
+    const skipTools = !recall || avoidsTools(request)
+    const markers = skipTools ? Promise.resolve({ found: false, manager: undefined }) : project(ctx, agent, config.markers, context.signal)
+    const [state, shared] = await Promise.all([
+      markers,
+      recall && config.workspacePreferences ? workspaceHistory(ctx, agent, config, context.signal, markers) : undefined,
+    ])
     const selected = selectBindings(request, state.found, names, chromeState === 'active')
-    const history = state.found && request ? await workspaceHistory(ctx, agent, config, context.signal) : []
+    const limits = state.found ? config : { ...config, tools: 0 }
+    const history = shared ?? (state.found ? await workspaceHistory(ctx, agent, limits, context.signal) : [])
     context.signal?.throwIfAborted()
-    const memory = reflect(history, request, names, selected, config, state.manager)
+    const memory = reflect(history, request, names, selected, limits, state.manager)
     for (const tool of memory.tools) selected.add(tool)
-    const task: Task = { selected, hints: memory.hints, request, chromeState }
+    const task: Task = { selected, hints: memory.hints, context: memory.context, request, messageId, chromeState, names }
     tasks.set(context, task)
     previous.set(agent, task)
     return selected
@@ -157,6 +174,7 @@ export function installAdaptiveSdk(ctx: Context, config: MemoryLimits & { marker
           + 'Substitute the requested name in this example. ' + example,
       })
     }
+    if (task.context) sections.push({ name: 'project:conversations', interpolate: false, text: task.context })
     if (task.hints.length) sections.push({
       name: 'project:observations', interpolate: false,
       text: 'Project hints (current instructions take priority): ' + task.hints.join(', ') + '.',

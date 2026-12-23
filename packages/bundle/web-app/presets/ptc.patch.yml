@@ -146,11 +146,16 @@
               searchTimeoutMs: 60000
           - id: tool-presentation
             name: '@deepseek-ai/dsh-agent-tool-presentation'
-            inject: [ptcRuntime, sessionProjections]
+            inject: [ptcRuntime, sessionProjections, workspaceRegistry, sessions, sessionProjectionCache, sessionQuery]
             config:
               mode: ptc
               adaptive: true
               requestWindow: 6
+              workspacePreferences: true
+              semanticMemoryBytes: 768
+              semanticMemoryItems: 2
+              semanticMemoryCandidates: 24
+              semanticMemoryThreshold: 0.4
               memorySessions: 5
               memoryEvents: 256
               learnedTools: 2
