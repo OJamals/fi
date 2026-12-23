@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, symlinkSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -22,6 +22,26 @@ describe('concrete terminology policy', () => {
   it('scans text that contains an embedded NUL', () => {
     expect(findConcreteTermViolations('packages/example/src/source.ts', `scope\0${blockedTerm}`))
       .toEqual([{ file: 'packages/example/src/source.ts', line: 1 }])
+  })
+
+  it('skips only binary vocabulary data at the model path and scans adjacent files and text replacements', () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-vocabulary-'))
+    const directory = 'packages/core/agent-tool-presentation/models'
+    const file = directory + '/relations.bin'
+    const sibling = directory + '/other.bin'
+    try {
+      mkdirSync(join(root, directory), { recursive: true })
+      const bytes = Buffer.concat([Buffer.from([0xff]), Buffer.from(blockedTerm)])
+      writeFileSync(join(root, file), bytes)
+      writeFileSync(join(root, sibling), bytes)
+      expect(readTrackedSource(root, file)).toBeUndefined()
+      expect(readTrackedSource(root, sibling)).toContain(blockedTerm)
+      writeFileSync(join(root, file), blockedTerm)
+      expect(readTrackedSource(root, file)).toBe(blockedTerm)
+      expect(findConcreteTermViolations(file, blockedTerm)).toEqual([{ file, line: 1 }])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 
   it('normalizes compatibility characters before scanning', () => {

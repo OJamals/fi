@@ -1,5 +1,6 @@
 /** Reject one ambiguous origin label from maintained tracked files. */
 
+import { isUtf8 } from 'node:buffer'
 import { execFileSync } from 'node:child_process'
 import { lstatSync, readFileSync, readlinkSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -68,14 +69,18 @@ function trackedFiles(repoRoot: string): string[] {
  * Read one tracked file without following a symlink to its target.
  * @param repoRoot - Repository root containing the tracked path.
  * @param file - Repository-relative tracked path.
- * @returns File text, the symlink target, or undefined when the path is absent or not a file.
+ * @returns File text, the symlink target, or undefined for the binary model, missing paths and non-files.
  */
 export function readTrackedSource(repoRoot: string, file: string): string | undefined {
   const path = resolve(repoRoot, file)
   const stat = lstatSync(path, { throwIfNoEntry: false })
   if (stat === undefined) return undefined
   if (stat.isSymbolicLink()) return readlinkSync(path)
-  return stat.isFile() ? readFileSync(path, 'utf8') : undefined
+  if (!stat.isFile()) return undefined
+  const bytes = readFileSync(path)
+  // The pinned binary contains a public English vocabulary followed by numeric neighbor IDs.
+  if (file === 'packages/core/agent-tool-presentation/models/relations.bin' && !isUtf8(bytes)) return undefined
+  return bytes.toString('utf8')
 }
 
 function scanRepository(repoRoot: string): ConcreteTermViolation[] {

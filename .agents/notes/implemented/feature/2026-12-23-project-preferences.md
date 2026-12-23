@@ -12,6 +12,8 @@ A chat’s position in the workspace list changes when users open or reorder cha
 
 A separate [conversation projection](../../../../packages/core/agent-tool-presentation/src/conversations.ts) handles open-ended questions. It stores text with its embedding so a restart needs neither re-encoding nor a second database. The embedding table loads with the preset. Two independent retention limits prevent routine questions from evicting every explicit decision. The UTF-8 limit covers the quoted response, instructions and separators independently of provider tokenization.
 
+The [word index](../../../../packages/core/agent-tool-presentation/models/NOTICE.txt) contains vocabulary from public models. The loader checks the binary against a pinned digest. The terminology check excludes non-UTF-8 data at this single path because dictionary entries carry no product meaning. Text replacements, symlink targets, the generator and the model notice remain subject to the check.
+
 ## Alternatives considered
 
 **Widening the history window** retains more full logs and still loses preferences in sufficiently active projects.
