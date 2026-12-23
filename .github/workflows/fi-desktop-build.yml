@@ -50,7 +50,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libgtk-3-0 libnss3 libasound2t64 libgbm1 libfuse2t64
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      - name: Test desktop updates, Chrome pairing, Computer Use and MCP
+      - name: Test desktop updates, the Chrome connector, Computer Use and MCP
         env:
           # Match the native CI workers. A cold PowerShell process can outlast Vitest's five-second default.
           DSH_COVERAGE_TEST_TIMEOUT_MS: '90000'
@@ -69,7 +69,7 @@ jobs:
           apps/desktop/tests/windows-asar-unpack.spec.ts
           apps/desktop/tests/windows-directory-installer.spec.ts
           apps/desktop/tests/windows-update-publisher.spec.ts
-          apps/desktop-host/tests/chrome-chat.spec.ts
+          apps/desktop-host/tests/chrome-connector.spec.ts
           packages/computer-use/cua/tests/control-verification.spec.ts
           packages/computer-use/cua/tests/coordinates.spec.ts
           packages/computer-use/cua/tests/region-ocr.spec.ts

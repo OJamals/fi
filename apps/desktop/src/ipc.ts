@@ -81,11 +81,11 @@ export interface DshDesktopProductApi {
    */
   deviceInfo(): Promise<string>
   /**
-   * Use only the bundled extension, fixed browser targets and native pairing dialog.
-   * @param action Probe automatic loading, guide setup, launch an isolated browser or open pairing.
-   * @returns Whether the requested browser is available or the dialog was handled.
+   * Use only the bundled extension and fixed browser targets.
+   * @param action Probe automatic loading, guide setup or launch an isolated browser.
+   * @returns Whether the requested browser is available.
    */
-  chromeExtension(action: 'available' | 'setup' | 'launch' | 'connect'): Promise<boolean>
+  chromeExtension(action: 'available' | 'setup' | 'launch'): Promise<boolean>
   readonly updates: {
     status(): Promise<DesktopUpdatePresentation>
     open(): Promise<void>

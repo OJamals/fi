@@ -1,23 +1,26 @@
 {
   "manifest_version": 3,
   "name": "fi for Chrome",
-  "version": "2.4.1",
+  "version": "3.0.0",
   "description": "__MSG_description__",
   "default_locale": "en",
   "minimum_chrome_version": "116",
   "permissions": [
     "tabGroups",
     "storage",
-    "sidePanel",
     "scripting",
-    "tabs"
+    "tabs",
+    "nativeMessaging",
+    "alarms"
   ],
   "action": {
-    "default_title": "__MSG_openChat__",
-    "default_icon": "fi.png"
+    "default_title": "__MSG_open__",
+    "default_icon": "fi.png",
+    "default_popup": "popup.html"
   },
   "background": {
-    "service_worker": "worker.js"
+    "service_worker": "worker.js",
+    "type": "module"
   },
   "commands": {
     "_execute_action": {
@@ -47,5 +50,7 @@
   ],
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'none'; connect-src ws://127.0.0.1:*; base-uri 'none'; frame-src 'none'"
-  }
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAjfAHBy3y86J43yjlFZwdScPJ5DgMjY2Ykc4FQ0m3Y1+mJ1ZMrK6jj6ZZVbTNjXJH/0r//CHxwjgbCJgcpXDMtV6+DSqF4QRZik3YP2niEV7ti4jcN7Ig4SfhLeNFsRkwrNmxj6Cih3j0bt7ZiIyh/Vi4wy2f0dPgdf+3tO50rxtzNkC9/4bYO2Uio9Io27orzEJ9owr/cMiF1QQMb2QWsn3VcODM5mELiUk4dvHDbb4FaYbcyny/vXYAWLO3wimcNAW2tqvLtVBy4BEvkC0SSS+Vw8T7wu3b1sMnqBwYQ37KZpSij11SQD8I4auARTo/aSTKVW19kDOqhWSogwvYJQIDAQAB",
+  "incognito": "not_allowed"
 }

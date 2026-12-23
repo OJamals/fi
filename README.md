@@ -8,7 +8,7 @@
 
 fi is an open-source coding app for macOS, Windows, and Linux.<br>Switch models in the same chat and let agents work across your code, desktop, and browser.
 
-**[Download Desktop 1.0.5](https://github.com/OJamals/fi/releases/tag/v1.0.5)** · [Chrome 2.4.1](#fi-for-chrome) · [Features](#features) · [Get started](#get-started) · [Source](#run-from-source)
+**[Download Desktop 1.0.5](https://github.com/OJamals/fi/releases/tag/v1.0.5)** · [Chrome connector](#fi-for-chrome) · [Features](#features) · [Get started](#get-started) · [Source](#run-from-source)
 
 [![Latest release](https://img.shields.io/github/v/release/OJamals/fi?label=release)](https://github.com/OJamals/fi/releases/latest) [![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
@@ -28,7 +28,7 @@ Build a drum machine with Codex, then ask Claude to add a bass line in the same 
 
 - **Keep project preferences across chats.** The Automatic preset can recall relevant instructions from earlier chats in the same project.
 - **Install plugins from their catalogs.** Open **Plugins → Plugin repositories** to browse Claude Code and Codex plugins. Manage hooks and MCP servers in Settings.
-- **Choose a model in Chrome.** The side panel keeps your keyboard selection when a chat title changes. Reload the extension after updating Desktop.
+- **Work in background Chrome tabs.** Assign a tab from the toolbar or ask Desktop to find an open tab.
 
 If you use custom profiles, review the changes to [agent presets](docs/upgrade-guide/v1.0.4/adaptive-cordis/guide.md), [image input checks](docs/upgrade-guide/v1.0.4/image-input/guide.md), and [subscription output limits](docs/upgrade-guide/v1.0.4/subscription-output/guide.md). When a model omits its image capabilities, fi may send a synthetic image to check support. Your provider may charge for that request.
 
@@ -57,7 +57,7 @@ Turn on **Agent Teams** or **Automation tasks** under **Plugins → Experimental
 - **[Claude Code and Codex plugins](packages/extensions/plugin-compat/README.md).** Download plugins directly from **Plugins → Plugin repositories**. Start a new chat to use skills from both catalogs together. Imported MCP servers and hooks stay off until you enable them.
 - **[DeepSeek Harness plugins](packages/client/ui-plugin-manager/README.md#installing-a-bundle).** Choose **Plugins → Add plugin** to install a compatible bundle by package name, Git URL, or local path.
 - **[Native Computer Use](packages/computer-use/cua/README.md).** Let an agent inspect windows, click controls, and type in the apps you allow on macOS or Windows.
-- **[Browser Use](#fi-for-chrome).** With the fi for Chrome extension, an agent can fill out a form, click a button, and check the result in the attached tab.
+- **[Browser Use](#fi-for-chrome).** With the fi for Chrome extension, an agent can fill out a form, click a button, and check the result in an assigned tab.
 
 <details>
 <summary>More tools for coding, research, and design</summary>
@@ -106,24 +106,13 @@ Choose **Settings → Models → Sign in with your subscription** for each provi
 
 ## fi for Chrome
 
-Continue a desktop chat or ask about a page in Chrome’s side panel. You can leave native Computer Use off. Remove the attached tab before sending to keep the page out of your next message.
+Use Chrome from fi Desktop while another tab is selected or the window is minimized. The toolbar popup shows connection status and tab controls. You can leave native Computer Use off.
 
-<a id="open-the-side-panel"></a>
+1. In the updated Desktop app, open **Plugins → Computer Use → fi for Chrome → Set up in Chrome**.
+2. At `chrome://extensions`, remove any old side panel version, enable **Developer mode**, choose **Load unpacked** and select the entire `fi-tabs` folder. Use Chrome 116 or later.
+3. Keep Desktop running. Open **fi for Chrome** in the toolbar and check for **Connected**. Choose **Assign this tab**, or ask Desktop to find an existing tab by title or site.
 
-<details>
-<summary>Install the extension and pair with Desktop</summary>
-
-1. In Desktop, open **Plugins → Computer Use → fi for Chrome** and choose **Set up in Chrome**. You can also [download Chrome 2.4.1](https://github.com/OJamals/fi/releases/download/v1.0.5/fi-for-chrome-2.4.1.zip) and unzip it into a permanent folder.
-2. In Chrome 116 or later, open `chrome://extensions`, enable **Developer mode**, select **Load unpacked**, and choose the entire `fi-tabs` folder.
-3. Open **fi for Chrome** from the toolbar. In Desktop, choose **Connect Chrome… → Copy pairing code**. Paste it only into the side panel within two minutes. Pairing gives Chrome access to your desktop chats. Choose **Disconnect Chrome** to revoke access.
-
-**Already installed?** If you loaded the bundled folder, click **Reload** on fi for Chrome at `chrome://extensions` after updating Desktop. If you installed from a ZIP, replace the files in the same folder first. Confirm the extension shows version 2.4.1.
-
-An attached page can share visible text and controls with your model. With **Full access**, Desktop chats can act on the page without asking first. Otherwise, review each proposed action before choosing **Run on page**.
-
-The [Chrome guide](apps/desktop/README.md#chrome-side-panel) covers automatic reconnection, temporary chats, on-device chat, and site permissions.
-
-</details>
+The blue **fi** group marks assigned tabs. **Release** ends access without closing a tab. **Pause access** releases all tabs and prevents reconnection until you resume. See the [Chrome guide](apps/desktop/README.md#chrome-connector) for permissions and limitations.
 
 <a id="try-the-bike-rental-demo"></a>
 
@@ -136,9 +125,9 @@ From the repository root, serve the [sample report](apps/desktop/tests/fixtures/
 python3 -m http.server 8073 --bind 127.0.0.1 --directory apps/desktop/tests/fixtures/chrome
 ```
 
-1. Open [Harbor Bikes](http://127.0.0.1:8073/) and select **fi for Chrome**. In **Temporary · fi**, ask “How much did rentals grow in percent? Click Show stations.”
-2. Check that fi reports 15% growth and [proposes the right button](apps/desktop/docs/chrome/proposal.webp). Choose **Run on page**.
-3. Ask “Which station gained the most rides?” [Garden gained 70](apps/desktop/docs/chrome/detach.webp). Press Ctrl+C in the terminal to stop the server.
+1. Open [Harbor Bikes](http://127.0.0.1:8073/), select **fi for Chrome → Assign this tab** and switch to another tab.
+2. In Desktop ask “In the assigned Chrome tab, how much did rentals grow in percent? Click Show stations and tell me which station gained the most rides.”
+3. Check for 15% growth and a gain of 70 rides at Garden. Press Ctrl+C in the terminal to stop the server.
 
 </details>
 

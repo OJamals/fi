@@ -1,80 +1,72 @@
 /* global chrome */
-void chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false })
-const panelPath = tabId => 'popup.html?tabId=' + tabId
-chrome.action.onClicked.addListener(({ id: tabId }) => {
-  // Waiting for setOptions would lose the toolbar gesture required by open.
-  void chrome.sidePanel.setOptions({ tabId, path: panelPath(tabId), enabled: true })
-  void chrome.sidePanel.open({ tabId })
-})
+/** Serialize changes to Chrome groups while processing cancellation and connection events immediately. */
+import { desktop } from './connection.js'
+import { operate, refresh, releaseAll, resetTabs, toolbar } from './tabs.js'
 
-// Session IDs distinguish our group from a similarly named personal or shared group.
-async function groupFor(windowId) {
-  const key = String(windowId)
-  const id = (await chrome.storage.session.get(key))[key]
-  if (id === undefined) return
-  const group = await chrome.tabGroups.get(id).catch(() => null)
-  if (group?.windowId === windowId && group.title === 'fi' && !group.shared) return id
-  await chrome.storage.session.remove(key)
-}
-
-async function operate(action, expected) {
-  const current = expected === undefined
-    ? (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0]
-    : await chrome.tabs.get(expected)
-  if (!current?.active || current.incognito) throw Error()
-  const { windowId } = current
-  const groupId = await groupFor(windowId)
-  const cycle = action === 'next' && groupId !== undefined ? await chrome.tabs.query({ windowId, groupId }) : undefined
-  if (action !== 'status') {
-    const target = await chrome.tabs.get(current.id)
-    if (!target.active || target.windowId !== windowId || target.pinned !== current.pinned || target.groupId !== current.groupId) throw Error()
-  }
-  const assigned = groupId !== undefined && current.groupId === groupId
-  const blocked = current.pinned || (!assigned && current.groupId !== chrome.tabGroups.TAB_GROUP_ID_NONE)
-  if (action === 'status') return { id: current.id, hasGroup: groupId !== undefined, action: blocked ? 'blocked' : assigned ? 'release' : 'assign' }
-  if (action === 'next') {
-    if (!cycle?.length) throw Error()
-    // Follow tab-strip order without reading page titles, history or URLs.
-    cycle.sort((a, b) => a.index - b.index)
-    const next = assigned ? cycle.find(tab => tab.index > current.index) ?? cycle[0] : cycle[0]
-    if (next.id !== current.id) await chrome.tabs.update(next.id, { active: true })
-    return
-  }
-  if (action === 'release' && assigned) return chrome.tabs.ungroup(current.id)
-  if (action !== 'new' && (action !== 'assign' || blocked || assigned)) throw Error()
-  // Group before activation to avoid briefly rendering the new tab outside its group.
-  const tab = action === 'new' ? await chrome.tabs.create({ windowId, url: 'about:blank', active: groupId === undefined }) : current
-  if (groupId !== undefined) {
-    await chrome.tabs.group({ tabIds: tab.id, groupId })
-    if (action === 'new') await chrome.tabs.update(tab.id, { active: true })
-    return
-  }
-  const created = await chrome.tabs.group({ tabIds: tab.id, createProperties: { windowId } })
-  try {
-    await chrome.tabGroups.update(created, { title: 'fi', color: 'blue' })
-    await chrome.storage.session.set({ [windowId]: created })
-  } catch (error) {
-    if ((await chrome.tabs.get(tab.id).catch(() => null))?.groupId === created) await chrome.tabs.ungroup(tab.id)
-    throw error
-  }
-}
-
-// Two rapid shortcuts must share the first group even while Chrome is still creating it.
-let queue = Promise.resolve()
-function enqueue(action, id) {
-  const pending = queue.then(() => operate(action, id))
+let queue = resetTabs()
+function enqueue(task) {
+  const pending = queue.then(task)
   queue = pending.catch(() => undefined)
   return pending
 }
 
-chrome.commands.onCommand.addListener(command => {
-  if (command === 'new-fi-tab') void enqueue('new')
-  if (command === 'next-fi-tab') void enqueue('next')
+const running = new Map()
+function cancelAll() {
+  for (const { controller } of running.values()) controller.abort()
+  void enqueue(() => releaseAll())
+}
+const link = desktop((message, send) => {
+  const { type, id, owner, input } = message
+  if (type === 'cancel') { running.get(id)?.controller.abort(); return }
+  if (type === 'release') { void enqueue(() => releaseAll(owner)); return }
+  if (type !== 'command' || !owner || !id || running.has(id)) return
+  const controller = new AbortController()
+  running.set(id, { controller, tabId: input.tabId })
+  void enqueue(() => operate(owner, input, controller.signal)).then(
+    result => send({ type: 'result', id, result }),
+    error => send({ type: 'error', id, error: (error.message || 'Chrome could not access that page.').slice(0, 256) }),
+  ).finally(() => running.delete(id))
+}, cancelAll)
+
+const start = chrome.storage.local.get('paused').then(({ paused }) => link.pause(!!paused))
+const wake = async () => { await start; await link.connect() }
+chrome.runtime.onStartup.addListener(wake)
+chrome.runtime.onInstalled.addListener(wake)
+chrome.alarms.onAlarm.addListener(wake)
+void chrome.alarms.create('reconnect', { periodInMinutes: 1 })
+chrome.tabs.onRemoved.addListener(id => { void enqueue(() => refresh(id)) })
+chrome.tabs.onDetached.addListener(id => { void enqueue(() => refresh(id)) })
+chrome.tabs.onUpdated.addListener((id, change) => {
+  if ('groupId' in change || 'url' in change || 'status' in change || 'pinned' in change) void enqueue(() => refresh(id))
 })
-chrome.windows.onRemoved.addListener(id => { void chrome.storage.session.remove(String(id)) })
-chrome.tabs.onRemoved.addListener(id => { void chrome.storage.session.remove('chat-tab-' + id) })
+chrome.tabGroups.onUpdated.addListener(() => { void enqueue(() => toolbar('status')) })
+chrome.commands.onCommand.addListener(command => {
+  if (!link.connected) return
+  if (command === 'new-fi-tab') void enqueue(() => toolbar('new'))
+  if (command === 'next-fi-tab') void enqueue(() => toolbar('next'))
+})
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
-  if (!Number.isInteger(message?.id) || sender.url !== chrome.runtime.getURL(panelPath(message.id))) return false
-  enqueue(message.action, message.id).then(data => reply(data ?? { ok: true }), () => reply({ failed: true }))
+  if (sender.url !== chrome.runtime.getURL('popup.html')) return false
+  const { action, id } = message
+  if (action === 'release') {
+    for (const job of running.values()) if (job.tabId === id) job.controller.abort()
+  }
+  if (action === 'pause') {
+    link.pause(true)
+    cancelAll()
+  }
+  void enqueue(async () => {
+    await start
+    if (action === 'pause' || action === 'resume') {
+      const paused = action === 'pause'
+      await chrome.storage.local.set({ paused })
+      link.pause(paused)
+    } else if (action === 'retry') void link.connect()
+    else if (action !== 'status') {
+      if (!link.connected) throw Error()
+      await toolbar(action, id)
+    }
+    return { connected: link.connected, paused: link.paused, ...await toolbar('status') }
+  }).then(reply, () => reply({ failed: true }))
   return true
 })

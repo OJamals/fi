@@ -1,4 +1,4 @@
 - strong: fi for Chrome
 - link "下载扩展程序":
   - /url: ./assets/fi-for-chrome.zip
-- text: 在 Chrome 侧边栏继续桌面会话或询问当前网页。移除标签页即可停止分享网页。每次操作网页前都需要你确认。 先解压下载的文件。要使用桌面会话，请在 fi 桌面版中选择“连接 Chrome…”。 在 chrome://extensions 打开开发者模式，点击“加载已解压的扩展程序”并选择 fi-tabs 文件夹。已加载此文件夹时，点击“重新加载”。在工具栏点击 fi 即可打开聊天。
+- text: fi 桌面版会自动连接 Chrome。在工具栏中分配标签页，或请 fi 查找现有标签页。蓝色 fi 组标记可在后台操作的标签页。 请先解压下载的文件。 在 chrome://extensions 打开开发者模式，点击“加载已解压的扩展程序”并选择 fi-tabs 文件夹。请先移除旧版侧边栏扩展程序。

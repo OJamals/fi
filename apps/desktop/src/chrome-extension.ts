@@ -1,4 +1,4 @@
-/** Native launch targets for the bundled chat extension. Only the dedicated profile loads code at startup. */
+/** Native launch targets for the bundled connector extension. Only the dedicated profile loads code at startup. */
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { constants } from 'node:fs'
@@ -65,7 +65,7 @@ export async function extensionBrowser(): Promise<string | undefined> {
  */
 export async function openChromeExtension(folder: string, profile?: string): Promise<boolean> {
   await Promise.all([
-    'manifest.json', 'fi.png', 'popup.html', 'panel.css', 'popup.js', 'transcript.js', 'connection.js', 'page.js', 'worker.js',
+    'manifest.json', 'fi.png', 'popup.html', 'panel.css', 'popup.js', 'tabs.js', 'connection.js', 'page.js', 'worker.js',
     '_locales/en/messages.json', '_locales/zh_CN/messages.json',
   ].map(file => access(join(folder, file), constants.R_OK)))
   const browser = profile ? await extensionBrowser() : await executable(browserLocations(false))

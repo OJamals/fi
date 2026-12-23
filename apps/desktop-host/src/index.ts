@@ -1,7 +1,8 @@
 /** Launch the Desktop profile through the Web application and report its URL to Electron. */
 
 import './fi-environment.ts'
-import { installChromeChat } from './chrome-chat.ts'
+import { installChromeConnector } from './chrome-connector.ts'
+import { chromeConnectorRoot } from './chrome-native.ts'
 import { delimiter, join } from 'node:path'
 import { inspect } from 'node:util'
 import { loadLayeredEnv, loadProfileDirectory, reportSkippedBundles } from '@deepseek-ai/dsh-app-boot'
@@ -44,7 +45,6 @@ async function main(): Promise<void> {
   })
   let stopping: Promise<void> | undefined
   const control: {
-    chrome?: ReturnType<typeof installChromeChat>
     updateTasks?: ReturnType<typeof installDesktopUpdateTaskControl>
     quitInspection?: ReturnType<typeof installDesktopQuitInspection>
   } = {}
@@ -62,10 +62,6 @@ async function main(): Promise<void> {
   process.on('message', (message: unknown) => {
     if (typeof message !== 'object' || message === null || !('type' in message)) return
     if (message.type === 'shutdown') { void stop(); return }
-    if (message.type === 'chrome-pair' && 'key' in message) {
-      if (message.key === null || (typeof message.key === 'string' && /^[0-9a-f]{64}$/u.test(message.key))) control.chrome?.pair(message.key)
-      return
-    }
     if (message.type === 'quit-inspection') {
       if (!('requestId' in message) || !Number.isSafeInteger(message.requestId)) return
       const requestId = message.requestId
@@ -97,7 +93,7 @@ async function main(): Promise<void> {
   })
   process.once('disconnect', () => { void stop() })
   const { ctx } = await application
-  const chrome = control.chrome = installChromeChat(ctx, join(resolveDshHome(), '.chrome-pairing.json'))
+  const chrome = await installChromeConnector(ctx, chromeConnectorRoot(resolveDshHome()))
   const updateTasks = installDesktopUpdateTaskControl(ctx)
   control.updateTasks = async (action) => {
     if (action === 'lock') await chrome.lock(true)

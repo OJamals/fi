@@ -77,7 +77,7 @@ it('opens a private preview only on request and forgets it on hide, change or st
   expect(close).toHaveBeenCalledTimes(watch.mock.calls.length)
 })
 
-describe('Chrome side panel setup', () => {
+describe('Chrome connector setup', () => {
   afterEach(() => { vi.unstubAllGlobals() })
 
   it('only checks browser availability on mount and starts each action on request', async () => {
@@ -94,9 +94,9 @@ describe('Chrome side panel setup', () => {
     await screen.findByText(en.chromeSetup)
     expect(chromeExtension).toHaveBeenLastCalledWith('setup')
     chromeExtension.mockRejectedValueOnce(new Error('private diagnostic'))
-    fireEvent.click(screen.getByRole('button', { name: en.chromeConnect }))
+    fireEvent.click(screen.getByRole('button', { name: en.chromeLaunch }))
     expect((await screen.findByRole('alert')).textContent).toBe(en.chromeError)
-    expect(chromeExtension).toHaveBeenLastCalledWith('connect')
+    expect(chromeExtension).toHaveBeenLastCalledWith('launch')
   })
 
   it('leaves regular Chrome setup available without an automatic browser', async () => {

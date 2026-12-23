@@ -26,7 +26,7 @@ describe('desktop single-instance ownership', () => {
     } satisfies DesktopSingleInstanceApplication
 
     expect(claimDesktopSingleInstance(application, focus)).toBe(true)
-    secondInstance?.({}, ['fi', 'dsh://connect-chrome'])
-    expect(focus).toHaveBeenCalledExactlyOnceWith(['fi', 'dsh://connect-chrome'])
+    secondInstance?.({}, ['fi', 'dsh://open'])
+    expect(focus).toHaveBeenCalledExactlyOnceWith(['fi', 'dsh://open'])
   })
 })

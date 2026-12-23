@@ -35,7 +35,7 @@ it('opens only the extensions page in regular Chrome', async () => {
   expect(system.unref).toHaveBeenCalledOnce()
 })
 
-it('loads the bundled chat in an isolated profile without passing through fi secrets', async () => {
+it('loads the bundled connector in an isolated profile without passing through fi secrets', async () => {
   vi.stubEnv('FI_SECRET', 'private')
   await expect(openChromeExtension(folder, profile)).resolves.toBe(true)
   expect(system.spawn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Google Chrome for Testing'),

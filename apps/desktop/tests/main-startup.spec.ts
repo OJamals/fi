@@ -141,7 +141,6 @@ const harness = await vi.hoisted(async () => {
     }
   }
   class FakeHost {
-    readonly pairChrome = vi.fn(async (_key: string | null) => {})
     readonly updateTasks = vi.fn(async (_action: 'inspect' | 'lock' | 'unlock') => false)
     readonly inspectQuit = vi.fn(async () => ({ activeTasks: false, scheduledTasks: false }))
     url = 'http://127.0.0.1:3080/?token=test'
@@ -779,36 +778,8 @@ describe('desktop main startup', () => {
     expect(harness.reveal).toHaveBeenCalledWith(folder)
     await expect(invoke(channel, 'app', 'launch')).resolves.toBe(true)
     expect(chrome.openChromeExtension).toHaveBeenLastCalledWith(folder, join(harness.app.getPath('userData'), 'fi-chrome'))
-    harness.dialog.showMessageBox.mockResolvedValueOnce({ response: 2 })
-    await expect(invoke(channel, 'app', 'connect')).resolves.toBe(true)
-    expect(harness.dialog.showMessageBox).toHaveBeenLastCalledWith(expect.objectContaining({ title: en.chromeConnect }))
-  })
-
-  it('defers a Chrome request until the Host is ready and requires a deliberate copy', async () => {
-    await import('../src/main.ts')
-    await harness.preparing.promise
-    const event = { preventDefault: vi.fn() }
-    harness.app.emit('open-url', event, 'dsh://connect-chrome')
-    expect(event.preventDefault).toHaveBeenCalledOnce()
-    expect(harness.dialog.showMessageBox).not.toHaveBeenCalled()
-    harness.dialog.showMessageBox.mockResolvedValueOnce({ response: 2 })
-    harness.prepared.resolve()
-    await harness.hostStarted.promise
-    const host = harness.hosts[0]!
-    host.ready.resolve()
-    await harness.windows[0]!.shown.promise
-    await vi.advanceTimersByTimeAsync(0)
-    expect(harness.dialog.showMessageBox).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: en.chromeAccess }))
-    expect(host.pairChrome).not.toHaveBeenCalled()
+    await expect(invoke(channel, 'app', 'connect')).rejects.toThrow('Invalid Chrome')
     expect(chrome.writeText).not.toHaveBeenCalled()
-    harness.app.emit('open-url', event, 'dsh://connect-chrome?code=unexpected')
-    expect(harness.dialog.showMessageBox).toHaveBeenCalledOnce()
-    harness.dialog.showMessageBox.mockResolvedValueOnce({ response: 0 })
-    harness.app.emit('second-instance', {}, ['fi', 'dsh://connect-chrome/'])
-    await vi.advanceTimersByTimeAsync(0)
-    expect(host.pairChrome).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^[0-9a-f]{64}$/u))
-    expect(chrome.writeText).toHaveBeenCalledExactlyOnceWith(`fi-3080-${host.pairChrome.mock.calls[0]![0]}`)
-    expect(harness.dialog.showMessageBox).toHaveBeenLastCalledWith(expect.objectContaining({ message: en.chromeCopied }))
   })
 
   it('accepts product IPC only from the current application top frame in the owned main window', async () => {
@@ -983,7 +954,7 @@ describe('desktop main startup', () => {
     expect(() => handler(event, 'application', NaN, 34)).toThrow('invalid popup request')
     const application = handler(event, 'application', 48, 34)
     expect(harness.menu.buildFromTemplate.mock.lastCall![0].map(item => item.label ?? item.type)).toEqual([
-      '关于 fi', 'separator', '检查更新…', zh.chromeConnect, zh.chromeTabsMenu, 'separator', '退出',
+      '关于 fi', 'separator', '检查更新…', zh.chromeTabsMenu, 'separator', '退出',
     ])
     expect(harness.popup.mock.lastCall![0]).toMatchObject({ window, x: 48, y: 34 })
     expect(harness.popup.mock.lastCall![0].callback).toBeTypeOf('function')
@@ -1020,8 +991,8 @@ describe('desktop main startup', () => {
       : ['Application', 'editMenu'])
     const application = template[0]!.submenu as MenuItemConstructorOptions[]
     expect(application.filter(item => item.visible !== false).map(describeItem)).toEqual(platform === 'darwin'
-      ? ['about', 'separator', en.checkUpdatesMenu, en.chromeConnect, en.chromeTabsMenu, 'separator', 'hide', 'hideOthers', 'unhide', 'separator', 'quit']
-      : ['about', 'separator', en.checkUpdatesMenu, en.chromeConnect, en.chromeTabsMenu, 'separator', 'quit'])
+      ? ['about', 'separator', en.checkUpdatesMenu, en.chromeTabsMenu, 'separator', 'hide', 'hideOthers', 'unhide', 'separator', 'quit']
+      : ['about', 'separator', en.checkUpdatesMenu, en.chromeTabsMenu, 'separator', 'quit'])
     const reveal = application.find(item => item.label === en.chromeTabsMenu)!.click as () => void
     reveal()
     expect(harness.reveal).toHaveBeenCalledWith(join('desktop-test-resources', 'fi-tabs'))

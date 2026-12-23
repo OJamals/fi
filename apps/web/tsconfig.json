@@ -69,6 +69,7 @@
     "tests/excel-opc.e2e.ts",
     "tests/office-fixture.ts",
     "tests/sidebar-browser.e2e.ts",
+    "tests/fi-tabs.e2e.ts",
     "tests/plugin-config.e2e.ts",
     "tests/hooks-settings.e2e.ts",
     "tests/input-plugin-extensions.e2e.ts",

@@ -1,140 +1,86 @@
+/* global chrome */
+/** Chrome supplies this Desktop launch's secret through its extension-only native host. */
 const encoder = new TextEncoder()
-function signingKey(secret) {
-  return crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
-}
+const hex = bytes => [...new Uint8Array(bytes)].map(byte => byte.toString(16).padStart(2, '0')).join('')
 async function proof(key, label) {
-  const bytes = await crypto.subtle.sign('HMAC', key, encoder.encode(label))
-  return [...new Uint8Array(bytes)].map(byte => byte.toString(16).padStart(2, '0')).join('')
+  return hex(await crypto.subtle.sign('HMAC', key, encoder.encode(label)))
 }
 
-// IndexedDB preserves a non-extractable CryptoKey across Chrome restarts.
-function pairing(update) {
-  return new Promise((resolve, reject) => {
-    const open = indexedDB.open('fi-pairing', 1)
-    open.onupgradeneeded = () => open.result.createObjectStore('desktop')
-    open.onerror = () => reject(open.error)
-    open.onsuccess = () => {
-      const db = open.result
-      const tx = db.transaction('desktop', update ? 'readwrite' : 'readonly')
-      db.close()
-      const store = tx.objectStore('desktop')
-      const request = store.get('current')
-      if (update) request.onsuccess = () => update(store, request.result)
-      tx.oncomplete = () => resolve(request.result)
-      tx.onabort = () => reject(tx.error)
-    }
-  })
-}
-
-/** Authenticate both directions before trusting a local process or sending page content. */
-export function desktop(receive, closed, changed, storage = pairing) {
-  let current
-  let saved
-  let paired = false
+/** Keep the connection independent of the toolbar popup and discard replies from prior sockets. */
+export function desktop(receive, closed) {
+  let socket
+  let connecting = false
+  let connected = false
+  let paused = false
   let retry
-  const firstRetry = 500
-  let delay = firstRetry
-  let version = 0
+  let delay = 1500
 
-  async function restore() {
-    const revision = ++version
-    const record = await storage()
-    if (version !== revision || (record && record.id === saved?.id && current)) return
-    if (!record) {
-      if (saved) reset()
-      return
-    }
-    connect(record)
-  }
-  function reset() {
-    version++
+  function schedule() {
     clearTimeout(retry)
-    saved = undefined
-    const ws = current
-    current = undefined
-    ws?.close()
-    paired = false
-    closed('disconnected')
+    if (paused) return
+    retry = setTimeout(connect, delay)
+    delay = Math.min(delay * 2, 30000)
   }
-  async function forget() {
-    const id = saved?.id
-    reset()
-    if (!id) return
-    // A late close from an old panel cannot delete a replacement pairing.
-    await storage((store, record) => { if (record?.id === id) store.delete('current') })
-    changed()
-  }
-  function connect(record) {
-    const { port, key } = record
-    const automatic = key instanceof CryptoKey
-    let failure = automatic ? 'lost' : 'badCode'
-    if (!Number.isInteger(port) || port < 1 || port > 65535 || (!automatic && !/^[0-9a-f]{64}$/u.test(key))) throw Error()
-    version++
+  async function connect() {
+    if (paused || socket || connecting) return
+    connecting = true
     clearTimeout(retry)
-    saved = automatic ? record : undefined
-    const previous = current
-    const ws = current = new WebSocket(`ws://127.0.0.1:${port}/fi-chrome-v1`)
-    previous?.close()
-    paired = false
-    const active = () => ws === current && ws.readyState === WebSocket.OPEN
-    let challenge
-    const credential = automatic ? key : signingKey(key)
-    const deadline = setTimeout(() => ws.close(), 9000)
-    ws.onclose = event => {
-      clearTimeout(deadline)
-      if (ws !== current) return
-      if (paired && event.code === 4001) {
-        void forget().catch(() => closed('pairStorage'))
-        return
+    try {
+      const { port, key } = await chrome.runtime.sendNativeMessage('com.fi.connector', { type: 'discover' })
+      if (!Number.isInteger(port) || port < 1 || port > 65535 || !/^[a-f0-9]{64}$/u.test(key)) throw Error()
+      const credential = await crypto.subtle.importKey('raw', encoder.encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+      if (paused) return
+      const ws = socket = new WebSocket('ws://127.0.0.1:' + port + '/fi-chrome-v2')
+      let token
+      let timer = setTimeout(() => ws.close(), 9000)
+      const active = () => socket === ws && ws.readyState === WebSocket.OPEN && !paused
+      const send = data => { if (active()) ws.send(JSON.stringify(data)) }
+      ws.onclose = () => {
+        clearTimeout(timer)
+        if (ws !== socket) return
+        socket = undefined
+        if (connected) closed()
+        connected = false
+        schedule()
       }
-      current = undefined
-      const notify = paired || !automatic || delay === firstRetry
-      paired = false
-      if (saved) {
-        retry = setTimeout(() => connect(saved), delay)
-        delay = Math.min(delay * 2, 15000)
+      let tail = Promise.resolve()
+      ws.onmessage = event => {
+        tail = tail.then(async () => {
+          if (!active()) return
+          const data = JSON.parse(event.data)
+          if (!connected) {
+            if (!token && data.type === 'challenge' && /^[a-f0-9]{64}$/u.test(data.challenge)) {
+              const nonce = hex(crypto.getRandomValues(new Uint8Array(32)))
+              token = data.challenge + ':' + nonce
+              send({ nonce, proof: await proof(credential, 'chrome:' + token) })
+              return
+            }
+            if (!token || data.type !== 'ready' || data.proof !== await proof(credential, 'desktop:' + token)) throw Error()
+            if (!active()) return
+            delay = 1500
+            connected = true
+          } else if (data.type === 'ping') send({ type: 'pong' })
+          else { receive(data, send); return }
+          clearTimeout(timer)
+          timer = setTimeout(() => ws.close(), 45000)
+        }).catch(() => ws.close())
       }
-      if (notify) closed(event?.code === 4002 ? 'pairStorage' : failure)
-    }
-    let tail = Promise.resolve()
-    ws.onmessage = (event) => {
-      tail = tail.then(async () => {
-        if (!active()) return
-        const data = JSON.parse(event.data)
-        if (paired) { receive(data); return }
-        if (!challenge && data.type === 'challenge' && /^[a-f0-9]{64}$/u.test(data.challenge)) {
-          challenge = data.challenge
-          const response = await proof(await credential, `panel:${location.origin}:${challenge}`)
-          if (active()) ws.send(response)
-          return
-        }
-        if (!challenge || data.type !== 'ready' || data.proof !== await proof(await credential, `desktop:${location.origin}:${challenge}`)) throw Error()
-        if (data.first) {
-          const session = await signingKey(await proof(await credential, `session:${challenge}`))
-          if (!active()) return
-          const record = { port, key: session, id: crypto.randomUUID() }
-          failure = 'pairStorage'
-          await storage(store => store.put(record, 'current'))
-          if (!active()) return
-          saved = record
-          changed()
-        }
-        if (!active()) return
-        clearTimeout(deadline)
-        delay = firstRetry
-        failure = 'lost'
-        paired = true
-        receive({ type: 'connected', models: data.models === true })
-      }).catch(() => ws.close())
+    } catch {
+      // Desktop may be closed. Retry on a timer while awake and on the next Chrome alarm after suspension.
+      schedule()
+    } finally {
+      connecting = false
     }
   }
   return {
-    connect, restore, forget,
-    get remembered() { return !!saved },
-    get paired() { return paired },
-    send(value) {
-      if (!paired || current?.readyState !== WebSocket.OPEN) throw Error()
-      current.send(JSON.stringify(value))
+    connect,
+    get connected() { return connected && !paused },
+    get paused() { return paused },
+    pause(value) {
+      paused = value
+      clearTimeout(retry)
+      if (value) socket?.close()
+      else void connect()
     },
   }
 }

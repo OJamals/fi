@@ -3,7 +3,6 @@ import type { ProductEventMap, ProductEvent } from '@deepseek-ai/dsh-client-prod
 import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
 /** Electron shell: desktop project ownership, custom protocol, windows, and lifecycle. */
 
-import { randomBytes } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -64,10 +63,6 @@ import { DesktopBackgroundNotice } from './background-notice.ts'
 import { prepareDesktopPrimaryRuntime } from './primary-runtime.ts'
 
 let focusPrimaryWindow = (): void => {}
-// macOS can deliver an open-url event before the first workspace has a Host.
-const isChromePairingLink = (url: string): boolean => url === 'dsh://connect-chrome' || url === 'dsh://connect-chrome/'
-let pendingChromePairing = process.argv.some(isChromePairingLink)
-let requestChromePairing = (): void => { pendingChromePairing = true }
 let stopForRecovery = async (): Promise<void> => {}
 let shuttingDown = false
 /**
@@ -326,6 +321,7 @@ async function main(): Promise<void> {
   const journalDirectory = process.env.DSH_DESKTOP_UPDATE_JOURNAL_DIR
   const updateJournal = journalDirectory === undefined ? undefined : new DesktopUpdateJournal(journalDirectory, app.getVersion())
   const dshHome = resolveDesktopHarnessHome(app.getPath('userData'))
+  const chromeProfile = join(app.getPath('userData'), 'fi-chrome')
   const paths = resolveDesktopPaths(dshHome)
   const development = !app.isPackaged
   const primaryRuntime = development
@@ -460,7 +456,7 @@ async function main(): Promise<void> {
     const hostInspectPort = developmentHostInspectPort(development)
     const host = new DesktopHostProcess(resources.node, resources.dsh, activeProject,
       hostInspectPort, { ...packagedAntigravityOAuthEnv, ...hostEnvironment, DSH_HOME: dshHome,
-        DSH_CLIENT_VERSION: desktopClientVersion() }, onFailure,
+        DSH_CLIENT_VERSION: desktopClientVersion(), DSH_DESKTOP_CHROME_PROFILE: chromeProfile }, onFailure,
       primaryRuntime,
       resources, (next) => { platformView.setSession(next) })
     return {
@@ -487,7 +483,6 @@ async function main(): Promise<void> {
       },
       updateTasks: (action: 'inspect' | 'lock' | 'unlock') => host.updateTasks(action),
       inspectQuit: () => host.inspectQuit(),
-      pairChrome: (key: string | null) => host.pairChrome(key),
     }
   }, (state) => {
     if (state.phase === 'error') reportFatal(state.failure, 'host')
@@ -925,33 +920,6 @@ async function main(): Promise<void> {
       { role: 'hideOthers', label: currentDesktopLocale().messages.hideOtherApplications },
       { role: 'unhide', label: currentDesktopLocale().messages.showAllApplications }, { type: 'separator' }]
     : []
-  const connectChrome = async (): Promise<void> => {
-    const messages = currentDesktopLocale().messages
-    const { response } = await ordinaryMessageBox({ type: 'info', title: messages.chromeConnect, message: messages.chromeAccess,
-      detail: messages.chromeDetail, buttons: [messages.chromeCopy, messages.chromeRevoke, messages.cancel], cancelId: 2 })
-    if (response !== 0 && response !== 1) return
-    const host = backend.host
-    if (!host || !hostUrl) throw new Error('Desktop Host is unavailable')
-    if (response === 1) return host.pairChrome(null)
-    const key = randomBytes(32).toString('hex')
-    await host.pairChrome(key)
-    const code = `fi-${new URL(hostUrl).port}-${key}`
-    await clipboard.writeText(code)
-    await ordinaryMessageBox({ type: 'info', title: messages.chromeConnect, message: messages.chromeCopied,
-      detail: messages.chromePaste, buttons: [messages.updateAcknowledge], cancelId: 0 })
-  }
-  const openChromeDialog = (): void => {
-    void connectChrome().catch(() => { dialog.showErrorBox(locale.messages.chromeConnect, locale.messages.chromeUnavailable) })
-  }
-  requestChromePairing = () => {
-    if (quitting || isMandatory()) return
-    if (!enteredWorkspace || !mainWindow || mainWindow.isDestroyed() || !backend.host) {
-      pendingChromePairing = true
-      return
-    }
-    if (updateDialog.isOpen) { updateDialog.focus(); return }
-    openChromeDialog()
-  }
   const extensionFolder = join(development ? join(app.getAppPath(), 'resources') : process.resourcesPath, 'fi-tabs')
   ipcMain.handle(DESKTOP_IPC.chromeExtension, async (event, action: unknown) => {
     assertProductSender(event)
@@ -962,10 +930,7 @@ async function main(): Promise<void> {
         shell.showItemInFolder(extensionFolder)
         return opened
       }
-      case 'launch': return openChromeExtension(extensionFolder, join(app.getPath('userData'), 'fi-chrome'))
-      case 'connect':
-        await connectChrome()
-        return true
+      case 'launch': return openChromeExtension(extensionFolder, chromeProfile)
       default: throw new Error('Invalid Chrome extension action')
     }
   })
@@ -978,7 +943,6 @@ async function main(): Promise<void> {
       : { label: currentDesktopLocale().messages.aboutMenu, role: 'about' },
     { type: 'separator' },
     { label: currentDesktopLocale().messages.checkUpdatesMenu, click: () => { void openUpdatePrompt(true) } },
-    { label: currentDesktopLocale().messages.chromeConnect, click: openChromeDialog },
     { label: currentDesktopLocale().messages.chromeTabsMenu, click: () => {
       shell.showItemInFolder(extensionFolder)
     } },
@@ -1150,10 +1114,6 @@ async function main(): Promise<void> {
       window.webContents.send(DESKTOP_IPC.enterWorkspace)
     }
     welcomeWindow = undefined
-    if (pendingChromePairing) {
-      pendingChromePairing = false
-      requestChromePairing()
-    }
     if (raiseAfterUpdate) {
       raiseAfterUpdate = false
       window.moveTop()
@@ -1357,16 +1317,11 @@ async function main(): Promise<void> {
   publishUpdate(updateState)
 }
 
-const ownsDesktopInstance = claimDesktopSingleInstance(app, (argv) => {
-  focusPrimaryWindow()
-  if (argv.some(isChromePairingLink)) requestChromePairing()
-})
+const ownsDesktopInstance = claimDesktopSingleInstance(app, () => { focusPrimaryWindow() })
 
 if (ownsDesktopInstance) app.on('open-url', (event, url) => {
   event.preventDefault()
-  const pairing = isChromePairingLink(url)
-  if (pairing || url === 'dsh://open' || url === 'dsh://open/') focusPrimaryWindow()
-  if (pairing) requestChromePairing()
+  if (url === 'dsh://open' || url === 'dsh://open/') focusPrimaryWindow()
 })
 
 if (ownsDesktopInstance) void app.whenReady().then(main).catch(async (error: unknown) => {

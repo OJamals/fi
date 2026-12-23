@@ -8,10 +8,10 @@
     "src"
   ],
   "references": [
-    { "path": "../../packages/api/session-controller/tsconfig.host.json" },
-    { "path": "../../packages/core/agent-default-model" },
+    { "path": "../../packages/core/system-prompt" },
+    { "path": "../../packages/core/tools" },
     { "path": "../../packages/interaction/permission-presets" },
-    { "path": "../../packages/llm/llm" },
+    { "path": "../../packages/interaction/user-approval" },
     { "path": "../../vendor/cordis" },
     { "path": "../../packages/core/agent" },
     { "path": "../../packages/jobs/jobs" },

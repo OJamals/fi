@@ -1,16 +1,16 @@
-/** The side panel works independently of the native Computer Use helper. */
+/** The Chrome connector works independently of the native Computer Use helper. */
 import { useEffect, useState, type ReactNode } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ComputerUseProps } from './ComputerUseCard.tsx'
 import css from './IntegrationPage.module.css'
 
-type Action = 'setup' | 'launch' | 'connect'
+type Action = 'setup' | 'launch'
 type ChromeBridge = { chromeExtension?: (action: Action | 'available') => Promise<boolean> }
 
 /**
- * Offer a download in Web and native setup and pairing in Desktop.
+ * Offer a download in Web and native setup in Desktop.
  * @param props Localized Computer Use text.
- * @returns The chat extension setup controls.
+ * @returns The Chrome connector setup controls.
  */
 export function ChromeExtension({ t }: Pick<ComputerUseProps, 't'>): ReactNode {
   const chrome = (window as Window & { dshDesktop?: ChromeBridge }).dshDesktop?.chromeExtension
@@ -33,7 +33,7 @@ export function ChromeExtension({ t }: Pick<ComputerUseProps, 't'>): ReactNode {
       const opened = await chrome(action)
       if (action === 'setup') setStatus('setup')
       else if (!opened) setStatus('error')
-      else if (action === 'launch') setStatus('launch')
+      else setStatus('launch')
     } catch {
       setStatus('error')
     } finally {
@@ -43,9 +43,7 @@ export function ChromeExtension({ t }: Pick<ComputerUseProps, 't'>): ReactNode {
   return <section className={css.box} data-fi-chrome="" aria-busy={busy}>
     <div className={css.row}>
       <strong>{t('chromeTitle')}</strong>
-      {chrome
-        ? <Button size="sm" variant="outline" disabled={busy} onClick={() => { void run('connect') }}>{t('chromeConnect')}</Button>
-        : <a href="./assets/fi-for-chrome.zip" download="fi-for-chrome.zip">{t('chromeDownload')}</a>}
+      {!chrome && <a href="./assets/fi-for-chrome.zip" download="fi-for-chrome.zip">{t('chromeDownload')}</a>}
     </div>
     <div className={css.hint}>{t('chromeUse')}</div>
     {chrome ? <>
