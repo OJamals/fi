@@ -131,6 +131,7 @@ Every package below exports a Cordis plugin that a bundle patch can name in a Lo
 |---|---|---|
 | `@deepseek-ai/dsh-computer-use` | no | Exclusive named computer-use provider registration |
 | `@deepseek-ai/dsh-cua` | yes | Native macOS and Windows Computer Use with per-application consent |
+| `@deepseek-ai/dsh-cua-mcp` | no | Serve app and window operations through the fi-cli cua-mcp profile with MCP user approval. |
 
 ## context
 

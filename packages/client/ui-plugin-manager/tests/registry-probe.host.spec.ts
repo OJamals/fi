@@ -1,3 +1,4 @@
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { NPMMIRROR_REGISTRY, OFFICIAL_NPM_REGISTRY } from '@deepseek-ai/dsh-plugin-manager/registry'
@@ -11,6 +12,25 @@ async function mount(config: Partial<Config> = {}) {
   await ctx.plugin(PluginRegistryProbe, PluginRegistryProbe.Config(config))
   return { ctx, probe: ctx.pluginRegistryProbe }
 }
+
+it('streams only viewer-scoped activity and stays idle without Computer Use', async () => {
+  const { ctx, probe } = await mount()
+  const session = SessionId('active')
+  const viewer = new AbortController()
+  const collect = async () => {
+    const items = []
+    for await (const status of probe.watchComputerUse(session, null, viewer.signal)) items.push(status)
+    return items
+  }
+  expect(await collect()).toEqual([null])
+  const item = { application: 'Example', action: 'reading', preview: null }
+  const watch = vi.fn(async function* (_session: SessionId, _preview: null, _signal: AbortSignal) { yield item })
+  ctx.provide('cuaAccess', { watch } as never)
+  expect(await collect()).toEqual([item])
+  expect(watch).toHaveBeenCalledWith(session, null, expect.any(AbortSignal))
+  viewer.abort()
+  expect(watch.mock.calls[0]?.[2].aborted).toBe(true)
+})
 
 function transport() {
   const requests = new Map<string, ReturnType<typeof Promise.withResolvers<Response>> & { signal: AbortSignal }>()

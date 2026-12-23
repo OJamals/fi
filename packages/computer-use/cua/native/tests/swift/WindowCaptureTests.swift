@@ -4,7 +4,7 @@ import Testing
 @testable import CuaNative
 
 private final class HeldCapture: @unchecked Sendable {
-    typealias Completion = @Sendable (Result<CapturedPNG, NativeFailure>) -> Void
+    typealias Completion = @Sendable (Result<CapturedFrame, NativeFailure>) -> Void
     private let lock = NSLock()
     private var callbacks: [Completion?] = []
     let starts: AsyncStream<Int>.Continuation
@@ -21,7 +21,7 @@ private final class HeldCapture: @unchecked Sendable {
             callbacks[index] = nil
             return callback
         })
-        callback(.success(CapturedPNG(bytes: Data([1, 2, 3]), width: width, height: 1)))
+        callback(.success(CapturedFrame(content: .png(Data([1, 2, 3])), width: width, height: 1)))
     }
 }
 
@@ -78,4 +78,19 @@ private final class HeldCapture: @unchecked Sendable {
     #expect(source.count == 2)
     await worker.shutdown()
     starts.finish()
+}
+
+@Test func previewLimitsPixelSizeAndCannotRequestOCR() throws {
+    func parse(_ fields: String) throws -> RequestParameters {
+        let data = Data(#"{"id":"p","method":"screenshot","params":{"windowId":"9","appHandle":"a",\#(fields)}}"#.utf8)
+        return try RequestParameters(NativeRequest(data: data))
+    }
+    #expect(try parse(#""previewSize":640"#).integer("previewSize") == 640)
+    for fields in [#""previewSize":159"#, #""previewSize":1281"#, #""previewSize":400,"ocr":{}"#] {
+        #expect(throws: NativeFailure.self) { try parse(fields) }
+    }
+    let size = CGSize(width: 1280, height: 720)
+    #expect(WindowCapture.captureScale(native: 2, size: size, edge: nil) == 2)
+    #expect(WindowCapture.captureScale(native: 2, size: size, edge: 640) == 0.5)
+    #expect(WindowCapture.captureScale(native: 1, size: CGSize(width: 128, height: 256), edge: 640) == 1)
 }

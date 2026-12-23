@@ -3,7 +3,10 @@ import Foundation
 
 struct RequestParameters: Sendable {
     // The bundled macOS helper supports turn cleanup and filtering by window geometry.
-    static let fields = NativeProtocol.fields.merging(["dismissControlOverlay": [], "getState": ["viewport"]]) { $0.union($1) }
+    static let fields = NativeProtocol.fields.merging([
+        "dismissControlOverlay": [], "screenshot": ["ocr", "previewSize"], "getState": ["viewport", "findName", "findRole"],
+        "readControl": ["appHandle", "windowId", "snapshotId", "elementId"],
+    ]) { $0.union($1) }
     let values: [String: JSONValue]
     let usesAppKeyboard: Bool
     init(_ request: NativeRequest) throws {
@@ -25,6 +28,10 @@ struct RequestParameters: Sendable {
             }
         }
         self.values = values
+        if contains("previewSize") {
+            guard !contains("ocr") else { throw Self.invalid("A preview cannot request text recognition") }
+            _ = try integer("previewSize", in: 160...1280)
+        }
         if contains("windowId") { _ = try windowID() }
     }
     static func invalid(_ message: String) -> NativeFailure { NativeFailure(code: "INVALID_ARGUMENT", message: message) }

@@ -50,3 +50,15 @@ export interface ComputerUseSettings {
   applications?: CuaApplicationState
   failure?: string
 }
+
+/** Opaque selection for one approved app and window in a single turn. */
+export type CuaPreviewId = import('@deepseek-ai/dsh-brand').Branded<'CuaPreviewId'>
+
+/** Session-local status. The optional image is an ephemeral PNG for the current viewer. */
+export interface CuaActivity {
+  application: string
+  action: 'reading' | 'typing' | 'scrolling' | 'pointing' | 'working'
+  preview: CuaPreviewId | null
+  png?: string
+  unavailable?: true
+}

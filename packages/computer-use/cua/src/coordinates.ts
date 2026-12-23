@@ -23,7 +23,7 @@ export class CuaCoordinates {
    * @param windows - freshly observed windows.
    * @param windowId - selected window for a scoped observation; omission means a complete application inventory.
    */
-  observe(appHandle: CuaAppHandle, windows: readonly CuaWindowInfo[], windowId?: string): void {
+  observe(appHandle: CuaAppHandle, windows: readonly Pick<CuaWindowInfo, 'windowId' | 'bounds'>[], windowId?: string): void {
     const previous = this.applications.get(appHandle)
     const current = new Map<string, Frame>(windowId === undefined ? [] : previous)
     if (windowId !== undefined && !windows.some(window => window.windowId === windowId)) current.delete(windowId)

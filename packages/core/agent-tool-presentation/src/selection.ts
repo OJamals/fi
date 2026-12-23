@@ -5,7 +5,13 @@ export const discovery = 'describe_tool'
 const inspect = ['read', 'glob', 'grep']
 const modify = [...inspect, 'edit', 'write', 'apply_patch', 'bash', 'pwsh']
 const web = ['web_search', 'web_fetch']
-const browser = /\b(?:chrome|chromium|firefox|safari|microsoft edge|browser|computer use)\b|浏览器|电脑操作/iu
+const browser = /\b(?:chrome|chromium|browser)\b|浏览器/iu
+const otherBrowser = /\b(?:firefox|safari|microsoft edge|edge browser|(?:in|use|using|open) edge|brave|opera|vivaldi|arc browser)\b|火狐/iu
+const native = /\b(?:desktop|computer use|native app|screenshot|screen)\b|桌面|电脑操作|屏幕|截图/iu
+const interaction = /\b(?:click|fill|choose|select|tick|untick|check off|type|submit|press|expand|collapse)\b|点击|填写|填入|输入|选中|勾选|提交|展开|收起/iu
+const navigation = /\b(?:open|go to|navigate to|visit|launch)\b|打开|访问|前往/iu
+const publicResearch = /\b(?:research|sources|online|public web|internet|search the web)\b|调研|联网|搜索引擎/iu
+const url = /https?:\/\/[^\s，。；！？]+/giu
 const tabs = /\btabs?\b(?! (?:key|characters?|indentation|width|size|to spaces)\b)|标签页|頁籤/iu
 const launchApp = /\b(?:open|launch|activate) (?:codex|chatgpt)\b/iu
 const desktopAction = /\b(?:hover(?:ing)? (?:over|on|the)|(?:open|start|create) (?:a )?new chat)\b|鼠标悬停|新建聊天/iu
@@ -14,7 +20,6 @@ const groups: readonly [RegExp, readonly string[]][] = [
   [/\b(?:fix|debug|refactor|implement|edit|patch|modify|update|build|tests?|install)\b|修复|调试|实现|修改|测试/iu, modify],
   [/\b(?:terminal|shell|command|git|run|npm|pnpm|pytest|cargo|makefile)\b|终端|执行/iu, modify],
   [/\b(?:plugins?|cordis|presets?|extensions?)\b|插件|预设/iu, ['cordis_inspect_list', 'cordis_inspect_query', 'plugin_manager']],
-  [/\b(?:screen|screenshot|desktop|click)\b|屏幕|截图|点击/iu, ['cua', 'read_image']],
   [/\b(?:delegate|subagents?|parallel)\b|子代理|并行/iu, ['subagent', 'subagent_fork', 'list_agents']],
   [/\bworkflows?\b|工作流/iu, ['workflow']],
   [/\bgoals?\b|目标/iu, ['create_goal', 'get_goal', 'update_goal']],
@@ -53,35 +58,50 @@ export function avoidsTools(request: string): boolean {
  * @param request - the active human task.
  * @param project - whether the working directory contains a project marker.
  * @param names - current visible bindings, including plugin tools.
+ * @param chromeActive - whether this agent recently operated a tab through the connected tool.
  * @returns SDK binding names to document in full.
  */
-export function selectBindings(request: string, project: boolean, names: readonly string[]): Set<string> {
+export function selectBindings(request: string, project: boolean, names: readonly string[], chromeActive = false): Set<string> {
   request = question(request)
   const selected = new Set([discovery, 'skill'])
   if (avoidsTools(request)) return selected
-  const workspace = local.test(request) || file.test(request)
-  const coding = workspace || /\b(?:code|function|script|program|class|algorithm|sql)\b|代码|函数|脚本/iu.test(request)
-  const writing = /\b(?:write|draft|compose|rewrite)\b|撰写|写/iu.test(request)
-  const search = searchTerms.test(request)
-  const tabTask = tabs.test(request)
-  const scrolling = scrollAction.test(request)
-  const projectTask = project && !writing && !tabTask && !browser.test(request) && !online.test(request)
+  const words = request.replace(url, ' ')
+  const workspace = local.test(words) || file.test(words)
+  const coding = workspace || /\b(?:code|function|script|program|class|algorithm|sql)\b|代码|函数|脚本/iu.test(words)
+  const writing = /\b(?:write|draft|compose|rewrite)\b|撰写|写/iu.test(words)
+  const search = searchTerms.test(words)
+  const tabTask = tabs.test(words)
+  const scrolling = scrollAction.test(words)
+  const namedBrowser = otherBrowser.test(words)
+  const appTask = native.test(words) || launchApp.test(words) || desktopAction.test(words)
+  const browse = browser.test(words) || namedBrowser
+  const directUrl = words !== request && (interaction.test(words) || navigation.test(words))
+  const research = publicResearch.test(words)
+  const followUp = chromeActive && interaction.test(words) && !coding && !research
+  const browserTask = browse && (!(search || research)
+    || /\b(?:in|use|using) (?:chrome|chromium|the browser|firefox|safari|(?:microsoft )?edge|brave|opera|vivaldi|arc)\b/iu.test(words))
+  const interact = tabTask || scrolling || directUrl || browserTask
+  const chromeTask = names.includes('chrome') && !namedBrowser && !appTask
+    && (interact || followUp || /\bthis page\b|当前网页/iu.test(words))
+  const projectTask = project && !writing && !tabTask && !browse && !chromeTask && !online.test(request)
   const inspecting = projectTask || /\b(?:inspect|review|read|trace)\b|检查|审查/iu.test(request)
   const add = (tools: readonly string[]) => { for (const name of tools) selected.add(name) }
-  if (scrolling || tabTask || browser.test(request) || desktopAction.test(request) || launchApp.test(request)) add(['cua', 'read_image'])
+  if (chromeTask) add(['chrome'])
+  else if (interact || appTask || /\bclick\b|点击/iu.test(words)) add(['cua', 'read_image'])
   if (writing && coding) add(modify)
-  else if (coding || (!scrolling && inspecting)) add(inspect)
+  else if (coding || (!scrolling && !chromeTask && inspecting)) add(inspect)
   for (const [pattern, tools] of groups) {
-    if (pattern.test(request)) add(tools)
+    if (pattern.test(words)) add(tools)
   }
   const visible = new Set(names)
-  for (const [name] of request.matchAll(/[\p{L}\p{N}_-]+/gu)) {
-    if (name === 'read' && scrolling && !coding && !request.includes('tools.read')) continue
+  for (const [name] of words.matchAll(/[\p{L}\p{N}_-]+/gu)) {
+    if (name === 'chrome' && !words.includes('tools.chrome') && words !== 'chrome') continue
+    if (name === 'read' && (scrolling || chromeTask) && !coding && !request.includes('tools.read')) continue
     if (name === 'write' && !coding && !request.includes('tools.write') && request !== 'write') continue
     if (visible.has(name)) selected.add(name)
   }
   if (offline.test(request)) {
     for (const name of web) selected.delete(name)
-  } else if (online.test(request) || (search && !coding && !tabTask && !scrolling)) add(web)
+  } else if (research || (!interact && !chromeTask && (online.test(request) || (search && !coding)))) add(web)
   return selected
 }

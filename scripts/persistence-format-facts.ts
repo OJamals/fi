@@ -38,16 +38,15 @@ function historicalSchema(entry: PersistenceFormatEntry, language: Language): st
   ].join('\n')
 }
 
-function formatIndex(formats: PersistenceFormats, language: Language): string {
-  const path = (target: string): string => posix.relative('docs/persistence-changes/historical-formats',
-    language === 'zh' && target.endsWith('.md') ? target.replace(/\.md$/u, '.zh.md') : target)
+function formatIndex(formats: PersistenceFormats): string {
+  const path = (target: string): string => posix.relative('docs/persistence-changes/historical-formats', target)
   return [
-    language === 'en' ? '| Format | Source | Reference | Machine schema | Roots / types |' : '| 格式 | 来源 | 参考文档 | 机器 schema | 根类型 / 类型 |',
+    '| Format | Source | Reference | Machine schema | Roots / types |',
     '|---|---|---|---|---|',
     ...formats.entries.map((entry) => {
-      const source = entry.source === undefined ? language === 'en' ? 'Current checkout' : '当前工作树'
+      const source = entry.source === undefined ? 'Current checkout'
         : 'tag' in entry.source ? `\`${entry.source.tag}\`` : `PR #${entry.source.pullRequest}`
-      const label = entry.version === formats.currentVersion ? language === 'en' ? 'Current catalog' : '当前目录' : `V${entry.version}`
+      const label = entry.version === formats.currentVersion ? 'Current catalog' : `V${entry.version}`
       return `| ${entry.version} | ${source} | [${label}](${path(entry.document)}) | [JSON](${path(entry.schemaPath)}) | ${entry.inventory.roots.length} / ${entry.inventory.types.length} |`
     }),
   ].join('\n')
@@ -57,7 +56,7 @@ function formatIndex(formats: PersistenceFormats, language: Language): string {
  * Refresh bounded schema regions and the format index, preserving authored evidence.
  * @param root - repository with both document languages and factual markers.
  * @param formats - complete validated versions through the current writer.
- * @returns paired references and consistency records without modifying files.
+ * @returns archived references, their consistency records and the English index.
  */
 export function persistenceFormatFactArtifacts(root: string, formats: PersistenceFormats): PersistenceArtifact[] {
   const artifacts: PersistenceArtifact[] = []
@@ -69,10 +68,6 @@ export function persistenceFormatFactArtifacts(root: string, formats: Persistenc
     artifacts.push(...renderPersistencePair(root, entry.document, render('en'), render('zh')))
   }
   const index = 'docs/persistence-changes/historical-formats/README.md'
-  const renderIndex = (language: Language): string => {
-    const path = language === 'en' ? index : index.replace(/\.md$/u, '.zh.md')
-    return replaceRegion(readFileSync(join(root, path), 'utf8'), 'index', formatIndex(formats, language), path)
-  }
-  artifacts.push(...renderPersistencePair(root, index, renderIndex('en'), renderIndex('zh')))
+  artifacts.push({ path: index, content: replaceRegion(readFileSync(join(root, index), 'utf8'), 'index', formatIndex(formats), index) })
   return artifacts
 }

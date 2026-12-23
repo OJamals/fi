@@ -351,6 +351,7 @@ describe('loadProfile', () => {
     expect(PROFILE_TEMPLATES.sdk).toEqual({
       bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-sdk-app', '@fi/runtime-bundle'],
     })
+    expect(PROFILE_TEMPLATES['cua-mcp']).toEqual({ bundles: ['@deepseek-ai/dsh-cua-mcp'] })
     expect(PROFILE_TEMPLATES['sdk-minimal']).toEqual({
       bundles: ['@deepseek-ai/dsh-sdk-minimal'],
     })

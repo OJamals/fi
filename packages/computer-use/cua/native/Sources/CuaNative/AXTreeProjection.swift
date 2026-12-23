@@ -17,7 +17,7 @@ enum AXTreeProjection {
     }
 
     static func project(roots: AXObservedChildren, focusedWindowID: UInt32?, windowScoped: Bool,
-                        maxElements: Int, maxDepth: Int, includeMenus: Bool, details: Bool, numbered: Bool = false, viewport: WindowBounds? = nil,
+                        maxElements: Int, maxDepth: Int, includeMenus: Bool, details: Bool, numbered: Bool = false, viewport: WindowBounds? = nil, query: ControlQuery? = nil,
                         checkCancellation: () throws -> Void, read: (AXUIElement) throws -> AXReadNode) throws -> AXProjection {
         var visited: [CFHashCode: [AXUIElement]] = [:]
         var count = 0
@@ -33,6 +33,8 @@ enum AXTreeProjection {
         var treeLines: [AXTreeLine] = []
         var elements: [JSONValue] = []
         var indexed: [Int: AXUIElement] = [:]
+        var controls: [AXUIElement: ObservedControl] = [:]
+        var rowStack: [ControlRow] = []
         var pending = roots.entries.reversed().map { (element: $0, level: 0, depth: 0, parent: Optional<AXUIElement>.none) }
         while let (entry, level, depth, parent) = pending.popLast() {
             try checkCancellation()
@@ -55,10 +57,24 @@ enum AXTreeProjection {
                 continue
             }
             var node = observation.text
+            while let row = rowStack.last, row.depth >= depth { rowStack.removeLast() }
+            let identity = ControlIdentity(node)
+            if node.role == "AXRow" || node.role == "AXListItem" || (node.role == "AXCell" && rowStack.isEmpty) {
+                rowStack.append(ControlRow(element: element, identity: identity, depth: depth))
+            }
             let transparent = node.omitted || viewport.map { !intersects(node, $0) } == true
-            if !transparent {
+            if !transparent && (query?.matches(node) ?? true) {
+                if node.addressable { controls[element] = ObservedControl(identity: identity, row: rowStack.last, depth: depth) }
                 node.index = node.addressable ? (numbered ? treeLines.count : indexed.count) : nil
-                if numbered {
+                if query != nil {
+                    // Filtered reads transfer only matching control names and live references.
+                    if let index = node.index {
+                        indexed[index] = element
+                        elements.append(.object(["elementId": .string(String(index)), "role": .string(node.role),
+                                                 "title": node.title.map(JSONValue.string) ?? .null,
+                                                 "description": node.description.map(JSONValue.string) ?? .null]))
+                    }
+                } else if numbered {
                     let id = treeLines.count
                     let line = AXTreeLine(element: element, parent: parent, depth: level, id: id,
                                           body: AXTextFormatter.body(node, details: details, inlineFocusAndSelection: false), focused: node.focused == true,
@@ -68,7 +84,7 @@ enum AXTreeProjection {
                 } else {
                     lines.append(AXTextFormatter.line(node, level: level, details: details))
                 }
-                if let index = node.index {
+                if query == nil, let index = node.index {
                     indexed[index] = element
                     let frame: JSONValue = node.bounds.map { .array([.number($0.x), .number($0.y), .number($0.width), .number($0.height)]) } ?? .null
                     elements.append(.object([
@@ -82,8 +98,8 @@ enum AXTreeProjection {
                         "selectedRange": node.selectedRange.map { .array([.number(Double($0.location)), .number(Double($0.length))]) } ?? .null,
                     ]))
                 }
-                if node.role == "AXMenuBarItem" && !includeMenus { menusCollapsed = true; continue }
             }
+            if !transparent && node.role == "AXMenuBarItem" && !includeMenus { menusCollapsed = true; continue }
             let childLevel = transparent ? level : level + 1
             let children = observation.children
             if children.hasUnreadableElements { hasUnreadableElements = true }
@@ -95,7 +111,7 @@ enum AXTreeProjection {
         }
         if menusCollapsed { lines.append("Menu contents omitted; request includeMenus=true to expand.") }
         if elementLimitReached || depthLimitReached { lines.append(AXTextFormatter.truncation(maxElements: elementLimitReached ? maxElements : nil, maxDepth: depthLimitReached ? maxDepth : nil)) }
-        return AXProjection(frame: menusCollapsed ? .menusCollapsed : .tree, tree: lines.joined(separator: "\n"), lines: treeLines, elements: elements, indexed: indexed,
+        return AXProjection(frame: menusCollapsed ? .menusCollapsed : .tree, tree: lines.joined(separator: "\n"), lines: treeLines, elements: elements, indexed: indexed, controls: controls,
                             focusedWindowID: focusedWindowID, truncated: elementLimitReached || depthLimitReached, hasUnreadableElements: hasUnreadableElements)
     }
 }

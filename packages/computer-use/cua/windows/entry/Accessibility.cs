@@ -9,7 +9,10 @@ namespace DeepSeek.Cua.Windows;
 
 /// <summary>A retained element of a snapshot. <c>ObservedCenter</c> is the center of its bounding rectangle in the
 /// physical pixels of its window when the snapshot was read, or null when it had no bounds.</summary>
-internal sealed record ElementReference(AutomationElement Element, WindowState Window, (double X, double Y)? ObservedCenter);
+internal sealed record ElementReference(AutomationElement Element, WindowState Window, (double X, double Y)? ObservedCenter,
+    ControlIdentity Identity, RowIdentity? Row, int Depth);
+internal sealed record ControlIdentity(ControlType? Type, string Name, string AutomationId, string Help);
+internal sealed record RowIdentity(string RuntimeId, ControlIdentity Identity, int Depth);
 internal sealed record Snapshot(string Id, nint Scope, WindowState[] Windows, IReadOnlyDictionary<string, ElementReference> Elements);
 
 internal static class Accessibility
@@ -25,7 +28,8 @@ internal static class Accessibility
     ];
 
     internal static object State(AppState app, nint selected, int maximumElements, int maximumDepth,
-        bool includeMenus, bool details, bool showDiff, WindowNotifications? notifications, RequestContext context)
+        bool includeMenus, bool details, bool showDiff, WindowNotifications? notifications, RequestContext context,
+        string? findName = null, string? findRole = null)
     {
         var all = Windows.Refresh(app, context);
         var target = Windows.Resolve(app, selected, context);
@@ -37,8 +41,26 @@ internal static class Accessibility
         if (!showDiff && notifications != null) context.Ax(() => { notifications.Stop(); return true; });
         var rows = new List<string>();
         var elements = new Dictionary<string, ElementReference>(StringComparer.Ordinal);
+        var rowStack = new Stack<RowIdentity>();
+        var currentDepth = 0;
+        var matches = new List<object>();
+        void Visit(AutomationElement element, string runtimeId, int depth)
+        {
+            currentDepth = depth;
+            while (rowStack.Count > 0 && rowStack.Peek().Depth >= depth) rowStack.Pop();
+            var type = Property(element, AutomationElement.ControlTypeProperty) as ControlType;
+            if (type == ControlType.ListItem || type == ControlType.TreeItem || type == ControlType.DataItem)
+                rowStack.Push(new RowIdentity(runtimeId, Identity(element), depth));
+        }
+        bool Matches(AccessibilityNode node)
+        {
+            var name = string.IsNullOrWhiteSpace(node.Name) ? node.HelpText : node.Name;
+            return node.Enabled != false && (findRole == null || node.ControlType == findRole)
+                && name != null && name.IndexOf(findName!, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
         var cache = new CacheRequest { AutomationElementMode = AutomationElementMode.Full, TreeScope = TreeScope.Element };
-        foreach (var property in Properties.Concat(PatternActions.Patterns.Select(pattern => pattern.Available))) cache.Add(property);
+        foreach (var property in findName == null ? Properties.Concat(PatternActions.Patterns.Select(pattern => pattern.Available)) : Summary)
+            cache.Add(property);
         var bytes = 0;
         void Add(string row)
         {
@@ -48,9 +70,8 @@ internal static class Accessibility
         }
         var geometry = target.Geometry(app, context);
         var source = new AccessibilitySource<AutomationElement>(
-            element => WindowNotifications.Id(context.Ax(element.GetRuntimeId))
-                ?? throw new NativeFailure("STALE_SNAPSHOT", "An element has no RuntimeId; read fresh state"),
-            element => Read(element, target, geometry, context),
+            element => Id(element, context),
+            element => findName == null ? Read(element, target, geometry, context) : Brief(element),
             element => context.Ax(() => TreeWalker.ControlViewWalker.GetFirstChild(element, cache)),
             element => context.Ax(() => TreeWalker.ControlViewWalker.GetNextSibling(element, cache)),
             error => error is ElementNotAvailableException,
@@ -60,9 +81,12 @@ internal static class Accessibility
             {
                 (double X, double Y)? center = Property(element, AutomationElement.BoundingRectangleProperty) is System.Windows.Rect { IsEmpty: false } bounds
                     ? (bounds.X + bounds.Width / 2 - geometry.Pixels.Left, bounds.Y + bounds.Height / 2 - geometry.Pixels.Top) : null;
-                elements.Add(runtimeId, new(element, target, center));
+                var identity = Identity(element);
+                elements.Add(runtimeId, new(element, target, center, identity, rowStack.Count > 0 ? rowStack.Peek() : null, currentDepth));
+                if (findName != null)
+                    matches.Add(new { elementId = runtimeId, role = ControlTypeName(identity.Type), title = identity.Name, description = identity.Help });
                 if (eventRows.ContainsKey(runtimeId)) eventRows[runtimeId] = row[2..];
-            });
+            }, Visit, findName != null ? Matches : null);
         try
         {
             var root = context.Ax(() => AutomationElement.FromHandle(target.Handle).GetUpdatedCache(cache));
@@ -103,7 +127,46 @@ internal static class Accessibility
         app.Snapshots[selected] = snapshot;
         if (showDiff && complete) notifications!.LastSnapshot = snapshot.Id;
         target.Observe(after);
+        if (findName != null) return new
+        {
+            result.appHandle, result.windowId, result.focusedWindowId, result.snapshotId, result.windows,
+            result.truncated, result.hasUnreadableElements, tree = "", elements = matches,
+        };
         return result;
+    }
+
+    private static readonly AutomationProperty[] Summary = [
+        AutomationElement.ControlTypeProperty, AutomationElement.NameProperty, AutomationElement.HelpTextProperty,
+        AutomationElement.AutomationIdProperty, AutomationElement.IsEnabledProperty, AutomationElement.HasKeyboardFocusProperty,
+        AutomationElement.BoundingRectangleProperty, SelectionItemPattern.IsSelectedProperty, ExpandCollapsePattern.ExpandCollapseStateProperty,
+    ];
+
+    private static ControlIdentity Identity(AutomationElement element) => new(
+        Property(element, AutomationElement.ControlTypeProperty) as ControlType, Text(element, AutomationElement.NameProperty),
+        Text(element, AutomationElement.AutomationIdProperty), Text(element, AutomationElement.HelpTextProperty));
+
+    private static string Id(AutomationElement element, RequestContext context) => WindowNotifications.Id(context.Ax(element.GetRuntimeId))
+        ?? throw new NativeFailure("STALE_SNAPSHOT", "An element has no RuntimeId; read fresh state");
+
+    private static AccessibilityNode Brief(AutomationElement element)
+    {
+        var identity = Identity(element);
+        return new() { ControlType = ControlTypeName(identity.Type), Name = identity.Name, HelpText = identity.Help,
+            Enabled = Property(element, AutomationElement.IsEnabledProperty) as bool? };
+    }
+
+    internal static object ReadControl(AppState app, WindowState target, string snapshotId, string elementId, RequestContext context)
+    {
+        var element = Element(app, target, snapshotId, elementId, context).Element;
+        var state = Property(element, ExpandCollapsePattern.ExpandCollapseStateProperty);
+        return new {
+            appHandle = app.Handle, windowId = target.Id.ToString(CultureInfo.InvariantCulture), snapshotId, elementId,
+            role = ControlTypeName(Identity(element).Type),
+            enabled = Property(element, AutomationElement.IsEnabledProperty) as bool?,
+            selected = Property(element, SelectionItemPattern.IsSelectedProperty) as bool?,
+            focused = Property(element, AutomationElement.HasKeyboardFocusProperty) as bool?,
+            expanded = state is ExpandCollapseState.Expanded ? true : state is ExpandCollapseState.Collapsed ? false : (bool?)null,
+        };
     }
 
     private static object Property(AutomationElement element, AutomationProperty property) => element.GetCachedPropertyValue(property, true);
@@ -212,7 +275,19 @@ internal static class Accessibility
         if (!snapshot.Elements.TryGetValue(elementId, out var element)) throw new NativeFailure("INVALID_ELEMENT", "Use an elementId from this snapshot");
         if (element.Window.Id != window.Id)
             throw new NativeFailure("STALE_SNAPSHOT", "The element belongs to another window; read fresh AX state");
-        return element;
+        var cache = new CacheRequest { AutomationElementMode = AutomationElementMode.Full, TreeScope = TreeScope.Element };
+        foreach (var property in Summary) cache.Add(property);
+        NativeFailure Changed() => new("STALE_SNAPSHOT", "The control or its row changed. Read fresh state before acting.");
+        var current = context.Ax(() => element.Element.GetUpdatedCache(cache));
+        if (Identity(current) != element.Identity || Id(current, context) != elementId) throw Changed();
+        if (element.Row is { } row && row.Depth < element.Depth)
+        {
+            var parent = current;
+            for (int depth = element.Depth; depth > row.Depth; depth--)
+                parent = context.Ax(() => TreeWalker.ControlViewWalker.GetParent(parent, cache)) ?? throw Changed();
+            if (Id(parent, context) != row.RuntimeId || Identity(parent) != row.Identity) throw Changed();
+        }
+        return element with { Element = current };
     }
 
     internal static void RequireSnapshot(AppState app, string snapshotId, nint windowId)

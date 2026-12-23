@@ -192,6 +192,9 @@ export const PROFILE_TEMPLATES: Record<string, ProfileTemplate> = {
   sdk: {
     bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-sdk-app', '@fi/runtime-bundle'],
   },
+  'cua-mcp': {
+    bundles: ['@deepseek-ai/dsh-cua-mcp'],
+  },
   'sdk-minimal': {
     bundles: ['@deepseek-ai/dsh-sdk-minimal'],
   },

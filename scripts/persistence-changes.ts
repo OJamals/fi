@@ -82,10 +82,10 @@ export interface PersistenceChangeProse {
   readonly verification: string
 }
 
-/** Explicit bilingual prose; the CLI supplies no compatibility or validation claims. */
+/** English prose and optional legacy translations; the CLI supplies no compatibility or validation claims. */
 export interface PersistenceChangeProsePair {
   readonly en: PersistenceChangeProse
-  readonly zh: PersistenceChangeProse
+  readonly zh?: PersistenceChangeProse
 }
 
 interface ReportedChange extends PersistenceTypeChange {
@@ -657,6 +657,9 @@ function readPersistenceEntries(root: string, allowIncompleteId?: string): Persi
     if (!snapshots.delete(snapshotName)) throw new Error(`${filename}: missing schema snapshot ${snapshotName}`)
     const snapshot = parsePersistenceSnapshot(JSON.parse(readFileSync(join(directory, snapshotName), 'utf8')))
     const translatedName = `${change.id}.zh.md`
+    if (!files.includes(translatedName) && !files.includes(`${change.id}.i18n.yaml`) && !source.includes(translatedName)) {
+      return { record: change, snapshot }
+    }
     if (!files.includes(translatedName)) throw new Error(`${filename}: missing Chinese counterpart`)
     const translated = readFileSync(join(directory, translatedName), 'utf8').replaceAll('\r\n', '\n')
     const englishBlock = source.match(/^```yaml persistence-change[^\S\n]*\n([\s\S]*?)^```[^\S\n]*$/mu)?.[1]
@@ -756,12 +759,12 @@ function machineBlock(change: PersistenceChangeRecord): string {
     ...change.changes.flatMap(item => [`  - root: ${JSON.stringify(item.root)}`, `    previous: ${item.previous === null ? 'null' : JSON.stringify(item.previous)}`, `    after: ${item.after === null ? 'null' : JSON.stringify(item.after)}`, `    decision: ${item.decision}`]), '```'].join('\n')
 }
 
-function scaffold(change: PersistenceChangeRecord, chinese: boolean, prose?: PersistenceChangeProse): string {
+function scaffold(change: PersistenceChangeRecord, chinese: boolean, paired: boolean, prose?: PersistenceChangeProse): string {
   const summary = chinese ? '概述' : 'Summary'
   const compatibility = chinese ? '兼容性' : 'Compatibility'
   const verification = chinese ? '验证' : 'Verification'
   return ['---', `description: ${JSON.stringify(chinese ? '记录持久化类型更改及其兼容性确认。' : 'Records a persistence type transition and its compatibility acknowledgement.')}`, 'kind: persistence-change', '---', '',
-    `# ${change.id}`, '', chinese ? `[English](${change.id}.md) | 中文` : `English | [中文](${change.id}.zh.md)`, '',
+    `# ${change.id}`, '', ...paired ? [chinese ? `[English](${change.id}.md) | 中文` : `English | [中文](${change.id}.zh.md)`, ''] : [],
     `## ${summary}`, '', prose?.summary ?? EXPLANATION_PLACEHOLDER, '', '## ' + (chinese ? '目录' : 'Table of Contents'), '',
     `- [${chinese ? '声明' : 'Declaration'}](#declaration)`, `- [${compatibility}](#compatibility)`, `- [${verification}](#verification)`, `- [${chinese ? '开发备注' : 'Dev Note'}](#dev-note)`, '',
     '<a id="declaration"></a>', `## ${chinese ? '声明' : 'Declaration'}`, '', machineBlock(change), '',
@@ -775,8 +778,8 @@ function scaffold(change: PersistenceChangeRecord, chinese: boolean, prose?: Per
  */
 export function parsePersistenceProse(value: unknown): PersistenceChangeProsePair {
   const pair = record(value, 'persistence prose')
-  keys(pair, ['en', 'zh'], 'persistence prose')
-  for (const locale of ['en', 'zh']) {
+  keys(pair, ['en'], 'persistence prose', ['zh'])
+  for (const locale of Object.keys(pair)) {
     const sections = record(pair[locale], `persistence prose ${locale}`)
     keys(sections, ['summary', 'compatibility', 'verification'], `persistence prose ${locale}`)
     for (const [name, value] of Object.entries(sections)) {
@@ -866,17 +869,21 @@ function executeCommand(
   })) }
   const snapshot: PersistenceSchemaInventory = { formatVersion: current.formatVersion, roots, types: [] }
   validatePersistenceHistory([...prior, { record: change, snapshot }])
+  const paired = existing ? existsSync(join(directory, `${id}.zh.md`)) : prose?.zh !== undefined
+  if (existing && prose && paired !== (prose.zh !== undefined)) throw new Error(`${id}: supply the existing record languages`)
   const document = (chinese: boolean): string => {
     const supplied = chinese ? prose?.zh : prose?.en
-    return existing === undefined ? scaffold(change, chinese, supplied)
+    return existing === undefined ? scaffold(change, chinese, paired, supplied)
       : updateDocument(readFileSync(join(directory, `${id}${chinese ? '.zh' : ''}.md`), 'utf8'), change, chinese, supplied)
   }
   const english = document(false)
-  const chinese = document(true)
+  const chinese = paired ? document(true) : undefined
   parseDocument(english, `${id}.md`, prose === undefined && existing === undefined)
-  parseDocument(chinese, `${id}.md`, prose === undefined && existing === undefined)
+  if (chinese !== undefined) parseDocument(chinese, `${id}.md`, prose === undefined && existing === undefined)
   const recordFiles = [
-    ...renderPersistencePair(root, `${HISTORY_DIRECTORY}/${id}.md`, english, chinese),
+    ...chinese === undefined
+      ? [{ path: `${HISTORY_DIRECTORY}/${id}.md`, content: english }]
+      : renderPersistencePair(root, `${HISTORY_DIRECTORY}/${id}.md`, english, chinese),
     { path: `${HISTORY_DIRECTORY}/${id}.schema.json`, content: JSON.stringify(snapshot, null, 2) + '\n' },
   ]
   if (!update && recordFiles.some(file => existsSync(join(root, file.path)))) throw new Error(`${id}: acknowledgement file already exists`)
@@ -884,11 +891,11 @@ function executeCommand(
   for (const file of outputs) mkdirSync(resolve(root, file.path, '..'), { recursive: true })
   for (const file of outputs) writeFileSync(resolve(root, file.path), file.content, { flag: recordFiles.includes(file) && !update ? 'wx' : 'w' })
   const completion = baseline
-    ? 'Complete both record documents and refresh their translation pairing.'
+    ? 'Complete the record document.'
     : `Complete the compatibility and verification prose with --update ${id} --prose FILE.`
   const message = existing === undefined && prose === undefined
-    ? `Created ${HISTORY_DIRECTORY}/${id}.md and paired schema files. ${completion}`
-    : `${update ? 'Updated' : 'Created'} ${HISTORY_DIRECTORY}/${id}.md; schema artifacts and bilingual pairing are current.`
+    ? `Created ${HISTORY_DIRECTORY}/${id}.md and schema files. ${completion}`
+    : `${update ? 'Updated' : 'Created'} ${HISTORY_DIRECTORY}/${id}.md; schema artifacts are current.`
   return { schemaVersion: 1, ok: true, operation, recordId: id, message,
     changes: differences,
     roots: rootTransitions(history, current), files: outputs.map(file => file.path) }

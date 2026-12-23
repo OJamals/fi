@@ -293,6 +293,14 @@
               "type": "string",
               "minLength": 1
             },
+            "findName": {
+              "type": "string",
+              "minLength": 1
+            },
+            "findRole": {
+              "type": "string",
+              "minLength": 1
+            },
             "includeMenus": {
               "description": "Expand menu contents; omitted or false shows menu-bar entries only.",
               "type": "boolean"
@@ -320,6 +328,56 @@
             "appHandle",
             "maxElements",
             "maxDepth"
+          ],
+          "additionalProperties": false
+        },
+        "prepare": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string",
+          "const": "readControl"
+        },
+        "params": {
+          "type": "object",
+          "properties": {
+            "appHandle": {
+              "type": "string",
+              "minLength": 1
+            },
+            "windowId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "snapshotId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "elementId": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Opaque string defined by the platform provider, valid for at least the lifetime of one snapshot."
+            }
+          },
+          "required": [
+            "appHandle",
+            "windowId",
+            "snapshotId",
+            "elementId"
           ],
           "additionalProperties": false
         },
@@ -1453,6 +1511,49 @@
             "windowId": {
               "type": "string",
               "minLength": 1
+            },
+            "previewSize": {
+              "type": "integer",
+              "minimum": 160,
+              "maximum": 1280
+            },
+            "ocr": {
+              "type": "object",
+              "properties": {
+                "x": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 999
+                },
+                "y": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 999
+                },
+                "width": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000
+                },
+                "height": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000
+                },
+                "maxLines": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+                }
+              },
+              "required": [
+                "x",
+                "y",
+                "width",
+                "height",
+                "maxLines"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [

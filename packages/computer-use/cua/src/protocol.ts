@@ -2,6 +2,7 @@
 import { Buffer } from 'node:buffer'
 import { z } from 'zod'
 import type { ObjectJsonSchema } from '@deepseek-ai/dsh-tools'
+import { Region } from './region-ocr.ts'
 import type { CuaAppHandle, CuaSnapshotId } from './types.ts'
 
 const windowId = z.string().min(1)
@@ -98,6 +99,7 @@ function requestSchema<I extends z.ZodRawShape>(input: I) {
       maxElements: traversalLimit.optional().describe('Maximum nodes to visit on this read. Omission uses the provider setting.'),
       maxDepth: traversalLimit.optional().describe('Maximum depth to traverse on this read. Omission uses the provider setting.'),
     }),
+    operation('readControl', { ...snapshot, windowId }),
     operation('listActions', snapshot),
     operation('getActionSchema', { action: z.string().min(1) }),
     operation('performAction', { ...snapshot, action: z.string().min(1), argument: jsonValue.optional() }),
@@ -119,6 +121,7 @@ function requestSchema<I extends z.ZodRawShape>(input: I) {
     z.object({ method: z.literal('scroll'), params: scrollParams }).strict(),
     z.object({ method: z.literal('drag'), params: z.union(dragTargets.map(target => target.extend(input))) }).strict(),
     operation('screenshot', window),
+    operation('readText', { ...window, region: Region, maxLines: z.int().min(1).max(100) }),
   ])
 }
 

@@ -1580,6 +1580,19 @@ describe('the run_code dispatch bridge', () => {
     })
   })
 
+  it('explains a silent TypeScript arrow function without evaluating it again', async () => {
+    const { ctx, runtime } = await setup({ mode: 'ptc' })
+    const program = 'async () => { return await tools.echo({ value: "hello" }) }'
+    const run = vi.fn(async () => ({ logs: [] }))
+    runtime.behavior = run
+    const result = await runCode(ctx, program)
+    expect(run).toHaveBeenCalledTimes(1)
+    const [message] = result.content
+    expect(message?.type === 'text' && message.text).toContain('Omit the outer async')
+    runtime.behavior = async () => ({ logs: ['visible'] })
+    expect((await runCode(ctx, program)).content).toEqual([{ type: 'text', text: 'visible' }])
+  })
+
   it('rejects a whitespace-only description with a structured isError', async () => {
     const { ctx } = await setup({ mode: 'ptc' })
     const result = await runCode(ctx, 'return 1', { description: '   ' })

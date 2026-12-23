@@ -5,25 +5,30 @@ import CoreGraphics
 import ImageIO
 import UniformTypeIdentifiers
 
-struct CapturedPNG: Sendable { let bytes: Data; let width: Int; let height: Int }
+struct CapturedFrame: Sendable {
+    enum Content: Sendable { case png(Data), text([String: JSONValue]) }
+    let content: Content
+    let width: Int
+    let height: Int
+}
 
 private final class CaptureCompletion: @unchecked Sendable {
     private let lock = NSLock()
-    private var continuation: CheckedContinuation<CapturedPNG, any Error>?
-    private var result: Result<CapturedPNG, NativeFailure>?
+    private var continuation: CheckedContinuation<CapturedFrame, any Error>?
+    private var result: Result<CapturedFrame, NativeFailure>?
     private var cancelled = false
     var isCancelled: Bool { lock.withLock { cancelled } }
 
-    func install(_ continuation: CheckedContinuation<CapturedPNG, any Error>) {
-        let result: Result<CapturedPNG, NativeFailure>? = lock.withLock {
+    func install(_ continuation: CheckedContinuation<CapturedFrame, any Error>) {
+        let result: Result<CapturedFrame, NativeFailure>? = lock.withLock {
             if let result = self.result { return result }
             self.continuation = continuation
             return nil
         }
         if let result { Self.resume(continuation, result) }
     }
-    func finish(_ result: Result<CapturedPNG, NativeFailure>) {
-        let pending: CheckedContinuation<CapturedPNG, any Error>? = lock.withLock {
+    func finish(_ result: Result<CapturedFrame, NativeFailure>) {
+        let pending: CheckedContinuation<CapturedFrame, any Error>? = lock.withLock {
             guard self.result == nil else { return nil }
             self.result = result
             let pending = continuation
@@ -36,19 +41,24 @@ private final class CaptureCompletion: @unchecked Sendable {
         lock.withLock { cancelled = true }
         finish(.failure(NativeFailure(code: "NATIVE_CANCELLED", message: "Capture cancelled; late frames are discarded")))
     }
-    private static func resume(_ continuation: CheckedContinuation<CapturedPNG, any Error>, _ result: Result<CapturedPNG, NativeFailure>) {
+    private static func resume(_ continuation: CheckedContinuation<CapturedFrame, any Error>, _ result: Result<CapturedFrame, NativeFailure>) {
         switch result { case .success(let image): continuation.resume(returning: image); case .failure(let error): continuation.resume(throwing: error) }
     }
 }
 
 typealias SystemCaptureOperation = @Sendable (CaptureTarget, CancellationLatch, ScreenshotTrace?,
-    @escaping @Sendable () -> Bool, @escaping @Sendable (Result<CapturedPNG, NativeFailure>) -> Void) -> Void
+    @escaping @Sendable () -> Bool, @escaping @Sendable (Result<CapturedFrame, NativeFailure>) -> Void) -> Void
 
 final class WindowCapture: @unchecked Sendable {
     private static let encoder = DispatchQueue(label: "dsh.cua.png")
     private let start: SystemCaptureOperation
     private let lock = NSLock()
     private var active: UUID?
+
+    static func captureScale(native: Double, size: CGSize, edge: Int?) -> Double {
+        guard let edge else { return native }
+        return min(native, Double(edge) / max(size.width, size.height))
+    }
 
     init() { start = Self.startSystemCapture }
     init(start: @escaping SystemCaptureOperation) { self.start = start }
@@ -57,7 +67,7 @@ final class WindowCapture: @unchecked Sendable {
         if lock.withLock({ active != nil }) { throw Self.busy() }
     }
 
-    func capture(_ target: CaptureTarget, cancellation: CancellationLatch, trace: ScreenshotTrace? = nil) async throws -> CapturedPNG {
+    func capture(_ target: CaptureTarget, cancellation: CancellationLatch, trace: ScreenshotTrace? = nil) async throws -> CapturedFrame {
         let token = UUID()
         guard lock.withLock({
             guard active == nil else { return false }
@@ -65,7 +75,7 @@ final class WindowCapture: @unchecked Sendable {
             return true
         }) else { throw Self.busy() }
         let completion = CaptureCompletion()
-        let finish: @Sendable (Result<CapturedPNG, NativeFailure>) -> Void = { [self] result in
+        let finish: @Sendable (Result<CapturedFrame, NativeFailure>) -> Void = { [self] result in
             lock.withLock { if active == token { active = nil } }
             completion.finish(result)
         }
@@ -85,7 +95,7 @@ final class WindowCapture: @unchecked Sendable {
     }
     private static func startSystemCapture(_ target: CaptureTarget, _ cancellation: CancellationLatch,
         _ trace: ScreenshotTrace?, _ isCancelled: @escaping @Sendable () -> Bool,
-        _ finish: @escaping @Sendable (Result<CapturedPNG, NativeFailure>) -> Void) {
+        _ finish: @escaping @Sendable (Result<CapturedFrame, NativeFailure>) -> Void) {
         trace?.mark("shareable-content.begin")
         SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: false) { content, error in
             trace?.mark("shareable-content.end")
@@ -106,7 +116,7 @@ final class WindowCapture: @unchecked Sendable {
                 finish(.failure(NativeFailure(code: "WINDOW_CHANGED", message: "Capture surface does not match the selected window point geometry"))); return
             }
             let configuration = SCStreamConfiguration()
-            let scale = Double(filter.pointPixelScale)
+            let scale = captureScale(native: Double(filter.pointPixelScale), size: filter.contentRect.size, edge: target.previewSize)
             let width = (filter.contentRect.width * scale).rounded(.up)
             let height = (filter.contentRect.height * scale).rounded(.up)
             guard let pixelsWide = Int(exactly: width), let pixelsHigh = Int(exactly: height), pixelsWide > 0, pixelsHigh > 0 else {
@@ -128,17 +138,23 @@ final class WindowCapture: @unchecked Sendable {
                 guard image.width == pixelsWide, image.height == pixelsHigh else {
                     finish(.failure(NativeFailure(code: "WINDOW_CHANGED", message: "Capture pixel dimensions changed from the selected window geometry"))); return
                 }
-                trace?.mark("png-encode.queued")
+                let phase = target.ocr == nil ? "png-encode" : "ocr"
+                trace?.mark(phase + ".queued")
                 encoder.async {
                     do {
                         if isCancelled() { finish(.failure(Self.cancelled())); return }
                         try cancellation.check()
-                        trace?.mark("png-encode.begin")
-                        let png = try autoreleasepool { try Self.encode(image) }
-                        trace?.mark("png-encode.end")
+                        trace?.mark(phase + ".begin")
+                        let frame = try autoreleasepool {
+                            if let region = target.ocr {
+                                return CapturedFrame(content: .text(try region.recognize(image)), width: image.width, height: image.height)
+                            }
+                            return try Self.encode(image)
+                        }
+                        trace?.mark(phase + ".end")
                         if isCancelled() { finish(.failure(Self.cancelled())); return }
                         try cancellation.check()
-                        finish(.success(png))
+                        finish(.success(frame))
                     } catch let error as NativeFailure { finish(.failure(error)) }
                     catch { finish(.failure(Self.captureFailure(error))) }
                 }
@@ -151,14 +167,14 @@ final class WindowCapture: @unchecked Sendable {
     private static func busy() -> NativeFailure {
         NativeFailure(code: "CAPTURE_BUSY", message: "A previous system capture is still pending; other native operations remain available")
     }
-    private static func encode(_ image: CGImage) throws -> CapturedPNG {
+    private static func encode(_ image: CGImage) throws -> CapturedFrame {
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(data as CFMutableData, UTType.png.identifier as CFString, 1, nil) else {
             throw NativeFailure(code: "NATIVE_ERROR", message: "Cannot create PNG encoder")
         }
         CGImageDestinationAddImage(destination, image, nil)
         guard CGImageDestinationFinalize(destination) else { throw NativeFailure(code: "NATIVE_ERROR", message: "PNG encoding failed") }
-        return CapturedPNG(bytes: Data(referencing: data), width: image.width, height: image.height)
+        return CapturedFrame(content: .png(Data(referencing: data)), width: image.width, height: image.height)
     }
     private static func captureFailure(_ error: (any Error)?) -> NativeFailure {
         NativeFailure(code: CGPreflightScreenCaptureAccess() ? "NATIVE_ERROR" : "PERMISSION_DENIED",

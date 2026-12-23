@@ -3,7 +3,8 @@
 import { release } from 'node:os'
 import type {} from '@deepseek-ai/dsh-config-editor'
 import type {} from '@deepseek-ai/dsh-cua'
-import type { ComputerUseRequest, ComputerUseSettings } from '@deepseek-ai/dsh-cua/access-types'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { ComputerUseRequest, ComputerUseSettings, CuaActivity, CuaPreviewId } from '@deepseek-ai/dsh-cua/access-types'
 import type {} from '@deepseek-ai/dsh-plugin-compat'
 import type { IntegrationRequest, IntegrationSettings, McpConnectionView } from '@deepseek-ai/dsh-plugin-compat/types'
 import type { Context } from '@deepseek-ai/cordis'
@@ -83,6 +84,23 @@ export default class PluginRegistryProbe extends TypertRemoteService {
   async *watchMcp(revision: number, signal: AbortSignal): AsyncIterable<readonly McpConnectionView[]> {
     const registry = this.ctx.get('pluginCompat')
     if (registry) yield* registry.watchMcp(revision, AbortSignal.any([signal, this.lifetime.signal]))
+  }
+
+  /**
+   * Report only the selected session's latest native activity. Images require the exact current selection.
+   * @param sessionId Session displayed by the client.
+   * @param preview Host-issued selection after the user opens a preview, otherwise null.
+   * @param signal Lifetime of the visible session monitor.
+   * @returns Activity and requested frames until the view or provider closes.
+   */
+  @Remote({ mode: 'stream' })
+  async *watchComputerUse(sessionId: SessionId, preview: CuaPreviewId | null, signal: AbortSignal): AsyncIterable<CuaActivity | null> {
+    const access = this.ctx.get('cuaAccess')
+    if (!access) {
+      yield null
+      return
+    }
+    yield* access.watch(sessionId, preview, AbortSignal.any([signal, this.lifetime.signal]))
   }
 
   /**

@@ -1,0 +1,38 @@
+.card {
+  display: grid;
+  gap: 8px;
+  padding: 8px 12px;
+  min-width: 0;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.label {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.label strong {
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+}
+
+.frame {
+  display: block;
+  width: 100%;
+  max-height: min(32vh, 320px);
+  object-fit: contain;
+  border-radius: var(--dsw-radius-md);
+}

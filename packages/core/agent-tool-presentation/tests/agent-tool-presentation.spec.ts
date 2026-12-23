@@ -12,7 +12,8 @@ import { createScope } from '@deepseek-ai/dsh-scope'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import { PtcRuntime } from '@deepseek-ai/dsh-ptc-runtime'
 import type { PtcRunRequest, PtcRunResult } from '@deepseek-ai/dsh-ptc-runtime'
-import ToolRuntime, { RUN_CODE_NAME, defineTool } from '@deepseek-ai/dsh-tools'
+import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import ToolRuntime, { RUN_CODE_NAME, defineTool, type ToolExecutionToken } from '@deepseek-ai/dsh-tools'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import SessionProjections from '@deepseek-ai/dsh-session-projection'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
@@ -100,6 +101,95 @@ describe('the tool-presentation row', () => {
     expect(ctx.tools.get('describe_tool', agent)).toBeUndefined()
     expect((await ctx.systemPrompt.assemble({ agent, scope: agent })).tools.map(tool => tool.name)).toEqual(['echo'])
     await ctx.fiber.dispose()
+  })
+
+  it('shows direct calls only for the available interaction instructions', async () => {
+    const ctx = await host()
+    await ctx.plugin(SessionProjections)
+    const { agent, inner } = await mount(ctx, { mode: 'ptc', adaptive: true })
+    for (const [name, section] of [['chrome', 'browser-use:chrome'], ['cua', 'computer-use:cua']] as const) {
+      ctx.tools.register(defineTool({
+        name, description: name, parameters: {},
+        output: { schema: { type: 'string' }, render: () => [] },
+        execute: async () => name,
+      }))
+      ctx.systemPrompt.section({
+        name: section, order: 0, text: ({ scope }) => ctx.tools.get(name, scope) ? name : '',
+      })
+    }
+    const example = async (text: string) => {
+      agent.session.append('user/message', createUserMessage({
+        content: [{ type: 'text', text }], source: { kind: 'user' },
+      }), { surfaceOp: 'append' })
+      const result = await ctx.systemPrompt.assemble({ agent, scope: agent })
+      return result.sections.find(section => section.name === 'tools:interaction-example')?.text
+    }
+    try {
+      expect(await example('Use Chrome to read a tab')).toContain('return await tools.chrome(')
+      expect(await example('Click a desktop button')).toContain('return await tools.cua(')
+      expect(await example('No tools')).toBeUndefined()
+      inner.tools.restrict({ deny: ['chrome', 'cua'] })
+      expect(await example('Use Chrome to read a tab')).toBeUndefined()
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('scopes follow-up guidance to the agent and the live Chrome registration', async () => {
+    const ctx = await host()
+    await ctx.plugin(SessionProjections)
+    const { agent, inner } = await mount(ctx, { mode: 'ptc', adaptive: true })
+    const other = await mount(ctx, { mode: 'ptc', adaptive: true }, 'other')
+    const connect = (name = 'chrome') => ctx.tools.register(defineTool({
+      name,
+      description: name === 'chrome' ? 'Control assigned tabs.' : 'Operate the desktop.',
+      parameters: { op: { type: 'string', required: true } },
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      execute: async ({ op }) => {
+        if (op === 'denied') throw new Error('access denied')
+        return op
+      },
+    }))
+    const disconnect = connect()
+    connect('cua')
+    const command = (op: string, name = 'chrome') => ctx.tools.execute({
+      name, arguments: { op }, agent, signal: new AbortController().signal,
+      parent: Symbol('ptc') as ToolExecutionToken, callId: ToolCallId('one'),
+    })
+    const prompt = async (text: string, target = agent) => {
+      target.session.append('user/message', createUserMessage({
+        content: [{ type: 'text', text }], source: { kind: 'user' },
+      }), { surfaceOp: 'append' })
+      const result = await ctx.systemPrompt.assemble({ agent: target, scope: target })
+      return result.sections.find(section => section.name === 'tools:sdk')?.text
+    }
+    try {
+      await command('list')
+      expect(await prompt('Click Show')).not.toContain('Control assigned tabs.')
+      expect((await command('read')).isError).toBe(false)
+      expect(await prompt('Click Save')).toContain('Control assigned tabs.')
+      expect(await prompt('Click Save', other.agent)).not.toContain('Control assigned tabs.')
+      await command('click', 'cua')
+      expect(await prompt('Click Save')).not.toContain('Control assigned tabs.')
+      await command('read')
+      expect(await prompt('Click Save')).toContain('Control assigned tabs.')
+      await command('release')
+      expect(await prompt('Click Next')).not.toContain('Control assigned tabs.')
+      await command('assign')
+      const lift = inner.tools.restrict({ deny: ['chrome'] })
+      expect(await prompt('Click Hide')).not.toContain('chrome')
+      lift()
+      await command('read')
+      await command('denied')
+      expect(await prompt('Click Start')).not.toContain('Control assigned tabs.')
+      await command('open')
+      expect(await prompt('Click Finish')).toContain('Control assigned tabs.')
+      disconnect()
+      connect()
+      expect(await prompt('Click Finish')).not.toContain('Control assigned tabs.')
+    } finally {
+      await ctx.fiber.dispose()
+    }
   })
 
   it('rejects non-PTC adaptation, invalid windows and paths outside the project root', () => {

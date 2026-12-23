@@ -1,7 +1,7 @@
 /** Current-tree persistence history rejects uncovered and incorrectly acknowledged type changes. */
 
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, posix, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -369,6 +369,7 @@ function onlyEvent(schema: PersistenceSchemaInventory): PersistenceSchemaInvento
 function finishDocuments(root: string, id: string): void {
   for (const suffix of ['.md', '.zh.md']) {
     const path = join(root, 'docs/persistence-changes', id + suffix)
+    if (suffix === '.zh.md' && !existsSync(path)) continue
     writeFileSync(path, readFileSync(path, 'utf8').replaceAll('TODO: explain this change.', 'Optional payload metadata preserves the recorded value.')
       .replaceAll('TODO: record validation evidence.', 'The focused persistence-history tests passed.'))
   }
@@ -659,7 +660,7 @@ describe('persistence changes current-tree commands', () => {
 
   it('rejects changed bilingual machine declarations and unreferenced snapshots', () => {
     const root = fixture()
-    baseline(root)
+    runPersistenceChanges(['--baseline', BASE_ID, '--prose', proseFile(root)], root, () => inventory())
     const chinese = join(root, 'docs/persistence-changes', `${BASE_ID}.zh.md`)
     const original = readFileSync(chinese, 'utf8')
     writeFileSync(chinese, original.replace('baseline: true', 'baseline: false'))
@@ -772,13 +773,15 @@ describe('persistence changes current-tree commands', () => {
     const after = inventory({ value: 'string', 'label?': 'string' })
     runPersistenceChanges(['--record', NEXT_ID, '--decision', 'same-version'], root, () => after)
     const prose = proseFile(root)
+    writeFileSync(prose, JSON.stringify({ en: AUTHORED_PROSE.en }))
     runPersistenceChanges(['--update', NEXT_ID, '--decision', 'same-version', '--prose', prose], root, () => after)
     expect(runPersistenceChanges(['--check'], root, () => after)).toContain('roots match')
     expect(readFileSync(join(root, `docs/persistence-changes/${NEXT_ID}.md`), 'utf8')).not.toContain('TODO:')
-    const pairedPaths = ['.md', '.zh.md', '.i18n.yaml'].map(suffix => join(root, `docs/persistence-changes/${NEXT_ID}${suffix}`))
-    const completed = pairedPaths.map(path => readFileSync(path, 'utf8'))
+    expect(existsSync(join(root, `docs/persistence-changes/${NEXT_ID}.zh.md`))).toBe(false)
+    const recordPaths = ['.md', '.schema.json'].map(suffix => join(root, `docs/persistence-changes/${NEXT_ID}${suffix}`))
+    const completed = recordPaths.map(path => readFileSync(path, 'utf8'))
     runPersistenceChanges(['--update', NEXT_ID, '--decision', 'same-version', '--prose', prose], root, () => after)
-    expect(pairedPaths.map(path => readFileSync(path, 'utf8'))).toEqual(completed)
+    expect(recordPaths.map(path => readFileSync(path, 'utf8'))).toEqual(completed)
     const path = join(root, `docs/persistence-changes/${NEXT_ID}.md`)
     const before = readFileSync(path, 'utf8')
     const invalid = inventory({ value: 'number' })

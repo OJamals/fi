@@ -39,6 +39,8 @@ export interface Config extends CuaConfig {
   pollIntervalMs: number
   /** Maximum distinct UIA notifications per diff read. The Windows helper defaults to 50. */
   maxDiffNotifications?: number
+  /** Maximum matches returned from a filtered UIA search. */
+  maxControlMatches: number
 }
 
 /** Validate platform configuration before locating and launching the helper. */
@@ -54,6 +56,7 @@ export const Config = Schema.object({
   graceMs: CuaConfigFields.graceMs.default(60_000),
   windowsPowerShellPath: Schema.string().min(1).default('powershell.exe'),
   pollIntervalMs: Schema.number().step(1).min(1).max(2 ** 31 - 1).default(25),
+  maxControlMatches: Schema.number().step(1).min(1).max(1000).default(20),
   maxDiffNotifications: Schema.number().step(1).min(1).max(2 ** 31 - 1),
   textEventIntervalMs: CuaConfigFields.textEventIntervalMs.default(0),
   maxRequestBytes: CuaConfigFields.maxRequestBytes.max(2 ** 31 - 1),
@@ -98,7 +101,8 @@ export async function apply(ctx: Context, config: Config, packageRoot: string): 
     helperPath,
     createChannel: (_owner, native) => runtime.connect({ ...native, inputGap: config.inputGap,
       recentActivityWindowMs: 'off', maxDiffNotifications: config.maxDiffNotifications }),
-    capabilities: CAPABILITIES,
+    ...config.helperPath === undefined ? { nativeControls: true, maxControlMatches: config.maxControlMatches } : {},
+    capabilities: CAPABILITIES, ocr: config.helperPath === undefined,
     disposeNative: () => runtime.dispose(), heldInputState: true,
     permissionParameters: (_method, permission) => ({ permission }),
   })

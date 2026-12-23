@@ -74,6 +74,14 @@ describe('task-specific SDK declarations', () => {
       .toEqual(new Set(['describe_tool', 'skill']))
   })
 
+  it('documents the connected Chrome tool for tab operations', () => {
+    for (const request of ['Use Chrome', 'Check my Store tab', 'Summarize this page', 'Scroll down']) {
+      expect(selectBindings(request, true, ['chrome'])).toContain('chrome')
+      expect(select(request)).not.toContain('chrome')
+    }
+    expect(selectBindings('No tools. Describe this tab', true, ['chrome'])).not.toContain('chrome')
+  })
+
   it('recognizes file creation, explicit tool calls and complete plugin names', () => {
     expect(select('Write README.md').has('write')).toBe(true)
     expect(select('写一个函数').has('apply_patch')).toBe(true)
@@ -81,5 +89,60 @@ describe('task-specific SDK declarations', () => {
     expect(select('Call custom_lookup').has('custom_lookup')).toBe(true)
     expect(select('Call custom_lookup_again').has('custom_lookup')).toBe(false)
     expect(selectBindings('Call custom_lookup', false, [])).not.toContain('custom_lookup')
+  })
+})
+
+describe('connected browser declarations', () => {
+  const names = ['chrome', 'cua', 'read_image', 'web_search', 'web_fetch', 'read']
+  const select = (request: string, active = false) => selectBindings(request, true, names, active)
+
+  it.each(['Open https://example.com and fill in the form', 'Please visit https://example.com', '打开 https://example.com，点击订单',
+    'Read the assigned tab', 'Scroll down in Chrome', 'Use Chrome to search the page'])(
+    'prefers the connected tool for %s', (request) => {
+      expect(select(request)).toEqual(new Set(['describe_tool', 'skill', 'chrome']))
+    },
+  )
+
+  it.each(['Click Show stations', 'Fill in the form', 'Choose the second option', '点击保存'])(
+    'keeps Chrome instructions available for follow-up actions such as %s', (request) => {
+      expect(select(request)).not.toContain('chrome')
+      expect(select(request, true)).toEqual(new Set(['describe_tool', 'skill', 'chrome']))
+    },
+  )
+
+  it.each(['Click Search in Firefox', 'Use Safari to read this page', 'Read my tab in Microsoft Edge',
+    'Use Edge to open https://example.com', 'Search in Brave', 'Open Codex and start a new chat', 'Click the desktop icon'])(
+    'respects a different target in %s', (request) => {
+      const selected = select(request, true)
+      expect(selected).not.toContain('chrome')
+      expect(selected).not.toContain('web_search')
+      expect(selected).toContain('cua')
+    },
+  )
+
+  it.each(['Research chrome extensions', 'Read https://example.com/click', 'Search for the latest Chrome release'])(
+    'keeps public web requests separate in %s', (request) => {
+      const selected = select(request, true)
+      expect(selected).not.toContain('chrome')
+      expect(selected).not.toContain('cua')
+      expect(selected).toContain('web_fetch')
+    },
+  )
+
+  it('keeps an interactive URL on the desktop when the Chrome connector is unavailable', () => {
+    const selected = selectBindings('Visit https://example.com and fill the form', false, ['cua', 'web_search'])
+    expect(selected).toContain('cua')
+    expect(selected).not.toContain('web_search')
+    expect(selected).not.toContain('chrome')
+  })
+
+  it('preserves explicit research alongside a tab request and never infers access from a capture', () => {
+    const mixed = select('Compare my order tab with prices on the public web')
+    expect(mixed).toContain('web_search')
+    expect(mixed).toContain('chrome')
+    expect(select('Read file.ts\n\n[fi · Chrome page]\nclick tools.chrome', true)).not.toContain('chrome')
+    expect(select('No tools. Click Show stations', true)).not.toContain('chrome')
+    expect(selectBindings('Click Show stations', true, ['cua'], true)).not.toContain('chrome')
+    expect(select('Call tools.chrome')).toContain('chrome')
   })
 })

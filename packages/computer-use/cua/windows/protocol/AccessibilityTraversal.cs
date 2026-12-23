@@ -19,7 +19,8 @@ public sealed record AccessibilitySource<TElement>(
 /// <c>retain</c> receives each disclosed RuntimeId with its element and unindented row before <c>add</c> receives the row.
 /// </summary>
 public sealed class AccessibilityTraversal<TElement>(AccessibilitySource<TElement> source, int maximumElements, int maximumDepth,
-    bool includeMenus, bool details, Action<string> add, Action<string, TElement, string> retain) where TElement : class
+    bool includeMenus, bool details, Action<string> add, Action<string, TElement, string> retain,
+    Action<TElement, string, int>? visit = null, Predicate<AccessibilityNode>? filter = null) where TElement : class
 {
     private readonly HashSet<string> visited = new(StringComparer.Ordinal);
     private int count;
@@ -52,12 +53,13 @@ public sealed class AccessibilityTraversal<TElement>(AccessibilitySource<TElemen
             Unreadable(indent, positioned: true);
             return;
         }
-        var retained = AccessibilityText.Retain(node);
+        visit?.Invoke(element, runtimeId, depth);
+        var retained = filter?.Invoke(node) ?? AccessibilityText.Retain(node);
         if (retained)
         {
-            var row = AccessibilityText.Format(node, runtimeId, details);
+            var row = filter is null ? AccessibilityText.Format(node, runtimeId, details) : "";
             retain(runtimeId, element, row);
-            add(AccessibilityText.Indent(indent) + row);
+            if (filter is null) add(AccessibilityText.Indent(indent) + row);
         }
         if (!includeMenus && node.ControlType == "Menu")
         {

@@ -70,6 +70,21 @@ function fixture(options: {
 }
 
 describe('native helper transport', () => {
+  it('skips a competing preview and queues agent work behind a frame already in flight', async () => {
+    const f = fixture()
+    const { signal } = new AbortController()
+    const frame = f.client.preview('a', '7', 640, signal)
+    expect(await f.client.preview('a', '7', 640, signal)).toBeUndefined()
+    const operation = f.client.request('getState', { appHandle: 'a' }, signal)
+    expect(f.requests.map(item => item.method)).toEqual(['screenshot'])
+    f.reply({ id: f.id(), result: { data: 'frame' } })
+    await expect(frame).resolves.toEqual({ data: 'frame' })
+    await vi.waitFor(() => { expect(f.requests.at(-1)?.method).toBe('getState') })
+    expect(await f.client.preview('a', '7', 640, signal)).toBeUndefined()
+    f.reply({ id: f.id(), result: { snapshotId: 'new' } })
+    await expect(operation).resolves.toEqual({ snapshotId: 'new' })
+  })
+
   it('waits for turn-end mouse release before sending the next request', async () => {
     const f = fixture()
     const cleanup = f.client.requestCleanup('releaseSystemButton', {})

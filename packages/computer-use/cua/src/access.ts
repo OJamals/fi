@@ -1,5 +1,8 @@
 /** Native permission actions and saved application decisions available to the settings page. */
 import { Service, type Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import { LivePreview, type PreviewLimits } from './live-preview.ts'
+import type { CuaActivity, CuaPreviewId } from './access-types.ts'
 import { ApplicationAccess, type AccessOptions } from './application-access.ts'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { z } from 'zod'
@@ -9,6 +12,8 @@ import type { CuaApplicationId, CuaApplicationState, CuaSystemPermission, CuaSys
 export { ApplicationAuthorizationResult } from './application-access.ts'
 
 interface ControlOptions extends AccessOptions {
+  limits: PreviewLimits
+  preview: boolean
   native: NativeClientConfig
   createChannel: NativeChannelFactory
   permissionParameters: (method: 'requestPermission' | 'openPermissionSettings', permission: CuaSystemPermission, locale: string) => Record<string, JsonValue>
@@ -28,8 +33,19 @@ const systemPermissions = z.discriminatedUnion('platform', [z.object({
 /** Browser controls for provider-owned native permission and application decisions. */
 export class CuaAccess extends Service {
   constructor(ctx: Context, private readonly policy: ApplicationAccess, private readonly control: Control,
-    private readonly permissionParameters: ControlOptions['permissionParameters']) {
+    private readonly permissionParameters: ControlOptions['permissionParameters'], private readonly monitor: LivePreview) {
     super(ctx, 'cuaAccess')
+  }
+
+  /**
+   * Observe the current session without sharing handles or adding images to agent history.
+   * @param session Viewed session.
+   * @param selection Window selection issued by the live monitor, or null for status only.
+   * @param signal Viewer lifetime.
+   * @returns Session activity and any requested preview.
+   */
+  watch(session: Agent['id'], selection: CuaPreviewId | null, signal: AbortSignal): AsyncIterable<CuaActivity | null> {
+    return this.monitor.watch(session, selection, signal)
   }
 
   /** List saved decisions independently of current OS permissions.
@@ -77,7 +93,7 @@ export class CuaAccess extends Service {
  * @param options Native transport and profile persistence.
  * @returns Consent selection, guarded dispatch, and task cleanup capabilities.
  */
-export function installCuaAccess(ctx: Context, options: ControlOptions): Pick<ApplicationAccess, 'select' | 'run' | 'forget' | 'dispose'> {
+export function installCuaAccess(ctx: Context, options: ControlOptions): Pick<ApplicationAccess, 'select' | 'run' | 'forget' | 'dispose'> & { monitor: LivePreview } {
   const policy = new ApplicationAccess(ctx, options)
   const lifetime = new AbortController()
   let client: NativeClient | undefined
@@ -106,7 +122,8 @@ export function installCuaAccess(ctx: Context, options: ControlOptions): Pick<Ap
     await Promise.allSettled([policy.dispose(), tail])
     await client?.dispose()
   }, 'cua-access.dispose')
-  new CuaAccess(ctx, policy, control, options.permissionParameters)
-  return { select: policy.select.bind(policy), run: policy.run.bind(policy),
+  const monitor = new LivePreview(policy, options.limits, options.preview, lifetime.signal)
+  new CuaAccess(ctx, policy, control, options.permissionParameters, monitor)
+  return { monitor, select: policy.select.bind(policy), run: policy.run.bind(policy),
     forget: policy.forget.bind(policy), dispose }
 }

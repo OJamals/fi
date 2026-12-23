@@ -248,16 +248,21 @@ private func code(_ body: () async throws -> Void) async -> String? {
     }
 }
 
-@Test func windowHoverNeedsAnActiveAppOnTheCurrentSpace() throws {
+@Test(arguments: [true, false]) func windowHoverNeedsAnActiveAppOnTheCurrentSpace(found: Bool) throws {
     for space: Bool? in [true, nil] {
-        try WindowPointerInput.validateHoverTarget(windowID: 7, onCurrentSpace: space, appInFront: true)
+        try WindowPointerInput.validateHoverTarget(windowID: 7, onCurrentSpace: space, appInFront: true, foundElement: found)
     }
     for (space, front, code) in [(true, false, "FOREGROUND_REQUIRED"), (false, false, "HOVER_UNAVAILABLE"), (false, true, "HOVER_UNAVAILABLE")] {
         do {
-            try WindowPointerInput.validateHoverTarget(windowID: 7, onCurrentSpace: space, appInFront: front)
+            try WindowPointerInput.validateHoverTarget(windowID: 7, onCurrentSpace: space, appInFront: front, foundElement: found)
             Issue.record("Hover must refuse the target before sending input")
         } catch let failure as NativeFailure {
             #expect(failure.code == code)
+            #expect(failure.message.contains("No input was sent and the pointer did not move."))
+            #expect(failure.message.contains("no element") == !found)
+            #expect(failure.message.contains("AXShowAlternateUI and AXShowDefaultUI") == found)
+            #expect(failure.message.contains("activate") == space)
+            #expect(failure.message.contains("current Space") == !space)
         }
     }
 }

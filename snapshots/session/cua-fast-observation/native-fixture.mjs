@@ -1,5 +1,6 @@
 /** Exercise the shipped CUA tool, permission check, native transport and attachment store with a synthetic window. */
 import { PassThrough, Writable } from 'node:stream'
+import { watchWindowActivity } from '../../../packages/computer-use/cua/src/macos/recent-activity.ts'
 import { CuaConfig, installCua } from '../../../packages/computer-use/cua/src/runtime.ts'
 
 export const name = 'cua-fast-observation-fixture'
@@ -16,7 +17,24 @@ function createChannel(screenRecording) {
   let active = 'Schedule'
   let project = 'sidebar'
   let earlier = false
+  let watched = false
+  let selection = 'Alpha'
   function reply({ method, params }) {
+    if (method === 'takeWindowActivity') {
+      if (!watched || selection === 'Beta') return []
+      selection = 'Beta'
+      return [{ appHandle: 'activity', windowId: '7', source: 'external-input' }]
+    }
+    if (method === 'getApp' && params.selector === 'Activity') return {
+      running: true, name: 'Activity', appHandle: 'activity', authorization: { id: 'f'.repeat(64), name: 'Activity' },
+    }
+    if (params.appHandle === 'activity') {
+      const observed = [{ ...windows[0], appName: 'Activity' }]
+      if (method === 'listWindows') return observed
+      if (method !== 'getState' || params.windowId !== '7') throw Error('Expected a read of the same window')
+      watched = true
+      return { ...params, windows: observed, truncated: false, snapshotId: selection, tree: 'Selected project is ' + selection }
+    }
     if (method === 'getCapabilities') return { permissions: { accessibility: true, screenRecording } }
     if (method === 'getApp' && params.selector === 'com.openai.codex') return {
       running: true, name: 'Projects', appHandle: 'projects', authorization: { id: 'c'.repeat(64), name: 'Projects' },
@@ -128,7 +146,8 @@ export function apply(ctx, { screenRecording = false } = {}) {
     if (questions[0]?.id === 'cua-app-access') throw new Error('Unexpected app approval in Full Access')
   })
   installCua(ctx, CuaConfig({}), {
-    helperPath: '/fixture', maxControlMatches: 20, viewport: true, createChannel: () => createChannel(screenRecording), permissionParameters: () => ({}),
+    windowActivity: watchWindowActivity(ctx, 30_000),
+    helperPath: '/fixture', maxControlMatches: 20, viewport: true, nativeControls: true, ocr: true, createChannel: () => createChannel(screenRecording), permissionParameters: () => ({}),
     capabilities: { platform: 'macos', keyboard: ['app'], appLevelAccessibility: true, browser: false,
       coordinateSpace: 'screenshot-pixels', methods: ['getCapabilities', 'findApps', 'getApp', 'activate', 'listWindows', 'getState', 'invoke', 'mouseMove', 'click', 'screenshot', 'pressKey', 'typeText', 'scroll'] },
   })

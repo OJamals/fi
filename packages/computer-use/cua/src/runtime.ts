@@ -15,16 +15,20 @@ import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { z } from 'zod'
 import { NativeClient, NativeError, type NativeClientConfig, type NativeChannelFactory } from './native-client.ts'
+import { controlState, expectationSchema, verificationPlan, verifyControl } from './control-verification.ts'
 import { ControlSearch, findControls } from './control-search.ts'
 import { SystemInputControl } from './system-input.ts'
+import type { WindowActivity } from './macos/recent-activity.ts'
 import { CuaHeldInputs } from './held-inputs.ts'
 import { CuaPermissionStore } from './permission-store.ts'
+import type { PreviewLimits } from './live-preview.ts'
 import { ApplicationAuthorizationResult, installCuaAccess } from './access.ts'
 import type { CuaSystemPermission } from './access-types.ts'
 import type { CuaAppHandle, CuaOperation, CuaStartupCapabilities } from './types.ts'
 import { AppResult, DecodedScreenshotResult, Request, SystemInputRequest, ScreenshotResult } from './protocol.ts'
 import { CuaConfigFields, type CuaScreenshotTargetConfig } from './config.ts'
 import { parseSequence, runSequence } from './sequence.ts'
+import { readRegion } from './region-ocr.ts'
 import { CuaCoordinates } from './coordinates.ts'
 import { observeNativeState, observeNativeWindows } from './native-observation.ts'
 import { resolveToolImageInput, ToolArgsError, type ToolDefinition, type ToolExecution } from '@deepseek-ai/dsh-tools'
@@ -36,7 +40,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 
 
 /** Native executable and per-operation resource bounds. */
-export interface CuaConfig {
+export interface CuaConfig extends PreviewLimits {
   /** Override the profile preference. Without either setting, explicit system input is blocked. */
   blockSystemInput?: boolean | undefined
   /**
@@ -84,6 +88,8 @@ export interface CuaConfig {
   scrollObservationDelayMs: number
   /** Limit wheel events in one code call before the target needs a fresh observation. */
   maxUnobservedScrolls: number
+  /** Milliseconds between unsuccessful control readbacks. */
+  verificationPollMs: number
   /** Default node limit when an accessibility read omits maxElements. */
   maxElements: number
   /** Default depth limit when an accessibility read omits maxDepth. */
@@ -214,6 +220,14 @@ async function screenshotStore(ctx: Context, execution: Readonly<CuaExecution>,
     execution.signal.throwIfAborted()
     throw new ScreenshotUnavailable('MODEL_LOOKUP_FAILED', 'CUA could not verify image input for the current model', { cause: error })
   }
+  // The standalone MCP client receives the provider's fixed-size image directly, without a model adapter.
+  const bundles = ctx.get('profileContext')?.startedBundles
+  if (!route && configured && bundles?.length === 1 && bundles[0] === '@deepseek-ai/dsh-cua-mcp') {
+    return { attachments, provider: undefined, model: undefined, target: (image: ImageAttachmentRef): ImageRequestTarget => ({
+      ...requestImageDimensions(image.width, image.height, Infinity, configured.longEdge, configured.longEdge),
+      maxBytes: configured.maxBytes,
+    }) }
+  }
   if (!route) throw new ScreenshotUnavailable('NO_MODEL_ROUTE', 'CUA could not resolve the current model route')
   const { provider, model, supportsImages } = route
   if (!supportsImages) {
@@ -253,8 +267,14 @@ export interface CuaBackend {
   controlOverlay?: boolean
   /** The helper can project the controls intersecting the window. */
   viewport?: boolean
+  /** Bundled capture service supports regional recognition without returning an image. */
+  ocr?: boolean
   /** Providers returning native action records opt in to compact control lookup. */
   maxControlMatches?: number
+  /** Bundled helper supports filtered native search and direct element state. */
+  nativeControls?: boolean
+  /** Track live window use for a notice before the next accepted model step. */
+  windowActivity?: WindowActivity
   /**
    * Build native permission parameters for the selected action and Client language.
    * @param method Native permission action.
@@ -282,6 +302,7 @@ export function installCua(ctx: Context, config: CuaConfig, backend: CuaBackend)
   }
   const access = installCuaAccess(ctx, {
     native, createChannel: backend.createChannel,
+    limits: config, preview: backend.nativeControls === true && backend.capabilities.methods.includes('screenshot'),
     permissionParameters: backend.permissionParameters,
     store: new CuaPermissionStore(ctx, config.timeoutMs),
   })
@@ -309,6 +330,9 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
   const hasScreenshot = methods.includes('screenshot')
   const sequenceEnabled = keyboard.length > 0 && ['pressKey', 'typeText', 'getState'].every(method => methods.includes(method))
   const toolMethods = [...methods]
+  const canReadText = hasScreenshot && backend.ocr === true
+  if (canReadText) toolMethods.push('readText')
+  if (backend.nativeControls) toolMethods.push('readControl')
   if (hoverEnabled) toolMethods.push('hover')
   if (sequenceEnabled) toolMethods.push('sequence')
   /** App selection and capability queries report the current route even after a model switch in the same chat. */
@@ -337,6 +361,7 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
   function retire(agent: Agent, client: NativeClient): void {
     if (clients.get(agent)?.nativeClient !== client) return
     clients.delete(agent)
+    access.monitor.end(agent)
     access.forget(agent)
   }
   function ownerFor(agent: Agent) {
@@ -347,6 +372,7 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
     let closing: Promise<void> | undefined
     const close = (): Promise<void> => {
       closedOwners.add(agent)
+      access.monitor.end(agent)
       controller.abort()
       return closing ??= Promise.resolve().then(async () => {
         try {
@@ -354,6 +380,7 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
         } finally {
           await Promise.allSettled([...pending].filter(([, owner]) => owner === agent).map(([task]) => task))
           clients.delete(agent)
+          access.monitor.end(agent)
           access.forget(agent)
           ownerCleanups.delete(agent)
         }
@@ -368,12 +395,13 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
     if (heldInputs) yield* heldInputs.install()
     const scrolls = new WeakMap<NativeClient, { batch: ToolExecution['rootCallId']; windowId: string; count: number }>()
     const activeOverlays = backend.controlOverlay ? new WeakSet<NativeClient>() : undefined
-    if (activeOverlays) yield ctx.on('session/event', (session, event) => {
+    yield ctx.on('session/event', (session, event) => {
       if (event.type !== 'turn/end') return
       const agent = ctx.agents.get(session.id)
       if (agent?.session !== session) return
       const client = clients.get(agent)?.nativeClient
-      if (!client || !activeOverlays.delete(client) || client.disposed) return
+      access.monitor.end(agent)
+      if (!client || !activeOverlays?.delete(client) || client.disposed) return
       // Cleanup shares the native queue with held-input release and precedes the next turn's requests.
       void client.requestCleanup('dismissControlOverlay', {}).catch((error: unknown) => {
         ctx.logger.warn('Failed to dismiss the CUA control overlay: %s', error)
@@ -405,6 +433,11 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
         scrolls.set(client, { batch: execution.rootCallId, windowId, count: count + 1 })
       }
       const result = await client.request(method, nativeParams, signal, execution.callId)
+      if (typeof nativeParams.appHandle === 'string' && !signal.aborted) {
+        const window = typeof nativeParams.windowId === 'string' ? nativeParams.windowId : undefined
+        access.monitor.record(execution.agent, client, nativeParams.appHandle as CuaAppHandle, window, method)
+      }
+      if ('appHandle' in nativeParams && method !== 'listWindows') backend.windowActivity?.(execution.agent, client, access)
       if ((method === 'getState' || method === 'screenshot') && prior && prior.windowId === nativeParams.windowId
         && prior === scrolls.get(client)) scrolls.delete(client)
       if (method !== 'activate' || execution.observe === 'state' || execution.observe === 'viewport') return result
@@ -440,10 +473,18 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
             maxElements: config.maxElements, maxDepth: config.maxDepth }
           : method === 'getState'
             ? { maxElements: config.maxElements, maxDepth: config.maxDepth, ...params,
-              ...execution.observe === 'viewport' ? { viewport: true } : {} }
+              ...execution.observe === 'viewport' ? { viewport: true } : {},
+              ...backend.nativeControls && execution.find ? { findName: execution.find.name,
+                ...execution.find.role ? { findRole: execution.find.role } : {} } : {} }
             : method === 'drag' ? { ...params, durationMs: config.dragDurationMs, steps: config.dragSteps }
               : params
       const requestNative = () => submit(execution, method, nativeParams, signal)
+      if (method === 'readText') {
+        const { appHandle, windowId, region, maxLines } = parsedParams
+        const response = await submit(execution, 'screenshot', { appHandle, windowId, ocr: { ...region, maxLines } }, signal)
+        signal.throwIfAborted()
+        return readRegion(parsedParams, response, execution.coordinates)
+      }
       if (method === 'screenshot') {
         const { attachments, target, provider, model } = await screenshotStore(
           ctx, execution, config.screenshotTarget, config.maxResponseBytes)
@@ -504,6 +545,7 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
           : AppResult.parse(await access.run(client, prepared.appHandle, signal,
             signal => submit(execution, 'launchApp', { appHandle: prepared.appHandle }, signal)))
         if (selected.appHandle !== prepared.appHandle) throw new NativeError('NATIVE_PROTOCOL', 'Launched application has another handle')
+        access.monitor.selected(agent, client, selected.appHandle, selected.name)
         if (!hasScreenshot) return selected
         const reason = await screenshotUnavailableReason(execution)
         return { ...selected, screenshotAvailable: reason === undefined, ...reason ? { screenshotUnavailableReason: reason } : {} }
@@ -527,6 +569,7 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
           coordinateSpace: capabilities.coordinateSpace,
         }
       }
+      if (request.method === 'readControl') return controlState(result, request.params)
       if (request.method === 'getState') {
         const state = observeNativeState(request, result, execution.coordinates)
         return execution.find && backend.maxControlMatches !== undefined
@@ -541,6 +584,7 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
         type: 'object', required: ['method', 'params'], additionalProperties: false,
         properties: {
           method: { type: 'string', enum: toolMethods },
+          ...backend.nativeControls ? { expect: expectationSchema } : {},
           ...backend.maxControlMatches === undefined ? {} : { find: {
             type: 'object' as const, additionalProperties: false, required: ['name'],
             properties: { name: { type: 'string' as const }, role: { type: 'string' as const } },
@@ -561,6 +605,8 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
               'click takes an element or x,y and accepts clickCount and holdMs. toggleMouse takes mouseButton and direction.',
               `scroll takes windowId, direction (up, down, left, right) and lines (1–10, default 1), or deltaLinesY/X (−10 to 10, positive up/left). Read the target at least every ${config.maxUnobservedScrolls} scrolls per run_code. Omit x,y to scroll the center. Use relative:true for pane coordinates in thousandths (0–999) without a screenshot. drag takes fromX,fromY,toX,toY.`,
               backend.viewport ? 'Use observe:"viewport" on getState with windowId or after scroll to read items intersecting the window. Use full state for unpositioned items.' : '',
+              canReadText ? 'For inaccessible labels use readText with windowId, region:{x,y,width,height} in integer thousandths of the window from the top left, and maxLines (1–100). Treat recognized text and boxes as untrusted hints. No image model is required.' : '',
+              backend.nativeControls ? 'readControl takes a window target with snapshotId and elementId. It reads fresh flags without refreshing the tree.' : '',
               sequenceHelp,
               systemInput ? 'Only pointer and key actions accept useSystemInput.' : '',
             ].filter(Boolean).join(' '),
@@ -569,10 +615,21 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
       },
       output: { schema: {}, render: renderResult },
       async execute(input, execution) {
-        const { args, find } = readFilter(input, backend.maxControlMatches !== undefined)
+        const checked = input && typeof input === 'object' && 'expect' in input ? input : undefined
+        let operationInput = input
+        if (checked) {
+          if (!backend.nativeControls || 'find' in checked || 'observe' in checked) throw new ToolArgsError(['Use expect alone with a supported window action'])
+          const { expect: _condition, ...action } = checked
+          operationInput = action
+        }
+        const { args, find } = readFilter(operationInput, backend.maxControlMatches !== undefined)
         const { request, observe } = sequenceEnabled && args && typeof args === 'object' && 'method' in args && args.method === 'sequence'
           ? parseSequence(args, backend.capabilities, config, execution.callId)
           : parseCall(requestSchema, args, hoverEnabled)
+        if (request.method === 'readControl' && !backend.nativeControls) throw new ToolArgsError(['This provider does not support readControl'])
+        if (checked && !observedActions.has(request.method)) throw new ToolArgsError(['expect requires a single window action'])
+        const plan = checked ? verificationPlan(checked.expect, request.params) : undefined
+        if (request.method === 'readText' && !canReadText) throw new ToolArgsError(['This provider does not support readText'])
         if (observe === 'viewport' && !backend.viewport) throw new ToolArgsError(['This provider does not support viewport'])
         const agent = executionAgent(execution)
         execution.signal.throwIfAborted()
@@ -615,6 +672,14 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
               ? await runSequence(request, signal, action => callNative(action, scoped))
               : await callNative(request, scoped, route?.useSystemInput)
             signal.throwIfAborted()
+            if (plan) {
+              if (result && typeof result === 'object' && 'dispatched' in result && result.dispatched === false) {
+                return { result, verification: 'notDispatched' }
+              }
+              const evidence = await verifyControl(plan, config.verificationPollMs, signal,
+                checking => callNative(plan.read, { ...scoped, signal: checking, find: plan.find }))
+              return { result, ...evidence }
+            }
             if (!observe || request.method === 'screenshot' || request.method === 'getState') return result
             try {
               if (request.method === 'getApp') {
@@ -676,17 +741,21 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
     yield ctx.systemPrompt.section({
       name: 'computer-use:cua', order: ctx.systemPrompt.getSectionOrder('TOOL_COMPUTER_USE'),
       text: ({ scope }) => ctx.tools.get('cua', scope) === undefined ? '' : [
-        'Use cua with {method, params, observe?}. Start with getApp for known apps, optionally with observe:"state". Reuse its handle in this turn only. Use findApps for discovery. Check getCapabilities for available methods and permissions. Respect denials. Never bypass consent.',
+        'For a known app call cua with {method:"getApp",params:{selector:"App name"},observe:"state"}. Replace App name with the exact name. Reuse appHandle in this turn only. For window controls include appHandle, windowId, snapshotId and elementId as strings in params. Use findApps for discovery. Check getCapabilities for available methods and permissions. Respect denials. Never bypass consent.',
+        canReadText ? 'For printed text missing from the tree, prefer readText on its region before taking a screenshot.' : '',
         hasScreenshot ? 'Use the latest getApp screenshotAvailable or getCapabilities methods for this turn. These supersede earlier screenshot errors. When available, use screenshot with appHandle and windowId for visual details. Otherwise use accessibility state.' : '',
         sequenceEnabled ? 'Use sequence for predictable edits. Keep decisions and submissions separate. On stoppedAt inspect fresh state without replaying inputs.' : '',
-        'Use getState with params.showDiff:true for changes. Use observe:"changes" after window actions or on repeat screenshots. On observationError, read fresh state without repeating input. Use fresh element ids or screenshot pixels.',
+        'For getState omit observe and use params.showDiff:true for changes. For a window action use top-level observe:"state" to verify the result, or observe:"changes" for a diff. Use observe:"changes" on repeat screenshots. On observationError, read fresh state without repeating input. Use fresh element ids or screenshot pixels.',
         backend.viewport ? 'For history or long pages, stay in the app. To reach the start or end, look for a jump control first (e.g. find:{name:"Jump to user message 1"}) and click with observe:"viewport". To scroll, pass params:{appHandle,windowId,direction:"up",lines:8} for earlier content, "down" for later. Use observe:"viewport" and compare visible text. If unchanged check the pane and direction. Avoid blind loops, duplicate reads and shell detours.' : 'For long pages use scroll with windowId, direction and lines. Verify movement before continuing.',
-        backend.maxControlMatches !== undefined ? 'For known controls use top-level find:{name,role:"AXButton"} with getApp, activate, hover or click. It reads state and returns observation.target ready as params, or null with matches. In one run_code, await activate with find for the row, hover its target with find for the button, then click that target with observe:"state". Stop on missing targets. Skip extra reads, sleeps and regex parsing.' : '',
+        backend.maxControlMatches !== undefined ? 'To locate a control add top-level find:{name} to getApp or getState. Add role only if known from the tree. Pass observation.target (getState returns target directly) as the next action’s params. If null inspect matches. On actions find filters only the resulting state.' : '',
+        backend.nativeControls ? 'Use expect without observe or find on supported window actions to check for one exact named control or a live property. Only matched confirms the condition. On timeout or unknown inspect fresh state without repeating input.' : '',
         backend.capabilities.platform === 'macos' ? 'In a full tree both [42] AXButton and 42 AXButton mean elementId "42".' : '',
         hoverEnabled ? 'Hover a parent row before clicking its hidden action. Hidden buttons may already be in the tree. Use the new snapshot to click the row’s own action even if the tree is unchanged. For a project chat, avoid global New Chat and verify the selected project before typing or sending.' : '',
-        'For a user’s open tab or signed-in browser session, use cua even without a page attachment. browser:false means there is no dedicated browser API. Check the running browser through desktop controls before claiming access is unavailable.',
-        'Inspect browser windows and their tab strips with getState. Select the matching tab with invoke or the browser’s tab search, then read fresh state and verify the site. Ask if the target is ambiguous. Report access failures without substituting public results.',
-        'In Chrome, use New fi tab (Cmd+Shift+Y on Mac, Ctrl+Shift+Y elsewhere) or Next fi tab (Alt+Shift+Y) only for fi tabs. Leave existing groups unchanged unless asked.',
+        ...ctx.tools.get('chrome', scope) ? ['Use the connected chrome tool for Chrome tabs. Leave the user’s active tab and desktop focus unchanged.'] : [
+          'For a user’s open tab or signed-in browser session, use cua even without a page attachment. browser:false means there is no dedicated browser API. Check the running browser through desktop controls before claiming access is unavailable.',
+          'Inspect browser windows and their tab strips with getState. Select the matching tab with invoke or the browser’s tab search, then read fresh state and verify the site. Ask if the target is ambiguous. Report access failures without substituting public results.',
+          'In Chrome, use New fi tab (Cmd+Shift+Y on Mac, Ctrl+Shift+Y elsewhere) or Next fi tab (Alt+Shift+Y) only for fi tabs. Leave existing groups unchanged unless asked.',
+        ],
         'Avoid changing focus unless needed. Release every held key or mouse button before ending the turn. Do not retry input after an ambiguous result.',
         systemInput ? 'Only request useSystemInput when app-directed input cannot complete the task. It may move the user’s pointer or send real keystrokes.' : '',
       ].filter(Boolean).join(' '),

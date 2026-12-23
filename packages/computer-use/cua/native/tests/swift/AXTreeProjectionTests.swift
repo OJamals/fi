@@ -191,3 +191,33 @@ func otherAXFailuresStillRejectTheObservation(code: AXError) throws {
     #expect(result.tree.contains("[Child list incomplete.]"))
     #expect(result.elements.map { $0["elementId"].string } == ["0"])
 }
+
+@Test func filteredControlsKeepDuplicateNamesAndRejectRecycledRows() throws {
+    let nodes = (1...5).map { AXUIElementCreateApplication(Int32($0)) }
+    let roots = AXObservedChildren(entries: [nodes[0], nodes[3], nodes[4]])
+    func search(_ limit: Int) throws -> AXProjection {
+        try AXTreeProjection.project(roots: roots, focusedWindowID: nil, windowScoped: true,
+            maxElements: limit, maxDepth: 10, includeMenus: false, details: false,
+            query: ControlQuery(name: "open", role: "AXButton"), checkCancellation: {}) { element in
+                if element == nodes[0] { return readNode("AXRow", title: "First", children: [nodes[1]]) }
+                if element == nodes[1] { return readNode("AXCell", children: [nodes[2]]) }
+                if element == nodes[3] { return readNode("AXButton", title: "Other") }
+                var button = readNode("AXButton", title: "Open")
+                button.text.value = "Contents"
+                return button
+            }
+    }
+    let result = try search(5)
+    #expect(result.elements.map { $0["elementId"].string } == ["0", "1"])
+    #expect(result.elements.allSatisfy { $0.object?["value"] == nil })
+    #expect(!result.tree.contains("Contents") && !result.tree.contains("Other"))
+    #expect(result.indexed[0] == nodes[2] && result.indexed[1] == nodes[4])
+    let first = try #require(result.controls[nodes[2]])
+    #expect(result.controls[nodes[4]]?.row == nil)
+    #expect(first.row?.element == nodes[0] && first.depth == 2)
+    try first.identity.validate(readNode("AXButton", title: "Open").text)
+    #expect(throws: NativeFailure.self) { try first.identity.validate(readNode("AXButton", title: "Delete").text) }
+    #expect(throws: NativeFailure.self) { try first.row?.identity.validate(readNode("AXRow", title: "Other").text) }
+    let limited = try search(3)
+    #expect(limited.truncated && limited.indexed.count == 1)
+}

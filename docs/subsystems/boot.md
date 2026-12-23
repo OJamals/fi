@@ -219,12 +219,23 @@ Compares public registry responses on the Host; the Client owns the initial sele
 @Remote({ mode: 'stream' }) async *watchMcp(revision: number, signal: AbortSignal): AsyncIterable<readonly McpConnectionView[]>
 
 /**
+ * Report only the selected session's latest native activity. Images require the exact current selection.
+ * @param sessionId Session displayed by the client.
+ * @param preview Host-issued selection after the user opens a preview, otherwise null.
+ * @param signal Lifetime of the visible session monitor.
+ * @returns Activity and requested frames until the view or provider closes.
+ */
+@Remote({ mode: 'stream' }) async *watchComputerUse(sessionId: SessionId, preview: CuaPreviewId | null, signal: AbortSignal): AsyncIterable<CuaActivity | null>
+
+/**
  * Manage the active profile's native provider and its saved application decisions.
  * @param request Explicit settings action. Only a permission request can prompt the operating system.
  * @returns Current controls, or null for an unsupported host or a profile without an editable provider.
  */
 @Remote async computerUse(request: ComputerUseRequest): Promise<ComputerUseSettings | null>
 ```
+
+Types: [SessionId](core.md)
 
 Source: [`packages/client/ui-plugin-manager/src/index.ts`](../../packages/client/ui-plugin-manager/src/index.ts)
 

@@ -76,14 +76,20 @@ final class WindowPointerInput {
             : "Call app.activate(), then observe again"
     }
 
-    /// Inactive applications may discard window-local tracking events without reporting an error.
-    static func validateHoverTarget(windowID: UInt32, onCurrentSpace: Bool?, appInFront: Bool) throws {
+    /// Accessibility found no reveal action. Only the foreground app can reliably receive a local move event.
+    static func validateHoverTarget(windowID: UInt32, onCurrentSpace: Bool?, appInFront: Bool, foundElement: Bool) throws {
+        guard onCurrentSpace == false || !appInFront else { return }
+        let reason = foundElement
+            ? "No enabled control at this target or in its ancestors offers both AXShowAlternateUI and AXShowDefaultUI."
+            : "Accessibility found no element at this point in window \(windowID)."
+        let outcome = "No input was sent and the pointer did not move."
         if onCurrentSpace == false {
-            throw NativeFailure(code: "HOVER_UNAVAILABLE", message: "Window \(windowID) is on another Space. Use a window on the current Space or ask the user to switch Spaces.")
+            throw NativeFailure(code: "HOVER_UNAVAILABLE", message:
+                "\(reason) \(outcome) Window \(windowID) is on another Space. Use a window on the current Space or ask the user to switch Spaces, then read fresh state.")
         }
-        guard appInFront else {
-            throw NativeFailure(code: "FOREGROUND_REQUIRED", message: "Window hover needs the app in front. No input was sent. Call activate with appHandle, read fresh state and hover the row again.")
-        }
+        let alternative = foundElement ? "Inspect listActions for an available action." : "Read fresh state and try an elementId."
+        throw NativeFailure(code: "FOREGROUND_REQUIRED", message:
+            "\(reason) \(outcome) Window hover needs the app in front. \(alternative) If foreground use is appropriate, call activate with appHandle and read fresh state before hovering again.")
     }
 
     /// A window move uses the same local event as scroll, without posting any wheel or button input.

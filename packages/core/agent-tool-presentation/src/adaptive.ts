@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-fs'
 import type {} from '@deepseek-ai/dsh-session-projection'
-import { defineTool, RUN_CODE_NAME } from '@deepseek-ai/dsh-tools'
+import { defineTool, RUN_CODE_NAME, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { AssembleContext, AssembledSection } from '@deepseek-ai/dsh-system-prompt'
 import { reflect, workspaceHistory, type MemoryLimits } from './memory.ts'
 import { avoidsTools, discovery, question, selectBindings } from './selection.ts'
@@ -30,6 +30,7 @@ function currentTask(ctx: Context, agent: Agent, limit: number): string {
 }
 
 interface Task {
+  chromeState: 'offline' | 'connected' | 'active'
   selected: Set<string>
   hints: string[]
   request: string
@@ -61,6 +62,7 @@ const instructionTools = new Map([
   ['tool:jobs', ['job_list', 'job_output', 'job_kill', 'bash', 'pwsh']],
   ['tool:goal', ['get_goal', 'update_goal', 'create_goal']],
   ['computer-use:cua', ['cua']],
+  ['browser-use:chrome', ['chrome']],
   ['ui:deliverable-file-references', ['present', 'write', 'apply_patch', 'edit']],
   ['harness:source', ['cordis_inspect_query']],
 ])
@@ -86,6 +88,20 @@ function relevant(section: AssembledSection, task: Task): boolean {
 export function installAdaptiveSdk(ctx: Context, config: MemoryLimits & { markers: readonly string[]; window: number }): void {
   const tasks = new WeakMap<AssembleContext, Task>()
   const previous = new WeakMap<Agent, Task>()
+  // A previous tab action informs documentation only. Never keep the connector or its captures alive.
+  const chromeActivity = new WeakMap<Agent, WeakRef<ToolDefinition>>()
+  ctx.on('tools/result', (execution, result) => {
+    const { agent, arguments: input } = execution
+    if (!agent) return
+    if (execution.name === 'cua') chromeActivity.delete(agent)
+    if (execution.name !== 'chrome') return
+    const chrome = ctx.tools.get('chrome', agent)
+    if (result.isError || !chrome || !input || typeof input !== 'object' || !('op' in input) || input.op === 'release') {
+      chromeActivity.delete(agent)
+    } else if (input.op !== 'list') {
+      chromeActivity.set(agent, new WeakRef(chrome))
+    }
+  })
   ctx.tools.register(defineTool({
     name: discovery,
     description: 'Look up an additional SDK binding before using it. Return the result of await tools.describe_tool({name:"..."}) from run_code to see its instructions and input and output schemas.',
@@ -106,17 +122,19 @@ export function installAdaptiveSdk(ctx: Context, config: MemoryLimits & { marker
     const request = currentTask(ctx, agent, config.window)
     const pending = ctx.sessionProjections.stateOf(agent.session, 'inbox')?.claim.pending
     const last = previous.get(agent)
-    if (last && last.request === request && !pending?.some(message => message.source.kind === 'user')) {
+    const chrome = names.includes('chrome') ? ctx.tools.get('chrome', agent) : undefined
+    const chromeState = !chrome ? 'offline' : chromeActivity.get(agent)?.deref() === chrome ? 'active' : 'connected'
+    if (last && last.chromeState === chromeState && last.request === request && !pending?.some(message => message.source.kind === 'user')) {
       tasks.set(context, last)
       return last.selected
     }
     const state = avoidsTools(request) ? { found: false } : await project(ctx, agent, config.markers, context.signal)
-    const selected = selectBindings(request, state.found, names)
+    const selected = selectBindings(request, state.found, names, chromeState === 'active')
     const history = state.found && request ? await workspaceHistory(ctx, agent, config, context.signal) : []
     context.signal?.throwIfAborted()
     const memory = reflect(history, request, names, selected, config, state.manager)
     for (const tool of memory.tools) selected.add(tool)
-    const task = { selected, hints: memory.hints, request }
+    const task: Task = { selected, hints: memory.hints, request, chromeState }
     tasks.set(context, task)
     previous.set(agent, task)
     return selected
@@ -127,6 +145,18 @@ export function installAdaptiveSdk(ctx: Context, config: MemoryLimits & { marker
     const assembly = await next()
     if (!task) return assembly
     const sections = assembly.sections.filter(section => relevant(section, task))
+    if (ctx.ptcRuntime.language === 'typescript') {
+      const example = sections.some(section => section.name === 'browser-use:chrome' && section.text)
+        ? 'return await tools.chrome({op:"list",query:"tab title"})'
+        : sections.some(section => section.name === 'computer-use:cua' && section.text)
+          ? 'return await tools.cua({method:"getApp",params:{selector:"App name"},observe:"state"})'
+          : undefined
+      if (example) sections.push({
+        name: 'tools:interaction-example', interpolate: false,
+        text: 'In run_code supply code and description. Write the body directly. An uncalled async function does nothing. '
+          + 'Substitute the requested name in this example. ' + example,
+      })
+    }
     if (task.hints.length) sections.push({
       name: 'project:observations', interpolate: false,
       text: 'Project hints (current instructions take priority): ' + task.hints.join(', ') + '.',

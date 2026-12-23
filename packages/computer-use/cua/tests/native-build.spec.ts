@@ -12,7 +12,13 @@ it('embeds every host operation in the Windows helper request schema', async () 
     oneOf: { properties: { method: { const: string } } }[]
   }
   const operations = [...SystemInputRequest.options, ...NativeOnlyOperations].map(op => op.shape.method.value)
-  expect(schema.oneOf.map(op => op.properties.method.const).sort()).toEqual([...operations, 'takeWindowActivity'].sort())
+  const methods = schema.oneOf.map(op => op.properties.method.const)
+  const capture = schema.oneOf.find(op => op.properties.method.const === 'screenshot')
+  expect(capture).toMatchObject({ properties: { params: { properties: { ocr: {
+    required: ['x', 'y', 'width', 'height', 'maxLines'], additionalProperties: false,
+  } } } } })
+  // readText shares the screenshot wire operation and its capture controls.
+  expect([...methods, 'readText'].sort()).toEqual([...operations, 'takeWindowActivity'].sort())
 })
 
 async function fixture(exitCode = 0, exited = true) {

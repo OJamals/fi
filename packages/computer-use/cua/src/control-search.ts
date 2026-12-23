@@ -1,4 +1,4 @@
-/** Match actionable macOS accessibility records without parsing the formatted tree or retaining snapshots. */
+/** Match actionable accessibility records without parsing the formatted tree or retaining snapshots. */
 import { z } from 'zod'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { StateResult } from './protocol.ts'

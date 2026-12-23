@@ -7,6 +7,12 @@
   },
   "references": [
     {
+      "path": "../../core/session"
+    },
+    {
+      "path": "../ui-conversation/tsconfig.client.json"
+    },
+    {
       "path": "../../util/package-manifest"
     },
     {

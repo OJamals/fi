@@ -20,6 +20,7 @@ import type {} from '@deepseek-ai/dsh-api-remotes/client'
 // Type-only: the forwarded events' own declaration (`$on`'s key face resolves
 // through the owning package's client-safe types subpath).
 import type {} from '@deepseek-ai/dsh-plugin-manager/types'
+import { activityFace, ComputerActivity } from './ComputerActivity.tsx'
 import { ComputerUseCard, type ComputerUseProps } from './ComputerUseCard.tsx'
 import { createMcpMonitor } from './mcp-monitor.ts'
 import { IntegrationSection, IntegrationCard, type IntegrationProps } from './IntegrationCard.tsx'
@@ -102,6 +103,10 @@ export function apply(ctx: ClientContext): void {
   // page declares here, so the page never names a configurable plugin.
   const configLedger = configLedgerSource(ctx)
   const face = controller.inject(configLedger, text => ctx.locale.resolveText(text))
+  ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
+    name: 'conversation.input.dock', id: 'computer-use.activity', order: 5, locale: NS,
+    inject: sessionId => activityFace(ctx, sessionId),
+  }, ComputerActivity))
   ctx.slots.inject('shell.overlay', () => ctx.slots.register({
     name: 'shell.overlay', id: 'plugin-manager.refresh-toast', locale: NS,
     inject: (): PluginRefreshToastFace => ({

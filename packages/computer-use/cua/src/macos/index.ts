@@ -7,6 +7,7 @@ import type { CuaStartupCapabilities } from '../types.ts'
 import { CuaConfigFields } from '../config.ts'
 import { createPermissionParameters } from './permission-guide.ts'
 import { nativeHostArchitecture, prepareNativeExecutable, type SourceSigning } from './native-build.ts'
+import { watchWindowActivity } from './recent-activity.ts'
 import { createSharedNativeChannel } from './shared-native.ts'
 import type { NativeChannelFactory } from '../native-client.ts'
 import { AX_TRAVERSAL_MAX } from './ax-limits.ts'
@@ -40,6 +41,8 @@ interface InputGap {
 
 /** Native preparation, source-build signing, operation bounds, and profile-local application grants. */
 export interface Config extends CuaConfig {
+  /** Milliseconds to watch for other input after a window use. Set to off to disable watches. */
+  recentActivityWindowMs: number | 'off'
   /** Desktop input checked before dispatching each foreground action. */
   inputGap: {
     /** Before showing an application or window. */
@@ -65,6 +68,7 @@ export interface Config extends CuaConfig {
 /** Validate shared operation bounds and macOS source signing before preparing the helper. */
 export const Config = Schema.object({
   ...CuaConfigFields,
+  recentActivityWindowMs: Schema.union([Schema.const('off'), Schema.number().step(1).min(1).max(2 ** 31 - 1)]).default(30_000),
   inputGap: InputGapConfig,
   maxElements: CuaConfigFields.maxElements.max(AX_TRAVERSAL_MAX.maxElements).default(5000),
   maxDepth: CuaConfigFields.maxDepth.max(AX_TRAVERSAL_MAX.maxDepth).default(50),
@@ -91,13 +95,14 @@ export const Config = Schema.object({
 export async function apply(ctx: Context, config: Config, packageRoot: string): Promise<void> {
   // Custom executables may implement only the original protocol 1 handshake.
   const controlOverlay = config.helperPath === undefined
+  const recentActivityWindowMs = config.helperPath === undefined ? config.recentActivityWindowMs : 'off'
   const createChannel: NativeChannelFactory = (owner, native) => createSharedNativeChannel(owner, native, {
-    inputGap: config.inputGap, recentActivityWindowMs: 'off',
+    inputGap: config.inputGap, recentActivityWindowMs,
     ...(controlOverlay ? { controlOverlayIdleMs: config.controlOverlayIdleMs } : {}),
   })
   const backend = { createChannel, controlOverlay, viewport: config.helperPath === undefined, maxControlMatches: config.maxControlMatches,
     heldInputState: true,
-    capabilities: CAPABILITIES,
+    capabilities: CAPABILITIES, nativeControls: config.helperPath === undefined, ocr: config.helperPath === undefined,
     acceptsPidSelector: true, permissionParameters: createPermissionParameters(config.permissionPollIntervalMs) }
   let helperPath = config.helperPath
   if (helperPath !== undefined) {
@@ -118,5 +123,6 @@ export async function apply(ctx: Context, config: Config, packageRoot: string): 
     helperPath = await prepared
     controller.signal.throwIfAborted()
   }
-  installCua(ctx, config, { helperPath, ...backend })
+  installCua(ctx, config, { helperPath, ...backend,
+    ...recentActivityWindowMs === 'off' ? {} : { windowActivity: watchWindowActivity(ctx, recentActivityWindowMs) } })
 }

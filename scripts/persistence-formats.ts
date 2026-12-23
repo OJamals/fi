@@ -129,7 +129,7 @@ function validateDocument(
 }
 
 /**
- * Read every required format pair and complete inventory without Git or historical source extraction.
+ * Check archived format pairs and the current English reference against their complete inventories.
  * @param root - checkout root containing the writer declaration and format references.
  * @returns ordered historical references followed by the current generated catalog.
  */
@@ -159,9 +159,9 @@ export function loadPersistenceFormats(root: string): PersistenceFormats {
     const document = current ? CURRENT_DOCUMENT : `${DIRECTORY}/v${version}.md`
     const schemaPath = current ? CURRENT_SCHEMA : `${DIRECTORY}/v${version}.schema.json`
     const english = read(document)
-    const chinese = read(document.replace(/\.md$/u, '.zh.md'))
+    const chinese = current ? undefined : read(document.replace(/\.md$/u, '.zh.md'))
     let record: PersistenceFormatRecord | undefined
-    if (!current) {
+    if (chinese !== undefined) {
       const block = machineBlock(english, document)
       if (block !== machineBlock(chinese, document.replace(/\.md$/u, '.zh.md'))) throw new Error(`v${version}: bilingual machine records differ`)
       record = parseRecord(block, version)
@@ -175,7 +175,7 @@ export function loadPersistenceFormats(root: string): PersistenceFormats {
     }
     const schemaName = current ? 'persistence-schema.json' : `v${version}.schema.json`
     validateDocument(english, schemaName, inventory, document, current)
-    validateDocument(chinese, schemaName, inventory, document.replace(/\.md$/u, '.zh.md'), current)
+    if (chinese !== undefined) validateDocument(chinese, schemaName, inventory, document.replace(/\.md$/u, '.zh.md'), false)
     entries.push({ version, document, schemaPath, inventory, ...(record === undefined ? {} : { source: record.source }) })
   }
   return { currentVersion, entries }

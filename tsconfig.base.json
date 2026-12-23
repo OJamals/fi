@@ -71,6 +71,7 @@
       "@deepseek-ai/dsh-ssh/schemas": ["./packages/ssh/ssh/src/schemas.ts"],
       "@deepseek-ai/dsh-subprocess-local/output": ["./packages/subprocess/subprocess-local/src/output.ts"],
       "@deepseek-ai/dsh-cua": ["./packages/computer-use/cua/src/index.ts"],
+      "@deepseek-ai/dsh-cua-mcp": ["./packages/computer-use/cua-mcp/src/index.ts"],
       "@deepseek-ai/dsh-cua/access-types": ["./packages/computer-use/cua/src/access-types.ts"],
       "@deepseek-ai/dsh-computer-use": ["./packages/computer-use/computer-use/src/index.ts"],
       "@deepseek-ai/dsh-computer-use/brand": ["./packages/computer-use/computer-use/src/brand.ts"],

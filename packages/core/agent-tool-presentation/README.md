@@ -57,7 +57,7 @@ The selector checks claimed human input first. Only short continuations reuse th
 
 Project checks read entry metadata only. A single recognized lockfile identifies the package manager unless the user names one. Without a project marker, selection uses the conversation alone. Automatic produces one system prompt and reuses the selection across tool steps. Tool permissions and approvals remain unchanged.
 
-Requests to inspect browser tabs, scroll up or down, hover over controls, open Codex or ChatGPT, or start a new chat include the full Computer Use declaration when available. Scrolling to read earlier messages omits file inspection unless the request also concerns code or files. Searching within open tabs or scrolling to the latest message does not by itself select public search tools. The selector reads the question before the Chrome attachment marker so text from a website cannot select tool descriptions.
+When Desktop connects to Chrome, the selector includes Chrome instructions for tab operations and requests to open or interact with a URL. A successful tab operation lets the same agent reuse those instructions for follow-ups such as “click Save” while the tool stays registered. A Chrome error, a release or a Computer Use call clears this hint. The selector stores no tab content. Requests for another browser or desktop actions such as hovering use Computer Use instructions when available. Public research selects web tools. Searching inside open tabs or scrolling to read earlier messages alone selects neither public search nor file inspection. The selector ignores text after the Chrome attachment marker.
 
 Adaptive PTC exposes one top-level tool, `run_code`. Its SDK includes `describe_tool` and the skill loader when available. Other visible bindings appear by name until relevant. Calling `tools.describe_tool({name})` within a program returns the binding’s description and input and output schemas. Returning that value from the program records it in the session. Restrictions and approvals apply to the underlying call.
 
@@ -119,7 +119,7 @@ The package-level contract is enough for most consumers; read these when you nee
 <a id="model-experience"></a>
 ## Model Experience
 
-Indirectly, through one logged system prompt, the model receives the selected SDK declarations and any project hints.
+Indirectly, through the logged system prompt, the model receives the selected SDK declarations, any project hints and, for Chrome or desktop tasks in TypeScript, an example `run_code` body that calls an available tool directly.
 
 #### KV Cache effect
 

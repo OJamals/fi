@@ -10,6 +10,8 @@ import type { ConfigForm, ConfigFormSnapshot, SettingsMirrorSnapshot } from '@de
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { StrictMode, type ReactNode } from 'react'
 import { createNavigationStore } from '../src/client/navigation-store.ts'
+import type { CuaActivity, CuaPreviewId } from '@deepseek-ai/dsh-cua/access-types'
+import { ActivityCard } from '../src/client/ComputerActivity.tsx'
 import { ChromeExtension } from '../src/client/ChromeExtension.tsx'
 import { IntegrationPage } from '../src/client/IntegrationPage.tsx'
 import type { IntegrationRequest, IntegrationSettings } from '@deepseek-ai/dsh-plugin-compat/types'
@@ -33,6 +35,47 @@ const translate = (dict: typeof en): PluginManagerPageProps['t'] => ((key: Plugi
   )) as PluginManagerPageProps['t']
 
 const t = translate(en)
+
+it('opens a private preview only on request and forgets it on hide, change or stop', () => {
+  const first = 'first' as CuaPreviewId
+  const status: CuaActivity = { application: 'Example', action: 'reading', preview: first }
+  let push: (value: CuaActivity | null) => void = () => { throw Error('Missing activity subscription') }
+  const close = vi.fn()
+  const watch = vi.fn((id: CuaPreviewId | null, show: typeof push) => {
+    push = show
+    show(id ? { ...status, png: 'frame' } : status)
+    return close
+  })
+  const { unmount } = render(<ActivityCard t={t} watch={watch} />)
+  expect(watch.mock.calls[0]?.[0]).toBeNull()
+  expect(screen.queryByRole('img')).toBeNull()
+  const open = (): void => { fireEvent.click(screen.getByRole('button', { name: en.previewOpen })) }
+  open()
+  expect(screen.getByRole('img').getAttribute('src')).toBe('data:image/png;base64,frame')
+  expect(watch.mock.calls.at(-1)?.[0]).toBe(first)
+  fireEvent.click(screen.getByRole('button', { name: en.previewClose }))
+  expect(screen.queryByRole('img')).toBeNull()
+  open()
+  act(() => { push({ ...status, unavailable: true }) })
+  expect(screen.getByRole('alert').textContent).toBe(en.previewUnavailable)
+  status.preview = 'next' as CuaPreviewId
+  act(() => { push({ ...status }) })
+  expect(screen.queryByRole('img')).toBeNull()
+  expect(watch.mock.calls.at(-1)?.[0]).toBeNull()
+  open()
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+  onTestFinished(() => { hidden.mockRestore() })
+  fireEvent(document, new Event('visibilitychange'))
+  expect(screen.queryByRole('img')).toBeNull()
+  expect(screen.queryByRole('button')).toBeNull()
+  hidden.mockReturnValue(false)
+  fireEvent(document, new Event('visibilitychange'))
+  expect(watch.mock.calls.at(-1)?.[0]).toBeNull()
+  act(() => { push(null) })
+  expect(screen.queryByRole('status')).toBeNull()
+  unmount()
+  expect(close).toHaveBeenCalledTimes(watch.mock.calls.length)
+})
 
 describe('Chrome side panel setup', () => {
   afterEach(() => { vi.unstubAllGlobals() })

@@ -355,8 +355,14 @@ describe('gate graph validation', () => {
 
     expect(ids.slice(0, 11)).toEqual([
       'doc-typecheck', 'docs-site-build', 'doc-graphs', 'markdown-links', 'type-equivalence',
-      'cordis-catalog', 'cordis-inspect-catalog', 'workflow-guest', 'mermaid', 'scoped-events', 'translation-pairing',
+      'cordis-catalog', 'cordis-inspect-catalog', 'workflow-guest', 'mermaid', 'scoped-events', 'markdown-wrap',
     ])
+  })
+
+  it.each(['doc-sync', 'doc-quick', 'ci-static'] as const)('allows English-only documentation in %s', (mode) => {
+    const ids = withPnpmEntrypoint(() => gatesForMode(mode).map(subject => subject.id))
+    expect(ids).not.toContain('translation-pairing')
+    expect(ids).toContain('markdown-links')
   })
 
   it('launches a native pnpm entrypoint directly', () => {

@@ -230,10 +230,18 @@ describe('complete persistence format references', () => {
     expect(() => loadPersistenceFormats(root)).toThrow('v1: missing persistence format artifact')
   })
 
-  it.each(['persistence-catalog.md', 'persistence-catalog.zh.md', 'persistence-schema.json'])('requires the current reference artifact %s', (filename) => {
+  it.each(['persistence-catalog.md', 'persistence-schema.json'])('requires the current reference artifact %s', (filename) => {
     const root = fixture()
     rmSync(join(root, `docs/${filename}`))
     expect(() => loadPersistenceFormats(root)).toThrow(`missing persistence format artifact docs/${filename}`)
+  })
+
+  it('uses the English catalog for the current writer while retaining both historical references', () => {
+    const root = fixture()
+    rmSync(join(root, 'docs/persistence-catalog.zh.md'))
+    expect(loadPersistenceFormats(root).currentVersion).toBe(3)
+    rmSync(join(root, 'docs/persistence-changes/historical-formats/v1.zh.md'))
+    expect(() => loadPersistenceFormats(root)).toThrow('v1: missing persistence format artifact')
   })
 
   it('requires a formerly current archive when the writer advances', () => {
@@ -386,14 +394,14 @@ describe('complete persistence format references', () => {
     expect(() => loadPersistenceFormats(root)).toThrow(variant === 'duplicate-root' ? 'duplicate schema root' : variant === 'invalid-digest' ? 'schema digest mismatch' : variant === 'invalid-graph' ? 'unknown schema node' : 'unknown field extra')
   })
 
-  it.each(['persistence-changes/historical-formats/v1.md', 'persistence-changes/historical-formats/v1.zh.md', 'persistence-catalog.md', 'persistence-catalog.zh.md'])('requires the matching schema link in %s', (document) => {
+  it.each(['persistence-changes/historical-formats/v1.md', 'persistence-changes/historical-formats/v1.zh.md', 'persistence-catalog.md'])('requires the matching schema link in %s', (document) => {
     const root = fixture()
     const schema = document.startsWith('persistence-changes/historical-formats/') ? 'v1.schema.json' : 'persistence-schema.json'
     edit(root, `docs/${document}`, `](${schema})`, '](wrong.schema.json)')
     expect(() => loadPersistenceFormats(root)).toThrow(`missing link to ${schema}`)
   })
 
-  it.each(['persistence-catalog.md', 'persistence-catalog.zh.md'])('rejects a placeholder current catalog in %s', (document) => {
+  it.each(['persistence-catalog.md'])('rejects a placeholder current catalog in %s', (document) => {
     const root = fixture()
     write(root, `docs/${document}`, '# Placeholder\n\n[Inventory](persistence-schema.json)\n')
     expect(() => loadPersistenceFormats(root)).toThrow('missing schema index entry for SessionHeader')
@@ -404,6 +412,7 @@ describe('complete persistence format references', () => {
     prepareFacts(root)
     const paths = [0, 1, 2, 3].map(version => schemaPath(version, 3))
     const before = paths.map(path => readFileSync(join(root, path), 'utf8'))
+    const priorTranslation = readFileSync(join(root, 'docs/persistence-changes/historical-formats/README.zh.md'), 'utf8')
     expect(() => runPersistenceFormats([], root)).toThrow('Stale persistence format facts')
     expect(runPersistenceFormats(['--write'], root)).toContain('Refreshed')
     expect(runPersistenceFormats([], root)).toBe('Persistence formats: v0 through v3 verified (4 complete references).')
@@ -413,8 +422,7 @@ describe('complete persistence format references', () => {
     expect(index).toContain('[V1](v1.md) | [JSON](v1.schema.json)')
     expect(index).toContain('[Current catalog](../../persistence-catalog.md) | [JSON](../../persistence-schema.json)')
     const translatedIndex = readFileSync(join(root, 'docs/persistence-changes/historical-formats/README.zh.md'), 'utf8')
-    expect(translatedIndex).toContain('[V1](v1.zh.md) | [JSON](v1.schema.json)')
-    expect(translatedIndex).toContain('[当前目录](../../persistence-catalog.zh.md) | [JSON](../../persistence-schema.json)')
+    expect(translatedIndex).toBe(priorTranslation)
     const english = readFileSync(join(root, 'docs/persistence-changes/historical-formats/v1.md'), 'utf8')
     expect(english).toContain('pullRequest: 3349')
     const [visible, collapsed] = english.split('<details>')

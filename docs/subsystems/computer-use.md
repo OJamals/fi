@@ -62,6 +62,15 @@ Source: [`packages/computer-use/computer-use/src/index.ts`](../../packages/compu
 Browser controls for provider-owned native permission and application decisions.
 
 ```ts cordis-catalog
+/**
+ * Observe the current session without sharing handles or adding images to agent history.
+ * @param session Viewed session.
+ * @param selection Window selection issued by the live monitor, or null for status only.
+ * @param signal Viewer lifetime.
+ * @returns Session activity and any requested preview.
+ */
+watch(session: Agent['id'], selection: CuaPreviewId | null, signal: AbortSignal): AsyncIterable<CuaActivity | null>
+
 /** List saved decisions independently of current OS permissions.
  * @returns Current grants, refusals, and durable-storage availability.
  */
@@ -95,6 +104,8 @@ revoke(id: CuaApplicationId): Promise<void>
  */
 async retryApproval(id: CuaApplicationId): Promise<void>
 ```
+
+Types: [Agent](core.md)
 
 Source: [`packages/computer-use/cua/src/access.ts`](../../packages/computer-use/cua/src/access.ts)
 <!-- END GENERATED cordis-surface -->

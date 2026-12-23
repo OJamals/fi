@@ -5,8 +5,21 @@ export const INSTALL_GIT_EXAMPLE = 'https://github.com/author/dsh-plugin'
 /** Local-path template a field still holding it reports as needing the actual path; no guide entry shows it. */
 export const INSTALL_PATH_EXAMPLE = '/Users/name/my-plugin'
 
-/** Simplified Chinese dictionary and key source of truth. */
+const activityLabels = {
+  previewOpen: 'Preview window',
+  previewClose: 'Stop preview',
+  previewUnavailable: 'Preview unavailable. Check window access.',
+  previewWaiting: 'Waiting for the window…',
+  activityReading: 'Reading from',
+  activityTyping: 'Typing in',
+  activityScrolling: 'Scrolling in',
+  activityPointing: 'Interacting with',
+  activityWorking: 'Using',
+}
+
+/** Existing translations use English for new activity controls. */
 export const zh = {
+  ...activityLabels,
   integrationTitle: '连接',
   computerUse: '电脑操作',
   chromeTitle: 'fi for Chrome',
@@ -367,8 +380,9 @@ export const zh = {
 /** Plugin manager locale key union. */
 export type PluginManagerLocaleKey = keyof typeof zh
 
-/** English dictionary checked against the Chinese key set. */
+/** English plugin manager labels. */
 export const en = {
+  ...activityLabels,
   integrationTitle: 'Connections',
   computerUse: 'Computer Use',
   chromeTitle: 'fi for Chrome',

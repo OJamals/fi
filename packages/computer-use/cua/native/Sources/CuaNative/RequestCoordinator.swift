@@ -189,7 +189,7 @@ struct AXReadDelivery {
                     }
                     switch request.method {
                     case "getState", "screenshot", "show", "activate", "paste", "typeText", "pressKey", "sendKeyEvent", "selectText":
-                        if let target = await self.worker.feedbackTarget(params, result: result) { self.indicate(target) }
+                        if !params.contains("previewSize"), let target = await self.worker.feedbackTarget(params, result: result) { self.indicate(target) }
                     default: break
                     }
                 }
@@ -272,7 +272,8 @@ struct AXReadDelivery {
         }
         if request.method == "screenshot" { try capture.requireAvailable() }
         // A dispatched action can invalidate the snapshot that identifies its window.
-        let track = configuration.recentActivityWindowMs != nil || activity.hasInterests
+        // Only an agent observation can acknowledge a change in the window.
+        let track = !params.contains("previewSize") && (configuration.recentActivityWindowMs != nil || activity.hasInterests)
         let target = track && !params.usesAppKeyboard && params.contains("appHandle") ? await worker.activityTarget(params) : nil
         let keyboardActivity: KeyboardActivity?
         if track && params.usesAppKeyboard {
@@ -284,7 +285,7 @@ struct AXReadDelivery {
                 DispatchQueue.main.async { activity.dispatched(target, handle: handle, owner: connectionID, typing: typing) }
             }
         } else { keyboardActivity = nil }
-        if let target, request.method == "getState" || request.method == "screenshot" {
+        if let target, request.method == "getState" || request.method == "screenshot" || request.method == "readControl" {
             return try await activity.withObservation(target, handle: params.string("appHandle"), owner: connectionID) {
                 try await self.dispatch(request, params: params, deadline: deadline, trace: trace, keyboardActivity: nil, outside: outside)
             }

@@ -100,7 +100,7 @@ export class NativeClient {
   private diagnosticBytes = 0
   private discardedDiagnostics = false
   private active: {
-    kind: 'request' | 'cleanup'
+    kind: 'request' | 'preview' | 'cleanup'
     id: string
     outcome: Promise<JsonValue>
     resolve: (value: JsonValue) => void
@@ -140,7 +140,10 @@ export class NativeClient {
    */
   async request(method: string, params: Record<string, JsonValue>, signal: AbortSignal,
     callId?: ToolExecution['callId']): Promise<JsonValue> {
-    while (!signal.aborted && this.active?.kind === 'cleanup') await this.active.outcome
+    while (!signal.aborted && this.active && this.active.kind !== 'request') {
+      if (this.active.kind === 'cleanup') await this.active.outcome
+      else await this.active.outcome.catch(() => undefined)
+    }
     if (signal.aborted) throw new NativeError('NATIVE_CANCELLED', 'Operation was cancelled before dispatch')
     if (this.disposed) {
       await this.dispose()
@@ -149,8 +152,23 @@ export class NativeClient {
     return this.send('request', method, params, signal, callId)
   }
 
+  /**
+   * Skip this preview if an operation already owns the helper. A later operation waits for an accepted frame.
+   * @param appHandle Approved application.
+   * @param windowId Exact window of the latest action.
+   * @param previewSize Maximum image edge in pixels.
+   * @param signal Viewing and approval lifetime.
+   * @returns The private screenshot response, or undefined if busy.
+   */
+  async preview(appHandle: string, windowId: string, previewSize: number, signal: AbortSignal): Promise<JsonValue | undefined> {
+    signal.throwIfAborted()
+    if (this.disposed) throw new NativeError('NATIVE_CLOSED', 'The preview connection has closed')
+    if (this.active) return
+    return this.send('preview', 'screenshot', { appHandle, windowId, previewSize }, signal)
+  }
+
   private async send(
-    kind: 'request' | 'cleanup', method: string, params: Record<string, JsonValue>,
+    kind: 'request' | 'preview' | 'cleanup', method: string, params: Record<string, JsonValue>,
     signal: AbortSignal, callId?: ToolExecution['callId'],
   ): Promise<JsonValue> {
     this.throwIfFailed()
@@ -183,7 +201,7 @@ export class NativeClient {
     this.active = {
       kind, id, outcome: outcome.promise, resolve: outcome.resolve,
       reject: outcome.reject,
-      ...kind === 'request' ? { cancel: abort } : {},
+      ...kind !== 'cleanup' ? { cancel: abort } : {},
     }
     signal.addEventListener('abort', abort, { once: true })
     const timeoutMs = capture ? Math.min(this.config.timeoutMs, this.config.screenshotTimeoutMs) : this.config.timeoutMs

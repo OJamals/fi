@@ -1,0 +1,9 @@
+version: 1
+scenario: cua-window-activity
+profile: headless
+composition: cua-fast-observation
+recording: authored
+header:
+  class: cua-fast-observation
+replay:
+  override: true

@@ -24,6 +24,7 @@ struct AXTreeReadOptions: Equatable {
     let includeMenus: Bool
     let details: Bool
     let viewport: Bool
+    let query: ControlQuery?
 
     init(_ params: RequestParameters) throws {
         maxElements = try params.integer("maxElements", in: NativeProtocol.elementRange)
@@ -31,6 +32,13 @@ struct AXTreeReadOptions: Equatable {
         includeMenus = try params.optionalBoolean("includeMenus") ?? false
         details = try params.optionalBoolean("details") ?? false
         viewport = try params.optionalBoolean("viewport") ?? false
+        let role = try params.optionalString("findRole")
+        let name = try params.optionalString("findName")
+        guard name != "", role != "", role == nil || name != nil else { throw RequestParameters.invalid("Expected a nonempty control name and optional role") }
+        if name != nil, try viewport || params.optionalBoolean("showDiff") == true {
+            throw RequestParameters.invalid("Control searches cannot be combined with a viewport or diff")
+        }
+        query = name.map { ControlQuery(name: $0, role: role) }
         if viewport && !params.contains("windowId") { throw RequestParameters.invalid("A viewport read requires windowId") }
     }
 }

@@ -860,6 +860,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Browser controls for provider-owned native permission and application decisions.',
     methods: [
       {
+        signature: 'watch(session: Agent[\'id\'], selection: CuaPreviewId | null, signal: AbortSignal): AsyncIterable<CuaActivity | null>',
+        description: 'Observe the current session without sharing handles or adding images to agent history.',
+        parameters: [{ name: 'session', description: 'Viewed session.' }, { name: 'selection', description: 'Window selection issued by the live monitor, or null for status only.' }, { name: 'signal', description: 'Viewer lifetime.' }],
+        returns: 'Session activity and any requested preview.',
+      },
+      {
         signature: 'applications(): Promise<CuaApplicationState>',
         description: 'List saved decisions independently of current OS permissions.',
         parameters: [],
@@ -1914,6 +1920,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Stream the current MCP connections without exposing their credentials or launch settings.',
         parameters: [{ name: 'revision', description: 'the manual server list currently displayed.' }, { name: 'signal', description: 'lifetime of the browser\'s status view.' }],
         returns: 'the complete live connection list on every change.',
+      },
+      {
+        signature: '@Remote({ mode: \'stream\' }) async *watchComputerUse(sessionId: SessionId, preview: CuaPreviewId | null, signal: AbortSignal): AsyncIterable<CuaActivity | null>',
+        description: 'Report only the selected session\'s latest native activity. Images require the exact current selection.',
+        parameters: [{ name: 'sessionId', description: 'Session displayed by the client.' }, { name: 'preview', description: 'Host-issued selection after the user opens a preview, otherwise null.' }, { name: 'signal', description: 'Lifetime of the visible session monitor.' }],
+        returns: 'Activity and requested frames until the view or provider closes.',
       },
       {
         signature: '@Remote async computerUse(request: ComputerUseRequest): Promise<ComputerUseSettings | null>',
@@ -5383,6 +5395,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface CronScheduleRecord {\n    readonly id: ScheduleId;\n    readonly kind: \'cron\';\n    readonly title: string;\n    readonly prompt: string;\n    readonly expression: string;\n    readonly timeZone: string;\n    readonly scheduledAt: string;\n}',
   },
   {
+    name: 'CuaActivity',
+    declaration: 'export interface CuaActivity {\n    application: string;\n    action: \'reading\' | \'typing\' | \'scrolling\' | \'pointing\' | \'working\';\n    preview: CuaPreviewId | null;\n    png?: string;\n    unavailable?: true;\n}',
+  },
+  {
     name: 'CuaApplicationGrant',
     declaration: 'export interface CuaApplicationGrant {\n    id: CuaApplicationId;\n    name: string;\n    executablePath?: string | undefined;\n    iconPath?: string | undefined;\n}',
   },
@@ -5397,6 +5413,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'CuaPermissionProcess',
     declaration: 'export interface CuaPermissionProcess {\n    pid: number;\n    path?: string | undefined;\n    name?: string | undefined;\n}',
+  },
+  {
+    name: 'CuaPreviewId',
+    declaration: 'export type CuaPreviewId = import(\'@deepseek-ai/dsh-brand\').Branded<\'CuaPreviewId\'>;',
   },
   {
     name: 'CuaSystemPermission',

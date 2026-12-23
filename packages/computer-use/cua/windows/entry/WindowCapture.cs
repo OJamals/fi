@@ -15,17 +15,47 @@ internal sealed class WindowCapture
 {
     internal static bool IsSupported => GraphicsCaptureSession.IsSupported();
 
-    internal async Task<object> Capture(AppState app, WindowState window, RequestContext context)
+    internal async Task<object> Capture(AppState app, WindowState window, RequestContext context, RegionOcr? ocr, int? previewSize = null)
     {
         var geometry = window.Geometry(app, context);
         using var bitmap = await CaptureBitmap(window.Handle, context);
         if (bitmap.PixelWidth != geometry.Pixels.Width || bitmap.PixelHeight != geometry.Pixels.Height)
             throw new NativeFailure("WINDOW_CHANGED", "The captured size does not match the window bounds; capture the window again");
 
+        var text = ocr is null ? null : await ocr.Recognize(bitmap, context);
+        double scale = previewSize is int edge ? Math.Min(1, (double)edge / Math.Max(bitmap.PixelWidth, bitmap.PixelHeight)) : 1;
+        var width = Math.Max(1, (int)Math.Round(bitmap.PixelWidth * scale));
+        var height = Math.Max(1, (int)Math.Round(bitmap.PixelHeight * scale));
+        var bytes = ocr is null ? await Encode(bitmap, context, width, height) : null;
+        context.Check();
+        DesktopSession.RequireInteractive();
+        var current = window.Geometry(app, context);
+        if (current.Pixels.Width != geometry.Pixels.Width || current.Pixels.Height != geometry.Pixels.Height || current.Dpi != geometry.Dpi)
+            throw new NativeFailure("WINDOW_CHANGED", "The window size or display scale changed during capture; capture the window again");
+        if (previewSize is null) window.Observe(current);
+        if (text is not null)
+            return new { text.Lines, text.Truncated, windowId = window.Id.ToString(CultureInfo.InvariantCulture),
+                bounds = current.Bounds, coordinateSpace = "window-thousandths" };
+        return new
+        {
+            mimeType = "image/png", data = Convert.ToBase64String(bytes!),
+            pixelWidth = width, pixelHeight = height,
+            windowId = window.Id.ToString(CultureInfo.InvariantCulture),
+            bounds = current.Bounds, coordinateSpace = "window-pixels",
+        };
+    }
+
+    private static async Task<byte[]> Encode(SoftwareBitmap bitmap, RequestContext context, int width, int height)
+    {
         using var stream = new InMemoryRandomAccessStream();
         var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, stream);
         context.Check();
         encoder.SetSoftwareBitmap(bitmap);
+        if (width != bitmap.PixelWidth || height != bitmap.PixelHeight)
+        {
+            encoder.BitmapTransform.ScaledWidth = (uint)width;
+            encoder.BitmapTransform.ScaledHeight = (uint)height;
+        }
         await encoder.FlushAsync();
         context.Check();
         if (4 * ((stream.Size + 2) / 3) > (ulong)context.Config.MaxResponseBytes)
@@ -37,19 +67,7 @@ internal sealed class WindowCapture
                 throw new NativeFailure("NATIVE_OPERATION", "The encoded screenshot could not be read completely");
             reader.ReadBytes(bytes);
         }
-
-        DesktopSession.RequireInteractive();
-        var current = window.Geometry(app, context);
-        if (current.Pixels.Width != geometry.Pixels.Width || current.Pixels.Height != geometry.Pixels.Height || current.Dpi != geometry.Dpi)
-            throw new NativeFailure("WINDOW_CHANGED", "The window size or display scale changed during capture; capture the window again");
-        window.Observe(current);
-        return new
-        {
-            mimeType = "image/png", data = Convert.ToBase64String(bytes),
-            pixelWidth = bitmap.PixelWidth, pixelHeight = bitmap.PixelHeight,
-            windowId = window.Id.ToString(CultureInfo.InvariantCulture),
-            bounds = current.Bounds, coordinateSpace = "window-pixels",
-        };
+        return bytes;
     }
 
     // The caller owns the CPU bitmap. The frame wait has its own timeout; request cancellation also covers initialization and encoding.

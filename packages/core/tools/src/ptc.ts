@@ -369,11 +369,14 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
           },
         },
       },
-      render: (_args, value) => {
+      render: (args, value) => {
         const rendered = value.result === undefined ? '' : renderValue(value.result)
         const parts = [value.logs.join('\n'), rendered].filter(part => part.length > 0)
         if (value.sandbox?.enforcement === 'partial') parts.push('File sandbox enforcement is partial on this host.')
         if (value.sandbox?.denied) parts.push(`The ${value.sandbox.mode} file sandbox denied an operation.${escalationGuidance(peekRuntime())}`)
+        if (!parts.length && peekRuntime()?.language === 'typescript' && /^\s*async\s*\(\s*\)\s*=>\s*\{/u.test(args.code)) {
+          parts.push('No output. An arrow function alone does not run its body. Omit the outer async () => { ... } and put return await tools.name(args) directly in code. Check for prior effects before retrying.')
+        }
         return [{ type: 'text', text: parts.length > 0 ? parts.join('\n') : '(run_code completed with no output)' }]
       },
     },

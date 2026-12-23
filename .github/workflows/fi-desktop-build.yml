@@ -37,6 +37,9 @@ jobs:
       - name: Check Windows Computer Use before packaging
         if: runner.os == 'Windows'
         run: dotnet build packages/computer-use/cua/windows/entry/CuaWindows.csproj -c Release -r win-x64 --self-contained true -p:EnableWindowsTargeting=true
+      - name: Check interrupted input release
+        if: runner.os == 'Windows'
+        run: dotnet run -c Release --project packages/computer-use/cua/windows/tests/HeldInputChecks.csproj
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v6
         with:
@@ -67,8 +70,15 @@ jobs:
           apps/desktop/tests/windows-directory-installer.spec.ts
           apps/desktop/tests/windows-update-publisher.spec.ts
           apps/desktop-host/tests/chrome-chat.spec.ts
+          packages/computer-use/cua/tests/control-verification.spec.ts
           packages/computer-use/cua/tests/coordinates.spec.ts
+          packages/computer-use/cua/tests/region-ocr.spec.ts
           packages/computer-use/cua/tests/protocol.spec.ts
+          packages/computer-use/cua/tests/recent-activity.spec.ts
+          packages/computer-use/cua/tests/native-client.spec.ts
+          packages/computer-use/cua/tests/runtime.spec.ts
+          packages/computer-use/cua-mcp/tests/server.spec.ts
+          packages/client/ui-plugin-manager/tests/registry-probe.host.spec.ts
           packages/extensions/plugin-compat/tests/mcp-status.spec.ts
           packages/mcp/mcp-client/tests/check-server.spec.ts
           packages/client/ui-plugin-manager/tests/components.client.spec.tsx

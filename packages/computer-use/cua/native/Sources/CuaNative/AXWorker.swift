@@ -18,6 +18,7 @@ struct NativeSnapshot {
     let id: String
     let scope: SnapshotScope
     let elements: [Int: AXUIElement]
+    let controls: [AXUIElement: ObservedControl]
     let tree: AXTreeBaseline?
 }
 struct CaptureTarget: Sendable {
@@ -25,6 +26,8 @@ struct CaptureTarget: Sendable {
     let process: ProcessIdentity
     let window: WindowInfo
     let recovery: AXChildRecoveryBudget
+    var ocr: RegionOCR?
+    var previewSize: Int?
 }
 struct ForegroundPlan: Sendable {
     let appHandle: String
@@ -142,7 +145,7 @@ actor AXWorker {
             let (route, point) = try location()
             try WindowPointerInput.validate(point, in: route)
             try WindowPointerInput.validateHoverTarget(windowID: windowID, onCurrentSpace: WindowPointerInput.currentSpaceMembership(windowID),
-                                                       appInFront: NativePlatform.frontPID() == route.owner.pid)
+                                                       appInFront: NativePlatform.frontPID() == route.owner.pid, foundElement: element != nil)
             return ResolvedOperation(pointer: .point(route, point, .move), route: route) {
                 try hover.apply(change, access: self.ax())
                 try self.inputs().1.hover(in: route, at: point)
@@ -224,13 +227,30 @@ actor AXWorker {
         return result
     }
     private func element(_ handle: String, _ params: RequestParameters) throws -> AXUIElement {
+        try verifiedControl(handle, params).0
+    }
+    private func verifiedControl(_ handle: String, _ params: RequestParameters, requireWindow: Bool = false) throws -> (AXUIElement, AXTextNode) {
         if let windowID = try params.optionalWindowID() {
             _ = try NativePlatform.ownedWindow(validateIdentity(handle).pid, windowID)
         }
         let value = try snapshot(handle, params.string("snapshotId"))
         let index = try params.elementIdIndex()
         guard let element = value.elements[index] else { throw RequestParameters.invalid("elementId is absent from the selected snapshot") }
-        return element
+        guard let observed = value.controls[element] else { throw ControlIdentity.stale }
+        if let window = try params.optionalWindowID(), (requireWindow || value.scope.windowID != nil), window != value.scope.windowID { throw ControlIdentity.stale }
+        let access = ax()
+        let current = try access.controlProperties(element)
+        try observed.identity.validate(current)
+        if let row = observed.row, row.depth < observed.depth {
+            var parent = element
+            for _ in row.depth..<observed.depth {
+                guard let next = try access.element(parent, "AXParent") else { throw ControlIdentity.stale }
+                parent = next
+            }
+            guard CFEqual(parent, row.element) else { throw ControlIdentity.stale }
+            try row.identity.validate(access.controlProperties(parent))
+        }
+        return (element, current)
     }
     private func coordinateSnapshot(_ handle: String, _ params: RequestParameters, _ windowID: UInt32) throws {
         guard let id = try params.optionalString("snapshotId") else { return }
@@ -477,8 +497,21 @@ actor AXWorker {
             trace?.mark("geometry.before.begin")
             let window = try ax().coordinateWindow(identity, params.windowID(), budget: &recovery, trace: trace).window
             trace?.mark("geometry.before.end")
-            let target = CaptureTarget(appHandle: handle, process: identity, window: window, recovery: recovery)
+            let target = CaptureTarget(appHandle: handle, process: identity, window: window, recovery: recovery,
+                                       ocr: try params.values["ocr"].map(RegionOCR.init),
+                                       previewSize: params.contains("previewSize") ? try params.integer("previewSize") : nil)
             return ResolvedOperation { .capture(target) }
+        case "readControl":
+            let window = try params.windowID()
+            let (_, current) = try verifiedControl(handle, params, requireWindow: true)
+            let result = JSONValue.object([
+                "appHandle": .string(handle), "windowId": .string(String(window)),
+                "snapshotId": .string(try params.string("snapshotId")), "elementId": .string(try params.string("elementId")),
+                "role": .string(current.role), "enabled": current.enabled.map(JSONValue.bool) ?? .null,
+                "focused": current.focused.map(JSONValue.bool) ?? .null, "selected": current.selected.map(JSONValue.bool) ?? .null,
+                "expanded": current.expanded.map(JSONValue.bool) ?? .null,
+            ])
+            return ResolvedOperation { .result(result) }
         case "listActions":
             let selected = try element(handle, params)
             return ResolvedOperation { .result(.array(try self.ax().listActions(selected).map { .string($0) })) }
@@ -597,13 +630,13 @@ actor AXWorker {
     /// Reads the accessibility tree of an application or one of its windows and publishes it as a snapshot.
     private func readState(handle: String, identity: ProcessIdentity, window: UInt32?, options: AXTreeReadOptions, showDiff: Bool,
                            previousTree: AXTreeBaseline?) throws -> DriverOutcome {
-        let numbered = showDiff || previousTree != nil
+        let numbered = options.query == nil && (showDiff || previousTree != nil)
         let viewport = options.viewport ? try window.map { try NativePlatform.ownedWindow(identity.pid, $0).bounds } : nil
         var projection: AXProjection
         do {
             projection = try ax().project(identity: identity, windowID: window,
                 maxElements: options.maxElements, maxDepth: options.maxDepth,
-                includeMenus: options.includeMenus, details: options.details, numbered: numbered, viewport: viewport)
+                includeMenus: options.includeMenus, details: options.details, numbered: numbered, viewport: viewport, query: options.query)
         } catch let failure as NativeFailure {
             throw Self.observationFailure(failure)
         }
@@ -622,7 +655,7 @@ actor AXWorker {
         let tree = numbered ? try AXTreeBaseline.observe(&projection, options: options, previous: showDiff ? previousTree : nil,
             windowTitle: window.flatMap { id in observedWindows.first { $0.windowID == id }?.title }, checkCancellation: { try self.cancellation.check() }) : nil
         try cancellation.check()
-        snapshots[scope] = NativeSnapshot(id: id, scope: scope, elements: projection.indexed, tree: tree)
+        snapshots[scope] = NativeSnapshot(id: id, scope: scope, elements: projection.indexed, controls: projection.controls, tree: tree)
         for observed in observedWindows where window == nil || observed.windowID == window {
             observedWindowBounds[handle, default: [:]][observed.windowID] = observed.bounds
         }
@@ -834,7 +867,7 @@ actor AXWorker {
         return ForegroundObservation(frontPID: NativePlatform.frontPID(), focusedWindowID: try ax().focusedWindowID(plan.identity.pid),
                                      frontWindowID: top?.windowID, frontWindowPID: top?.pid)
     }
-    func finishCapture(_ target: CaptureTarget, image: CapturedPNG, trace: ScreenshotTrace? = nil) throws -> JSONValue {
+    func finishCapture(_ target: CaptureTarget, image: CapturedFrame, trace: ScreenshotTrace? = nil) throws -> JSONValue {
         trace?.mark("postflight.begin")
         try cancellation.check()
         let identity = try validateIdentity(target.appHandle)
@@ -846,9 +879,18 @@ actor AXWorker {
         let after = try ax().coordinateWindow(identity, target.window.windowID, budget: &recovery, trace: trace).window
         trace?.mark("geometry.after.end")
         guard after.bounds == target.window.bounds else { throw NativeFailure(code: "WINDOW_CHANGED", message: "Window moved or resized during capture; observe again") }
-        observedWindowBounds[target.appHandle, default: [:]][after.windowID] = after.bounds
+        if target.previewSize == nil { observedWindowBounds[target.appHandle, default: [:]][after.windowID] = after.bounds }
+        let bytes: Data
+        switch image.content {
+        case .text(var result):
+            result["bounds"] = after.bounds.json
+            result["windowId"] = .string(String(after.windowID))
+            trace?.mark("postflight.end")
+            return .object(result)
+        case .png(let png): bytes = png
+        }
         trace?.mark("base64.begin")
-        let encoded = image.bytes.base64EncodedString()
+        let encoded = bytes.base64EncodedString()
         trace?.mark("base64.end")
         trace?.mark("postflight.end")
         return .object(["mimeType": .string("image/png"), "data": .string(encoded),

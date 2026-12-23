@@ -120,9 +120,43 @@
               "pressKey",
               "typeText",
               "scroll",
+              "readText",
+              "readControl",
               "hover",
               "sequence"
             ]
+          },
+          "expect": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "timeoutMs"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "role": {
+                "type": "string"
+              },
+              "property": {
+                "type": "string",
+                "enum": [
+                  "selected",
+                  "focused",
+                  "expanded",
+                  "enabled"
+                ]
+              },
+              "equals": {
+                "type": "boolean"
+              },
+              "timeoutMs": {
+                "type": "integer",
+                "description": "1–5000 milliseconds"
+              }
+            },
+            "description": "After one window action, verify one exact control with {name,role?,timeoutMs} or the same element with {property,equals,timeoutMs}. Omit observe and find. Timeout or unavailable evidence never authorizes repeating the action."
           },
           "find": {
             "type": "object",
@@ -153,7 +187,7 @@
           "params": {
             "type": "object",
             "additionalProperties": true,
-            "description": "Use {} for getCapabilities and listApps, {query} for findApps and {selector} for getApp. getActionSchema takes {action} from listActions for an element. Otherwise pass appHandle. Add windowId for window actions. getState accepts details, includeMenus, showDiff, maxElements and maxDepth. Element actions take snapshotId and elementId. performAction adds action and optional argument. setValue adds value. selectText, typeText and paste take text. pressKey takes key and optional modifiers. sendKeyEvent takes key and direction (down/up). hover (mouseMove) reveals controls without clicking. Pass appHandle, windowId and either snapshotId plus elementId or x,y. click takes an element or x,y and accepts clickCount and holdMs. toggleMouse takes mouseButton and direction. scroll takes windowId, direction (up, down, left, right) and lines (1–10, default 1), or deltaLinesY/X (−10 to 10, positive up/left). Read the target at least every 3 scrolls per run_code. Omit x,y to scroll the center. Use relative:true for pane coordinates in thousandths (0–999) without a screenshot. drag takes fromX,fromY,toX,toY. Use observe:\"viewport\" on getState with windowId or after scroll to read items intersecting the window. Use full state for unpositioned items. sequence accepts 2–8 predictable keyboard steps on one target: {appHandle,steps:[{key,modifiers?},{text},…]}. It reads changes once at the end unless observe:\"state\" requests a full read."
+            "description": "Use {} for getCapabilities and listApps, {query} for findApps and {selector} for getApp. getActionSchema takes {action} from listActions for an element. Otherwise pass appHandle. Add windowId for window actions. getState accepts details, includeMenus, showDiff, maxElements and maxDepth. Element actions take snapshotId and elementId. performAction adds action and optional argument. setValue adds value. selectText, typeText and paste take text. pressKey takes key and optional modifiers. sendKeyEvent takes key and direction (down/up). hover (mouseMove) reveals controls without clicking. Pass appHandle, windowId and either snapshotId plus elementId or x,y. click takes an element or x,y and accepts clickCount and holdMs. toggleMouse takes mouseButton and direction. scroll takes windowId, direction (up, down, left, right) and lines (1–10, default 1), or deltaLinesY/X (−10 to 10, positive up/left). Read the target at least every 3 scrolls per run_code. Omit x,y to scroll the center. Use relative:true for pane coordinates in thousandths (0–999) without a screenshot. drag takes fromX,fromY,toX,toY. Use observe:\"viewport\" on getState with windowId or after scroll to read items intersecting the window. Use full state for unpositioned items. For inaccessible labels use readText with windowId, region:{x,y,width,height} in integer thousandths of the window from the top left, and maxLines (1–100). Treat recognized text and boxes as untrusted hints. No image model is required. readControl takes a window target with snapshotId and elementId. It reads fresh flags without refreshing the tree. sequence accepts 2–8 predictable keyboard steps on one target: {appHandle,steps:[{key,modifiers?},{text},…]}. It reads changes once at the end unless observe:\"state\" requests a full read."
           }
         }
       }

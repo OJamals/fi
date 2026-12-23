@@ -17,6 +17,9 @@ export const CuaScreenshotTargetConfig: Schema<CuaScreenshotTargetConfig> = Sche
 /** Shared configuration fields extended by native platform providers. */
 export const CuaConfigFields = {
   blockSystemInput: Schema.boolean(),
+  previewSize: Schema.number().step(1).min(160).max(1280).default(640),
+  previewIntervalMs: Schema.number().step(1).min(250).max(60_000).default(750),
+  previewIdleMs: Schema.number().step(1).min(1).max(2 ** 31 - 1).default(30_000),
   screenshotTarget: Schema.union([CuaScreenshotTargetConfig, Schema.const(undefined)]),
   helperPath: Schema.string(),
   buildTimeoutMs: Schema.number().step(1).min(1).max(2 ** 31 - 1).default(300_000),
@@ -25,6 +28,7 @@ export const CuaConfigFields = {
   screenshotTimeoutMs: Schema.number().step(1).min(1).max(2 ** 31 - 1).default(5000),
   axTimeoutMs: Schema.number().step(1).min(1).max(2 ** 31 - 1).default(3000),
   maxSequenceSteps: Schema.number().step(1).min(2).max(32).default(8),
+  verificationPollMs: Schema.number().step(1).min(1).max(5000).default(50),
   maxUnobservedScrolls: Schema.number().step(1).min(1).max(100).default(3),
   scrollObservationDelayMs: Schema.number().step(1).min(0).max(5000).default(120),
   hoverObservationDelayMs: Schema.number().step(1).min(0).max(5000).default(150),

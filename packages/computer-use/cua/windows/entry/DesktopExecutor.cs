@@ -104,8 +104,14 @@ internal sealed partial class DesktopExecutor(MtaDispatcher mta, StaDispatcher s
                     window = Windows.Resolve(app, ParseWindowId(request.Params.GetProperty("windowId")), context);
                 }
                 finally { queue.Release(); }
+                if (request.Params.TryGetProperty("previewSize", out var edge))
+                {
+                    if (request.Params.TryGetProperty("ocr", out _))
+                        throw new NativeFailure("INVALID_ARGUMENT", "A preview cannot request text recognition");
+                    return new(() => capture.Capture(app, window, context, null, checked((int)edge.GetDouble())));
+                }
                 return new(() => activity.Observe(state.Connection, app.Handle, window.Id, window.ProcessId,
-                    () => capture.Capture(app, window, context)));
+                    () => capture.Capture(app, window, context, RegionOcr.Parse(request.Params))));
             });
         return await ExecuteWithInputGapAsync(request, state, context, config.InputGap.For(request.Method, request.Params), cancellation);
     }
@@ -188,7 +194,8 @@ internal sealed partial class DesktopExecutor(MtaDispatcher mta, StaDispatcher s
             case "requestPermission" or "openPermissionSettings":
                 throw new NativeFailure("UNSUPPORTED", "Windows desktop access has no macOS permission switches; inspect the Windows session status");
             case "getHeldInputs": return Acting(() => inputs.Get(state.Connection));
-            case "releaseHeldInputs": return Acting(() => inputs.Release(state.Connection, cancellation));
+            case "releaseHeldInputs":
+                return new(async () => await sta.Invoke(_ => inputs.Release(state.Connection, cancellation), cancellation));
             case "sendKeyEvent":
             {
                 var handle = String(parameters, "appHandle");
@@ -196,7 +203,7 @@ internal sealed partial class DesktopExecutor(MtaDispatcher mta, StaDispatcher s
                 if (!Flag(parameters, "useSystemInput"))
                 {
                     var target = Selected(state.App(handle), parameters, context);
-                    var post = await sta.Invoke(_ => Input.ResolveWindowKeyEvent(target, String(parameters, "key"), down, context), cancellation);
+                    var post = await sta.Invoke(_ => Input.ResolveWindowKeyEvent(state.Connection, handle, target, String(parameters, "key"), down, context), cancellation);
                     return new(async () => { await sta.Invoke(post, cancellation); return Completed(target); });
                 }
                 var name = Input.HoldKeyName(String(parameters, "key"));
@@ -238,7 +245,7 @@ internal sealed partial class DesktopExecutor(MtaDispatcher mta, StaDispatcher s
                 {
                     var app = state.App(handle);
                     var window = Selected(app, parameters, context);
-                    var post = await sta.Invoke(_ => Input.ResolveToggleWindowMouse(app, window, name, down, context), cancellation);
+                    var post = await sta.Invoke(_ => Input.ResolveToggleWindowMouse(state.Connection, app, window, name, down, context), cancellation);
                     return new(async () => { await sta.Invoke(post, cancellation); return Completed(window); });
                 }
                 var recipient = state.App(handle);
@@ -323,11 +330,16 @@ internal sealed partial class DesktopExecutor(MtaDispatcher mta, StaDispatcher s
             {
                 var target = Selected(app, parameters, context);
                 var showDiff = Flag(parameters, "showDiff");
+                var findName = OptionalString(parameters, "findName");
+                var findRole = OptionalString(parameters, "findRole");
+                if ((findRole != null && findName == null) || (findName != null && showDiff))
+                    throw new NativeFailure("INVALID_ARGUMENT", "Control searches require a name and cannot be combined with a diff");
                 return new(async () =>
                 {
                     if (showDiff) state.Notifications ??= new WindowNotifications(config.MaxDiffNotifications);
                     return await activity.Observe(state.Connection, app.Handle, target.Id, target.ProcessId, () => mta.Invoke(() => Accessibility.State(app, target.Id, parameters.GetProperty("maxElements").GetInt32(),
-                        parameters.GetProperty("maxDepth").GetInt32(), Flag(parameters, "includeMenus"), Flag(parameters, "details"), showDiff, state.Notifications, context), cancellation));
+                        parameters.GetProperty("maxDepth").GetInt32(), Flag(parameters, "includeMenus"), Flag(parameters, "details"), showDiff, state.Notifications, context,
+                        findName, findRole), cancellation));
                 });
             }
             case "activate":
@@ -377,6 +389,13 @@ internal sealed partial class DesktopExecutor(MtaDispatcher mta, StaDispatcher s
                     parameters.GetProperty("deltaLinesX").GetInt32(), parameters.GetProperty("deltaLinesY").GetInt32(), context);
                 return new(() => { scroll(); return Task.FromResult<object>(completed(pointer.Window, foreground, true)); },
                     new(app, pointer.Window, geometry, new(pointer.Window.Id, pointer.X, pointer.Y, new PointerGesture.Move())));
+            }
+            case "readControl":
+            {
+                var target = Selected(app, parameters, context);
+                return new(() => activity.Observe(state.Connection, app.Handle, target.Id, target.ProcessId,
+                    () => mta.Invoke(() => Accessibility.ReadControl(app, target, String(parameters, "snapshotId"),
+                        String(parameters, "elementId"), context), cancellation)));
             }
             case "listActions":
             {
@@ -440,13 +459,7 @@ internal sealed partial class DesktopExecutor(MtaDispatcher mta, StaDispatcher s
     internal async Task ReleaseConnection(ClientState state, int graceMs)
     {
         activity.Disconnect(state.Connection);
-        await inputs.ReleaseOnDisconnect(state.Connection, queue, graceMs);
-        var windows = state.Apps.Values.SelectMany(app => app.Windows.Values).ToArray();
-        if (windows.Length != 0)
-        {
-            try { await sta.Invoke(() => Input.ReleaseWindowInputs(windows), CancellationToken.None); }
-            catch (Exception error) { _ = error; /* The disconnected owner cannot retry a background release. */ }
-        }
+        await inputs.ReleaseOnDisconnect(state.Connection, queue, graceMs, sta.Invoke);
         if (state.Notifications is { } notifications)
         {
             var removal = mta.Invoke(() => { notifications.Stop(); return true; }, CancellationToken.None);

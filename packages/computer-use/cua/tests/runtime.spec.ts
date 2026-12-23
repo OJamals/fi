@@ -18,6 +18,7 @@ import { Config } from '../src/index.ts'
 import type { CuaStartupCapabilities } from '../src/types.ts'
 import type { NativeChannel } from '../src/native-client.ts'
 
+const previewPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
 const request = z.object({ method: z.string(), id: z.string(), params: z.looseObject({
   selector: z.string().optional(), windowId: z.string().optional(), showDiff: z.boolean().optional(),
 }) })
@@ -34,7 +35,8 @@ const capabilities = {
 const hoverProvider = { ...capabilities, methods: [...capabilities.methods, 'mouseMove'] }
 
 async function setup(blockSystemInput: boolean, answers: string[], windows: (typeof windowRecord)[] = [],
-  provider: CuaStartupCapabilities = capabilities) {
+  provider: CuaStartupCapabilities & { ocr?: boolean; nativeControls?: boolean } = capabilities,
+  screenshotTarget?: CuaConfig['screenshotTarget']) {
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
   await mountAgentLoopTestDependencies(ctx)
@@ -51,18 +53,45 @@ async function setup(blockSystemInput: boolean, answers: string[], windows: (typ
   })
   const connect = (): NativeChannel => {
     const stdout = new PassThrough()
+    const role = provider.platform === 'windows' && provider.nativeControls ? 'Button' : 'AXButton'
     let hovered = false
+    let reads = 0
     const done = Promise.withResolvers<undefined>()
     const stdin = new Writable({ write(chunk, _encoding, callback) {
       const { method, id, params } = request.parse(JSON.parse(String(chunk)))
       inputs.push(params)
+      if (method === 'screenshot' && params.previewSize) {
+        calls.push(method)
+        callback()
+        stdout.write(JSON.stringify({ id, result: {
+          windowId: params.windowId === 'mismatch' ? '7' : params.windowId, bounds: windowRecord.bounds,
+          coordinateSpace: 'window-points', pixelWidth: 1, pixelHeight: 1, mimeType: 'image/png', data: previewPng,
+        } }) + '\n')
+        return
+      }
+      if (method === 'screenshot' && params.ocr) {
+        calls.push(method)
+        callback()
+        stdout.write(JSON.stringify({ id, result: {
+          windowId: '7', bounds: windowRecord.bounds, coordinateSpace: 'window-thousandths', truncated: false,
+          lines: [{ text: 'Canvas', confidence: 0.91, x: 120, y: 225, width: 150, height: 80 }],
+        } }) + '\n')
+        return
+      }
       calls.push(method)
+      if (method === 'readControl') {
+        const result = { ...params, role: 'AXButton', enabled: true, focused: false, expanded: null,
+          selected: ++reads >= 2, windowId: params.windowId === 'wrong' ? '7' : params.windowId }
+        callback()
+        stdout.write(JSON.stringify({ id, result }) + '\n')
+        return
+      }
       if (method === 'mouseMove' && params.elementId === '262' && params.snapshotId === 'fresh') hovered = true
       if (method === 'getState') {
         const result = { appHandle: 'fixture', windowId: params.windowId ?? null, snapshotId: hovered ? 'after' : 'fresh',
           elements: hovered
-            ? [{ elementId: '267', description: 'Start new chat in fi', role: 'AXButton' }]
-            : [{ elementId: '262', title: 'fi', role: 'AXButton' }, { elementId: '88', title: 'Files', role: 'AXButton' }],
+            ? [{ elementId: '267', description: 'Start new chat in fi', role }]
+            : [{ elementId: '262', title: 'fi', role }, { elementId: '88', title: 'Files', role }],
           windows, tree: hovered ? '267 AXButton "Start new chat in fi"' : params.showDiff ? 'changes' : 'full', truncated: false }
         const error = { code: 'STALE_WINDOW', message: 'Closed' }
         callback()
@@ -72,31 +101,112 @@ async function setup(blockSystemInput: boolean, answers: string[], windows: (typ
       const result = method === 'getApp'
         ? { running: true, name: params.selector, appHandle: 'fixture', authorization: { id: (params.selector === 'Other' ? 'b' : 'a').repeat(64), name: params.selector } }
         : method === 'activate' ? { windowId: windows[0]?.windowId ?? null, dispatched: true }
-          : method === 'listWindows' ? windows : { dispatched: true }
+          : method === 'listWindows' ? windows : { dispatched: params.elementId !== 'blocked' }
       callback()
       stdout.write(JSON.stringify({ id, result }) + '\n')
     } })
     return { stdin, stdout, done: done.promise, close() { done.resolve(undefined) }, waitForClose: () => done.promise }
   }
-  installCua(ctx, CuaConfig({ blockSystemInput }), {
-    helperPath: '/fixture', createChannel: connect, permissionParameters: () => ({}),
+  installCua(ctx, CuaConfig({ blockSystemInput, screenshotTarget }), {
+    helperPath: '/fixture', createChannel: connect, permissionParameters: () => ({}), ocr: provider.ocr === true,
     ...provider.platform === 'macos' ? { maxControlMatches: 2, viewport: true } : {},
+    ...provider.nativeControls ? { nativeControls: true, maxControlMatches: 2 } : {},
     capabilities: provider, controlOverlay: provider.platform === 'macos',
   })
   const agent = await agents.create(SessionId('fixture'))
   let serial = 0
   const call = (
     method: string, params: Record<string, unknown>, caller = agent, observe?: string, find?: unknown, batch?: string,
+    expectation?: unknown,
   ) => ctx.tools.execute({
     signal: new AbortController().signal, callId: ToolCallId('call-' + String(++serial)), name: 'cua', agent: caller,
     ...batch ? { rootCallId: ToolCallId(batch) } : {},
-    arguments: { method, params, ...observe ? { observe } : {}, ...find === undefined ? {} : { find } },
+    arguments: { method, params, ...observe ? { observe } : {}, ...find === undefined ? {} : { find },
+      ...expectation === undefined ? {} : { expect: expectation } },
   })
   return { ctx, agent, agents, call, prompts, calls, inputs }
 }
 
 const selection = { selector: 'Example' }
 const key = { appHandle: 'fixture', key: 'return' }
+
+const previewProvider = { ...capabilities, methods: [...capabilities.methods, 'screenshot'], nativeControls: true }
+
+it('limits opt-in frames to the selected session and window until the turn ends', async () => {
+  const { ctx, agent, call, calls, inputs } = await setup(true, ['Allow for this session'], [windowRecord], previewProvider)
+  const viewer = new AbortController()
+  onTestFinished(() => { viewer.abort() })
+  const status = ctx.cuaAccess.watch(agent.id, null, viewer.signal)[Symbol.asyncIterator]()
+  expect((await status.next()).value).toBeNull()
+  await call('getApp', selection)
+  expect((await status.next()).value).toEqual({ application: 'Example', action: 'working', preview: null })
+  await call('getState', { appHandle: 'fixture', windowId: '7' })
+  const initial = await status.next()
+  if (initial.done || !initial.value?.preview) throw Error('Missing window selection')
+  const { preview } = initial.value
+  expect(initial.value).toEqual({ application: 'Example', action: 'reading', preview })
+  const other = ctx.cuaAccess.watch(SessionId('elsewhere'), preview, viewer.signal)[Symbol.asyncIterator]()
+  expect((await other.next()).value).toBeNull()
+  expect(calls).not.toContain('screenshot')
+  const stream = ctx.cuaAccess.watch(agent.id, preview, viewer.signal)[Symbol.asyncIterator]()
+  expect((await stream.next()).value).toEqual({ ...initial.value, png: previewPng })
+  expect(inputs.at(-1)).toMatchObject({ appHandle: 'fixture', windowId: '7', previewSize: 640 })
+  await call('getState', { appHandle: 'fixture', windowId: '8' })
+  const changed = await stream.next()
+  if (changed.done || !changed.value?.preview) throw Error('Missing replacement window')
+  expect(changed.value.preview).not.toBe(preview)
+  expect(changed.value.png).toBeUndefined()
+  expect((await call('screenshot', { appHandle: 'fixture', windowId: '8', previewSize: 240 })).isError).toBe(true)
+  agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+  expect((await stream.next()).value).toBeNull()
+  expect(calls.filter(method => method === 'screenshot')).toHaveLength(1)
+  viewer.abort()
+  for (const watch of [status, stream, other]) expect((await watch.next()).done).toBe(true)
+})
+
+it('refreshes an open preview until the last operation expires and wakes a disconnected viewer', async () => {
+  const { ctx, agent, call, calls } = await setup(true, ['Allow for this session'], [windowRecord], previewProvider)
+  await call('getApp', selection)
+  vi.useFakeTimers()
+  onTestFinished(() => { vi.useRealTimers() })
+  const viewer = new AbortController()
+  await call('getState', { appHandle: 'fixture', windowId: '7' })
+  const status = ctx.cuaAccess.watch(agent.id, null, viewer.signal)[Symbol.asyncIterator]()
+  const first = await status.next()
+  if (first.done || !first.value?.preview) throw Error('Missing window selection')
+  const frames = ctx.cuaAccess.watch(agent.id, first.value.preview, viewer.signal)[Symbol.asyncIterator]()
+  expect((await frames.next()).value).toEqual({ ...first.value, png: previewPng })
+  const pending = frames.next()
+  await vi.advanceTimersByTimeAsync(749)
+  expect(calls.filter(method => method === 'screenshot')).toHaveLength(1)
+  await vi.advanceTimersByTimeAsync(1)
+  expect((await pending).value).toEqual({ ...first.value, png: previewPng })
+  await vi.advanceTimersByTimeAsync(29_250)
+  expect((await frames.next()).value).toBeNull()
+  expect(calls.filter(method => method === 'screenshot')).toHaveLength(2)
+  const closed = frames.next()
+  viewer.abort()
+  expect((await closed).done).toBe(true)
+  await status.next()
+})
+
+it.each(['mismatch', 'revoked'])('withholds preview pixels when the target is %s', async (reason) => {
+  const { ctx, agent, call, calls } = await setup(true, [], [windowRecord], previewProvider)
+  const current = vi.fn().mockReturnValue('danger-full-access')
+  ctx.provide('permissionPresets', { current } as never)
+  const viewer = new AbortController()
+  await call('getApp', selection)
+  await call('getState', { appHandle: 'fixture', windowId: reason })
+  const status = ctx.cuaAccess.watch(agent.id, null, viewer.signal)[Symbol.asyncIterator]()
+  const initial = await status.next()
+  if (initial.done || !initial.value?.preview) throw Error('Missing window selection')
+  if (reason === 'revoked') current.mockReturnValue('auto')
+  const stream = ctx.cuaAccess.watch(agent.id, initial.value.preview, viewer.signal)[Symbol.asyncIterator]()
+  expect((await stream.next()).value).toEqual({ ...initial.value, unavailable: true })
+  expect(calls.includes('screenshot')).toBe(reason === 'mismatch')
+  viewer.abort()
+  await Promise.all([status.next(), stream.next()])
+})
 
 it('uses Full Access for an unsaved app only while that chat stays in Full Access', async () => {
   const { ctx, call, prompts, calls, agents } = await setup(true, ['Deny', 'Allow for this session'])
@@ -455,6 +565,24 @@ it('omits screenshot when the active route lacks an attachment store or model in
   expect(calls).toEqual(['getCapabilities'])
 })
 
+it('allows a fixed image target without a model only in the standalone MCP composition', async () => {
+  const { ctx, call } = await setup(true, [], [], { ...capabilities, methods: [...capabilities.methods, 'screenshot'] },
+    { longEdge: 2048, maxBytes: 2097152 })
+  ctx.provide('attachments', {} as never)
+  const unavailable = { value: { screenshotUnavailableReason: 'NO_MODEL_ROUTE: CUA could not resolve the current model route' } }
+  expect(await call('getCapabilities', {})).toMatchObject(unavailable)
+  const startedBundles = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-cua-mcp']
+  ctx.provide('profileContext', {
+    name: 'cua-mcp', dir: '/fixture', cwd: '/fixture', home: '/fixture', installAnchor: '/fixture', patchPath: '/fixture/patch',
+    startedBundles, overlays: [], telemetryDisabledEnv: undefined,
+  })
+  expect(await call('getCapabilities', {})).toMatchObject(unavailable)
+  startedBundles.shift()
+  const result = await call('getCapabilities', {})
+  expect(result.value).not.toHaveProperty('screenshotUnavailableReason')
+  expect(JSON.stringify(result.value)).toContain('"screenshot"')
+})
+
 it('refreshes screenshot availability when selecting an app again after model metadata changes', async () => {
   const { ctx, call, agents, calls } = await setup(true, ['Allow for this session'], [windowRecord],
     { ...capabilities, methods: [...capabilities.methods, 'screenshot'] })
@@ -561,4 +689,93 @@ it('withholds viewport observations on other providers before sending input', as
   const { call, calls } = await setup(true, [], [], { ...capabilities, platform: 'windows' })
   expect((await call('getApp', selection, undefined, 'viewport')).isError).toBe(true)
   expect(calls).toEqual([])
+})
+
+it('recognizes an approved window region without sending an image to a text-only route', async () => {
+  const provider = { ...capabilities, ocr: true, methods: [...capabilities.methods, 'screenshot'] }
+  const { call, calls, inputs, prompts } = await setup(true, ['Allow for this session'], [], provider)
+  const region = { x: 100, y: 200, width: 300, height: 200 }
+  const params = { appHandle: 'fixture', windowId: '7', region, maxLines: 2 }
+  expect((await call('readText', params)).isError).toBe(true)
+  expect(await call('getCapabilities', {})).toMatchObject({ value: { methods: [...capabilities.methods, 'readText', 'sequence'] } })
+  await call('getApp', selection)
+  expect((await call('readText', params, undefined, 'changes')).isError).toBe(true)
+  const response = await call('readText', params)
+  expect(response).toMatchObject({ isError: false, value: { lines: [{ text: 'Canvas' }] } })
+  expect(response.content.map(block => block.type)).toEqual(['text'])
+  expect(calls).toEqual(['getCapabilities', 'getApp', 'screenshot'])
+  expect(prompts).toEqual(['cua-app-access'])
+  expect(inputs.at(-1)).toEqual({ appHandle: 'fixture', windowId: '7', ocr: { ...region, maxLines: 2 } })
+})
+
+it('refuses readText on a provider without local recognition', async () => {
+  const { call, calls } = await setup(true, [], [], { ...capabilities, methods: [...capabilities.methods, 'screenshot'] })
+  const params = { appHandle: 'fixture', windowId: '7', region: { x: 0, y: 0, width: 250, height: 250 }, maxLines: 3 }
+  expect((await call('readText', params)).isError).toBe(true)
+  expect(calls).toEqual([])
+})
+
+const observedWindow = { appHandle: 'fixture', windowId: '7' }
+const controlTarget = { ...observedWindow, snapshotId: 'fresh', elementId: '262' }
+const selectedCondition = { property: 'selected', equals: true, timeoutMs: 1000 }
+const controlsProvider = { ...hoverProvider, nativeControls: true }
+
+it.each(['windows', 'macos'])('uses a fresh %s named search after one hover', async (platform) => {
+  const { call, calls, inputs } = await setup(true, ['Allow for this session'], [windowRecord], { ...controlsProvider, platform })
+  await call('getApp', selection)
+  const role = platform === 'windows' ? 'Button' : 'AXButton'
+  expect(await call('getState', observedWindow, undefined, undefined, { name: 'fi', role })).toMatchObject({
+    value: { target: controlTarget },
+  })
+  const name = 'Start new chat in fi'
+  expect(await call('hover', controlTarget, undefined, undefined, undefined, undefined, { name, role, timeoutMs: 1000 })).toMatchObject({
+    value: { result: { dispatched: true }, verification: 'matched', observation: { target: { elementId: '267', snapshotId: 'after' } } },
+  })
+  expect(calls).toEqual(['getApp', 'getState', 'mouseMove', 'getState'])
+  expect(inputs[1]).toMatchObject({ findName: 'fi', findRole: role })
+  expect(inputs[3]).toMatchObject({ ...observedWindow, findName: name, findRole: role })
+})
+
+it('polls only property reads after input and rejects evidence from another window', async () => {
+  const { call, calls } = await setup(true, ['Allow for this session'], [windowRecord], controlsProvider)
+  expect((await call('readControl', controlTarget)).isError).toBe(true)
+  await call('getApp', selection)
+  await call('getState', observedWindow)
+  expect(await call('hover', controlTarget, undefined, undefined, undefined, undefined, selectedCondition)).toMatchObject({
+    value: { verification: 'matched', observation: { ...controlTarget, selected: true, expanded: null } },
+  })
+  expect(calls).toEqual(['getApp', 'getState', 'mouseMove', 'readControl', 'readControl'])
+  expect(await call('readControl', controlTarget)).toMatchObject({ value: { ...controlTarget, enabled: true } })
+  expect(await call('hover', { ...controlTarget, elementId: 'blocked' }, undefined, undefined, undefined, undefined, selectedCondition))
+    .toMatchObject({ value: { result: { dispatched: false }, verification: 'notDispatched' } })
+  expect(calls.at(-1)).toBe('mouseMove')
+  expect(await call('hover', { ...controlTarget, windowId: 'wrong' }, undefined, undefined, undefined, undefined, selectedCondition)).toMatchObject({
+    value: { result: { dispatched: true }, verification: 'unknown', observationError: 'NATIVE_PROTOCOL' },
+  })
+})
+
+it('times out without repeating a scroll or upgrading a substring into a verified target', async () => {
+  const { call, calls } = await setup(true, ['Allow for this session'], [windowRecord], controlsProvider)
+  await call('getApp', selection)
+  await call('getState', observedWindow)
+  expect(await call('scroll', { ...observedWindow, direction: 'up' }, undefined, undefined, undefined, undefined,
+    { name: 'Fil', timeoutMs: 30 })).toMatchObject({ value: {
+    result: { dispatched: true }, verification: 'timeout', observation: { target: null, count: 1 },
+  } })
+  expect(calls.filter(method => method === 'scroll')).toHaveLength(1)
+})
+
+it('validates exclusive, bounded verification and target scope before dispatch', async () => {
+  const { call, calls } = await setup(true, [], [windowRecord], controlsProvider)
+  for (const invalid of [{}, { ...selectedCondition, timeoutMs: 5001 }, { name: 'fi', timeoutMs: 0 }, { ...selectedCondition, name: 'fi' }]) {
+    expect((await call('hover', controlTarget, undefined, undefined, undefined, undefined, invalid)).isError).toBe(true)
+  }
+  expect((await call('hover', controlTarget, undefined, 'changes', undefined, undefined, selectedCondition)).isError).toBe(true)
+  expect((await call('getState', observedWindow, undefined, undefined, undefined, undefined, selectedCondition)).isError).toBe(true)
+  expect((await call('pressKey', { ...key, windowId: '7' }, undefined, undefined, undefined, undefined, selectedCondition)).isError).toBe(true)
+  expect(calls).toEqual([])
+  const legacy = await setup(true, [], [windowRecord], hoverProvider)
+  expect((await legacy.call('readControl', controlTarget)).isError).toBe(true)
+  expect((await legacy.call('hover', controlTarget, undefined, undefined, undefined, undefined, selectedCondition)).isError).toBe(true)
+  expect(legacy.calls).toEqual([])
 })

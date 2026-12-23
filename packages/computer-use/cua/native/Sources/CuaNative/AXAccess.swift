@@ -14,6 +14,7 @@ struct AXProjection {
     let lines: [AXTreeLine]
     var elements: [JSONValue]
     var indexed: [Int: AXUIElement]
+    var controls: [AXUIElement: ObservedControl] = [:]
     let focusedWindowID: UInt32?
     let truncated: Bool
     let hasUnreadableElements: Bool
@@ -667,9 +668,11 @@ final class AXAccess {
     }
     // A node's values are retained only for this observation. Input always reads
     // live attributes, and unsupported batch APIs retain the individual read path.
-    private func metadata(_ element: AXUIElement) throws -> [String: CFTypeRef]? {
+    private func metadata(_ element: AXUIElement, controlOnly: Bool = false, search: Bool = false) throws -> [String: CFTypeRef]? {
         try prepare(element)
-        let names = ["AXRole", "AXTitle", "AXValue", "AXPlaceholderValue", "AXDescription", "AXEnabled",
+        let names = search ? ["AXRole", "AXTitle", "AXDescription", "AXIdentifier", "AXEnabled", "AXChildren"] : controlOnly
+            ? ["AXRole", "AXTitle", "AXDescription", "AXIdentifier", "AXEnabled", "AXSelected", "AXExpanded", "AXFocused"]
+            : ["AXRole", "AXTitle", "AXValue", "AXPlaceholderValue", "AXDescription", "AXEnabled",
                      "AXIdentifier", "AXPosition", "AXSize", "AXChildren", "AXSelected", "AXSelectedText", "AXSelectedTextRange",
                      "AXSubrole", "AXHelp", "AXURL", "AXFocused", "AXExpanded"]
         var output: CFArray?
@@ -718,6 +721,17 @@ final class AXAccess {
         return AXNodeObservation(role: role, attribute: observed, boolean: boolean)
     }
 
+    /// Read the control itself without querying children, text contents or actions.
+    func controlProperties(_ element: AXUIElement) throws -> AXTextNode {
+        let observation = try nodeObservation(attributes: metadata(element, controlOnly: true), fallback: { try self.attribute(element, $0) })
+        func text(_ name: String) throws -> String? { try stringValue(observation.attribute(name), attribute: name) }
+        return try AXTextNode(index: nil, role: observation.role, title: text("AXTitle"), value: nil,
+                              description: text("AXDescription"), actions: [], enabled: observation.boolean("AXEnabled"),
+                              valueWritable: nil, selectionWritable: nil, selected: observation.boolean("AXSelected"),
+                              selectedRange: nil, selectedText: nil, identifier: text("AXIdentifier"),
+                              focused: observation.boolean("AXFocused"), expanded: observation.boolean("AXExpanded"))
+    }
+
     private func enableAX(_ app: AXUIElement, identity: ProcessIdentity) throws {
         let key = ProcessIdentityKey(identity)
         if enabledProcesses.contains(key) { return }
@@ -728,7 +742,7 @@ final class AXAccess {
         if error == .success { enabledProcesses.insert(key) }
     }
 
-    func project(identity: ProcessIdentity, windowID requested: UInt32?, maxElements: Int, maxDepth: Int, includeMenus: Bool = false, details: Bool = false, numbered: Bool = false, viewport: WindowBounds? = nil) throws -> AXProjection {
+    func project(identity: ProcessIdentity, windowID requested: UInt32?, maxElements: Int, maxDepth: Int, includeMenus: Bool = false, details: Bool = false, numbered: Bool = false, viewport: WindowBounds? = nil, query: ControlQuery? = nil) throws -> AXProjection {
         let app = AXUIElementCreateApplication(identity.pid)
         try enableAX(app, identity: identity)
         var budget = AXChildRecoveryBudget(maxElements: maxElements, timeout: timeout)
@@ -810,33 +824,46 @@ final class AXAccess {
             parentIncomplete: requested == nil ? appChildren.parentIncomplete : appChildren.hasUnreadableElements,
             elementLimitReached: appChildren.elementLimitReached)
         return try AXTreeProjection.project(roots: rootObservation, focusedWindowID: focusedID, windowScoped: requested != nil,
-            maxElements: maxElements, maxDepth: maxDepth, includeMenus: includeMenus, details: details, numbered: numbered, viewport: viewport,
+            maxElements: maxElements, maxDepth: maxDepth, includeMenus: includeMenus, details: details, numbered: numbered, viewport: viewport, query: query,
             checkCancellation: { try self.cancellation.check() }, read: { element in
                 if let failure = rootDiscovery.invalidRoots[element] { throw failure }
-                return try self.readNode(element, includeMenus: includeMenus, readChildren: { observation in
+                return try self.readNode(element, includeMenus: includeMenus, query: query, readChildren: { observation in
                     try observedChildren(element, observation.attribute("AXChildren"))
                 })
             })
     }
 
-    private func readNode(_ element: AXUIElement, includeMenus: Bool,
+    private func readNode(_ element: AXUIElement, includeMenus: Bool, query: ControlQuery?,
                           readChildren: (AXNodeObservation) throws -> AXObservedChildren) throws -> AXReadNode {
-        let observation = try nodeObservation(attributes: metadata(element), fallback: { try self.attribute(element, $0) })
+        let observation = try nodeObservation(attributes: metadata(element, search: query != nil), fallback: { try self.attribute(element, $0) })
         let role = observation.role
         let observed = observation.attribute
         let title = try stringValue(observed("AXTitle"), attribute: "AXTitle")
+        let description = try stringValue(observed("AXDescription"), attribute: "AXDescription")
+        let enabled = try observation.boolean("AXEnabled")
+        let identifier = try stringValue(observed("AXIdentifier"), attribute: "AXIdentifier")
+        if let query {
+            var node = AXTextNode(index: nil, role: role, title: title, value: nil, description: description,
+                                  actions: [], enabled: enabled, valueWritable: nil, selectionWritable: nil,
+                                  selected: nil, selectedRange: nil, selectedText: nil, identifier: identifier)
+            if enabled != false, query.matches(node) {
+                node.actions = try actions(element)
+                let writable = try Self.observationWritability(role: role) { try self.writable(element, $0, forDiscovery: $1) }
+                node.valueWritable = writable.value
+                node.selectionWritable = writable.selection
+            }
+            let children = role == "AXMenuBarItem" && !includeMenus ? AXObservedChildren() : try readChildren(observation)
+            return AXReadNode(text: node, children: children)
+        }
         let value = try controlValue(observed("AXValue"))
         let placeholder = try stringValue(observed("AXPlaceholderValue"), attribute: "AXPlaceholderValue")
-        let description = try stringValue(observed("AXDescription"), attribute: "AXDescription")
         let actionNames = try self.actions(element)
         let writability = try Self.observationWritability(role: role) { try writable(element, $0, forDiscovery: $1) }
         let valueWritable = writability.value
-        let enabled = try observation.boolean("AXEnabled")
         let selected = try observation.boolean("AXSelected")
         let selectionWritable = writability.selection
         let selectedRange = AXTextNode.textRoles.contains(role) ? try textRange(observed("AXSelectedTextRange")) : nil
         let selectedText = AXTextNode.textRoles.contains(role) ? try stringValue(observed("AXSelectedText"), attribute: "AXSelectedText") : nil
-        let identifier = try stringValue(observed("AXIdentifier"), attribute: "AXIdentifier")
         let subrole = try stringValue(observed("AXSubrole"), attribute: "AXSubrole")
         let help = try stringValue(observed("AXHelp"), attribute: "AXHelp")
         let rawURL = try observed("AXURL")

@@ -176,3 +176,22 @@ func rejectsMalformedApplicationIconPaths(_ value: String) throws {
     let request = try NativeRequest(data: Data("{\"id\":\"icons\",\"method\":\"applicationIcons\",\"params\":{\"paths\":\(value)}}".utf8))
     #expect(throws: NativeFailure.self) { try RequestParameters(request).strings("paths") }
 }
+
+@Test func controlReadAndSearchKeepTheirOwnWireParameters() throws {
+    func parameters(_ method: String, _ raw: String) throws -> RequestParameters {
+        try RequestParameters(NativeRequest(data: Data("""
+            {"id":"a","method":"\(method)","params":{\(raw)}}
+            """.utf8)))
+    }
+    let target = #""appHandle":"fixture","windowId":"7","snapshotId":"fresh","elementId":"21""#
+    let control = try parameters("readControl", target)
+    #expect(try control.elementIdIndex() == 21)
+    #expect(throws: NativeFailure.self) { try parameters("readControl", target + #","value":"unexpected""#) }
+    let limits = #""appHandle":"fixture","windowId":"7","maxElements":100,"maxDepth":20"#
+    let search = limits + #","findName":"Open","findRole":"AXButton""#
+    let options = try AXTreeReadOptions(parameters("getState", search))
+    #expect(options.query == ControlQuery(name: "Open", role: "AXButton"))
+    for invalid in [limits + #","findRole":"Button""#, search + #","showDiff":true"#, search + #","viewport":true"#] {
+        #expect(throws: NativeFailure.self) { try AXTreeReadOptions(parameters("getState", invalid)) }
+    }
+}
