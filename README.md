@@ -8,7 +8,7 @@
 
 fi is an open-source coding app for macOS, Windows, and Linux.<br>Switch models in the same chat and let agents work across your code, desktop, and browser.
 
-**[Download Desktop 1.0.5](https://github.com/OJamals/fi/releases/tag/v1.0.5)** · [Chrome connector](#fi-for-chrome) · [Features](#features) · [Get started](#get-started) · [Source](#run-from-source)
+**[Download Desktop 1.0.5](https://github.com/OJamals/fi/releases/tag/v1.0.5)** · [Build 1.0.6-beta.1](#run-from-source) · [Project memory](#project-memory) · [Chrome connector](#fi-for-chrome) · [Get started](#get-started)
 
 [![Latest release](https://img.shields.io/github/v/release/OJamals/fi?label=release)](https://github.com/OJamals/fi/releases/latest) [![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
@@ -24,11 +24,19 @@ Build a drum machine with Codex, then ask Claude to add a bass line in the same 
 
 [film]: https://github.com/OJamals/fi/raw/refs/heads/fi-readme-assets/2026-12-19/fi-extended.mp4
 
-## What’s new in 1.0.5
+## What’s new in 1.0.6 beta
 
-- **Keep project preferences across chats.** The Automatic preset can recall relevant instructions from earlier chats in the same project.
+[Build `1.0.6-beta.1` from source](#run-from-source) to try these features. The [downloadable installers](#download) still contain 1.0.5.
+
+- **[Recall a decision in another chat](#project-memory).** Automatic searches earlier conversations in the same project, even when you phrase a question differently.
+- **[Work in background tabs](#fi-for-chrome).** Assign tabs to Desktop with the Chrome 3 connector. fi can work across tabs and check the results while you keep typing in your current tab.
+- **[Watch an approved app](apps/desktop/README.md#native-computer-use).** Open **Preview window** to follow native Computer Use on macOS and Windows.
+
+### In the 1.0.5 release
+
+- **Reuse project preferences.** Automatic can carry choices such as a test runner or reply length across chats.
 - **Install plugins from their catalogs.** Open **Plugins → Plugin repositories** to browse Claude Code and Codex plugins. Manage hooks and MCP servers in Settings.
-- **Work in background Chrome tabs.** Assign a tab from the toolbar or ask Desktop to find an open tab.
+- **Choose a model in Chrome.** The 1.0.5 release includes the 2.4.1 side panel. The [Chrome 3 connector](#fi-for-chrome) in this source tree moves the conversation into Desktop.
 
 If you use custom profiles, review the changes to [agent presets](docs/upgrade-guide/v1.0.4/adaptive-cordis/guide.md), [image input checks](docs/upgrade-guide/v1.0.4/image-input/guide.md), and [subscription output limits](docs/upgrade-guide/v1.0.4/subscription-output/guide.md). When a model omits its image capabilities, fi may send a synthetic image to check support. Your provider may charge for that request.
 
@@ -41,8 +49,35 @@ If you use custom profiles, review the changes to [agent presets](docs/upgrade-g
 The Cordis agent harness combines your enabled tools and skills in one [Automatic preset](docs/agent-presets.md) for Desktop and Web. You choose the model and permissions. fi adjusts the instructions for each task.
 
 - **Tools on demand.** “Run the tests” brings in file search and terminal instructions. “Draft release notes” leaves them out. The agent can look up other available tools by name.
-- **[Adaptive project memory](docs/agent-presets.md#what-carries-across-chats).** Tell fi “Always use Vitest.” In other chats in the same project, fi can recall that preference and which read-only tools helped with similar tasks. Your current request takes priority.
+- **Project preferences.** Say “Always use Vitest” in one chat. When you ask to run tests in another chat in the same project, fi can reuse that choice.
 - **[Long conversations](packages/compaction/compaction-basic/README.md).** Near the model’s context limit, fi trims large tool results first. If it still needs room, it summarizes older messages and keeps recent ones intact.
+
+### Project memory
+
+Open two chats in the same project folder. Tell the first chat “We decided that the homepage background is indigo.” Once that turn finishes, ask the second chat “What color is the landing page?”
+
+![fi searches the Website project locally and quotes the earlier color decision in the second chat’s logged prompt.](docs/assets/project-memory.svg)
+
+The search runs locally. Your selected model provider can receive a matching excerpt, even if you used another provider in the first chat. A focused question gets at most one excerpt. A recap can include two. The entire conversation memory section fits in 768 UTF-8 bytes. If no match qualifies, fi leaves it out.
+
+Add **Ignore project memory** to a request to skip excerpts for that turn. See [project memory controls](docs/agent-presets.md#what-the-model-receives) to manage preferences, reset recall or disable sharing.
+
+<details>
+<summary>Project memory benchmark on 1,600 held-out questions</summary>
+
+We compared two development builds with the same context limit. Each question had either one target among 16 candidate memories or no target. The counts measure which excerpts fi sent to the prompt. No model generated answers.
+
+| Measure | Earlier selector | Beta selector |
+|---|---:|---:|
+| Questions that retrieved the target | 607 / 800 | 615 / 800 |
+| Unrelated questions that received an excerpt | 238 / 800 | 119 / 800 |
+| Total conversation memory tokens | 30,932 | 23,589 |
+
+The beta used 24% fewer memory tokens. Most of the accuracy gain came from factual questions. Unrelated short requests received excerpts slightly more often. In a separate Web test, median warm prompt assembly took 2.19 ms, down from 2.24 ms.
+
+See the [datasets, latency measurements and error breakdown](packages/core/agent-tool-presentation/README.md#project-memory-benchmark).
+
+</details>
 
 ### Agents and automations
 
@@ -56,8 +91,8 @@ Turn on **Agent Teams** or **Automation tasks** under **Plugins → Experimental
 
 - **[Claude Code and Codex plugins](packages/extensions/plugin-compat/README.md).** Download plugins directly from **Plugins → Plugin repositories**. Start a new chat to use skills from both catalogs together. Imported MCP servers and hooks stay off until you enable them.
 - **[DeepSeek Harness plugins](packages/client/ui-plugin-manager/README.md#installing-a-bundle).** Choose **Plugins → Add plugin** to install a compatible bundle by package name, Git URL, or local path.
-- **[Native Computer Use](packages/computer-use/cua/README.md).** Let an agent inspect windows, click controls, and type in the apps you allow on macOS or Windows.
-- **[Browser Use](#fi-for-chrome).** With the fi for Chrome extension, an agent can fill out a form, click a button, and check the result in an assigned tab.
+- **[Native Computer Use](packages/computer-use/cua/README.md).** Inspect controls, read text from part of a window, and verify edits in approved macOS and Windows apps. Choose **Preview window** in chat to watch the work.
+- **[Browser Use](#fi-for-chrome).** Keep working in your current tab while fi compares other tabs, fills a draft, or waits for a confirmation. See the [live benchmark](#computer-and-browser-use-benchmark) for timings and completion rates.
 
 <details>
 <summary>More tools for coding, research, and design</summary>
@@ -106,13 +141,15 @@ Choose **Settings → Models → Sign in with your subscription** for each provi
 
 ## fi for Chrome
 
-Use Chrome from fi Desktop while another tab is selected or the window is minimized. The toolbar popup shows connection status and tab controls. You can leave native Computer Use off.
+Use Desktop and the bundled **fi for Chrome 3.0** extension from the same [source build](#run-from-source). The connector works while another tab is selected or Chrome is minimized. You can leave native Computer Use off.
 
 1. In the updated Desktop app, open **Plugins → Computer Use → fi for Chrome → Set up in Chrome**.
 2. At `chrome://extensions`, remove any old side panel version, enable **Developer mode**, choose **Load unpacked** and select the entire `fi-tabs` folder. Use Chrome 116 or later.
 3. Keep Desktop running. Open **fi for Chrome** in the toolbar and check for **Connected**. Choose **Assign this tab**, or ask Desktop to find an existing tab by title or site.
 
 The blue **fi** group marks assigned tabs. **Release** ends access without closing a tab. **Pause access** releases all tabs and prevents reconnection until you resume. See the [Chrome guide](apps/desktop/README.md#chrome-connector) for permissions and limitations.
+
+For a draft order, ask fi to choose a shipping option, wait for the updated total, and leave the form unsubmitted. If the page changes during an edit, fi can stop partway through. Ask it to check which fields changed before continuing.
 
 <a id="try-the-bike-rental-demo"></a>
 
@@ -131,14 +168,35 @@ python3 -m http.server 8073 --bind 127.0.0.1 --directory apps/desktop/tests/fixt
 
 </details>
 
+<a id="computer-and-browser-use-benchmark"></a>
+
+<details>
+<summary>Computer and browser use benchmark</summary>
+
+On December 22, 2026, we ran fi with Gemini 3.5 Flash-Lite through Antigravity on an Apple silicon Mac. The baseline already included the Chrome 3 connector. The final controlled comparison measured the interaction and tool guidance changes together. Each build ran five Chromium workflows and four tasks in a test app on macOS, twice each.
+
+| Workload | Median time, before → after | Accuracy checks passed | Tasks completed |
+|---|---:|---:|---:|
+| Background Chromium tabs | 10.62 s → 7.20 s | 7/34 → 31/34 | 1/10 → 8/10 |
+| Native macOS windows | 9.07 s → 4.33 s | 10/16 → 16/16 | 4/8 → 8/8 |
+| Combined | 10.49 s → 6.43 s | 17/50 → 47/50 | 5/18 → 16/18 |
+
+Checks covered individual answers and the resulting page or app state. Completion also required following the task instructions, such as using an existing tab. Times run from CLI launch to the final response and include failed attempts. Only five pairs finished on both builds. Baseline browser completion varied from 1/10 to 6/10 across runs, so the timings are specific to this sample.
+
+Separate trials on Books to Scrape, the Selenium web form, and TextEdit included follow-up fixes. Across those trials, completion rose from 2/12 to 8/12. Both builds failed the original form question because the connector withholds input values. A follow-up asked about visible link text instead.
+
+Across all 84 browser attempts, Chromium recorded zero tab activations and the foreground drafts stayed intact. The tests used isolated headless profiles with focus emulation disabled. They did not exercise a personal Chrome profile, a physically minimized window, or Windows desktop apps.
+
+</details>
+
 <a id="run"></a>
 
 ## Run from source
 
-Install Node.js `^22.19.0 || >=24.0.0` and pnpm `11.7.0`.
+For `1.0.6-beta.1`, use the [beta source branch](https://github.com/OJamals/fi/tree/codex/fi-visible-control). Install Node.js `^22.19.0 || >=24.0.0` and pnpm `11.7.0`.
 
 ```sh
-git clone --depth 1 https://github.com/OJamals/fi.git
+git clone --depth 1 --branch codex/fi-visible-control https://github.com/OJamals/fi.git
 cd fi
 pnpm install
 pnpm run build
