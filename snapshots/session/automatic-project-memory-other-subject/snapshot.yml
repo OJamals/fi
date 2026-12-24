@@ -1,0 +1,8 @@
+version: 1
+scenario: automatic-project-memory-other-subject
+profile: headless
+composition: automatic-project-memory
+recording: authored
+header:
+  class: automatic-project-memory-other-subject
+  pin: true

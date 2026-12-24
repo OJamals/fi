@@ -1,6 +1,7 @@
 /** Project preferences and read-only tool evidence from completed direct requests. */
 import type { StaticModel } from 'mini-semantic-search'
 import type { ProjectExchange, conversationProjection } from './conversations.ts'
+import type { Relations } from './relations.ts'
 import { semanticRecall, type SemanticLimits } from './semantic.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -17,7 +18,11 @@ export interface MemoryLimits {
   events: number
   tools: number
   workspacePreferences: boolean
-  semantic?: SemanticLimits & { model: StaticModel; projection: ReturnType<typeof conversationProjection> }
+  semantic?: Omit<SemanticLimits, 'relations'> & {
+    relations?: Relations
+    model: StaticModel
+    projection: ReturnType<typeof conversationProjection>
+  }
 }
 
 interface Episode {
@@ -120,8 +125,9 @@ export function reflect(
     hints.push(key + ' = ' + item.value)
   }
   const { semantic } = limits
-  const context = semantic && semanticRecall(semantic.model, request,
-    history.flatMap(chat => chat.conversations?.filter(item => retained(chat, item)) ?? []), semantic)
+  const context = semantic?.relations && semanticRecall(semantic.model, request,
+    history.flatMap(chat => chat.conversations?.filter(item => retained(chat, item)) ?? []),
+    { ...semantic, relations: semantic.relations })
   const common = { hints, ...context && { context } }
   if (!limits.tools || !request || avoidsTools(request) || !history.some(chat => chat.episodes.length)) return { ...common, tools: [] }
   const query = [...terms(request)]
