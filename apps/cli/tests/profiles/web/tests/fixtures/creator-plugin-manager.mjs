@@ -22,7 +22,10 @@ export function apply(ctx, config) {
     }, { prepend: true })
     const make = async id => {
       const handle = await ctx.agents.create({ sessionId: id, cwd: process.cwd(),
-        setup: scope => ctx.agentPresets.mount(scope, 'cordis').then(() => undefined) })
+        setup: async scope => {
+          await ctx.agentPresets.mount(scope, 'cordis')
+          scope.tools.presentAs('native')
+        } })
       handles.push(handle)
       return handle.agent
     }
@@ -35,12 +38,17 @@ export function apply(ctx, config) {
       ctx.permissionPresets.set(first.session, 'workspace-write')
       first.session.append('turn/start', { turn: 1 })
       activeSession = first.session
+      const change = async args => {
+        const reply = await manage(args)
+        if (reply.isError || reply.value === undefined) throw new Error(JSON.stringify(reply.content))
+        return JSON.parse(reply.value)
+      }
       const denied = await manage({ action: 'install_bundle', target: config.bundle })
       const afterDenied = names(first)
       const bundlesAfterDenied = await ctx.pluginManager.listBundles()
       answer = 'allowed-once'
       const result = phase === 'initial'
-        ? JSON.parse((await manage({ action: 'install_bundle', target: config.bundle })).value)
+        ? await change({ action: 'install_bundle', target: config.bundle })
         : await ctx.pluginManager.listBundles()
       const second = await make(`${phase}-second`)
       const after = names(first)
@@ -48,7 +56,7 @@ export function apply(ctx, config) {
       const ping = await ctx.tools.execute({ name: 'mcp__demo__ping', arguments: {}, agent: first,
         callId: `${phase}-ping`, signal: new AbortController().signal })
       const removed = phase === 'restart'
-        ? JSON.parse((await manage({ action: 'remove_bundle', target: '@test/creator-mcp' })).value) : undefined
+        ? await change({ action: 'remove_bundle', target: '@test/creator-mcp' }) : undefined
       return { approvals, permission: ctx.permissionPresets.current(first.session), before, denied, afterDenied, bundlesAfterDenied, result, after, other, ping, removed, remaining: names(first) }
     } finally {
       disposeApproval()

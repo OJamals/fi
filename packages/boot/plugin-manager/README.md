@@ -5,7 +5,7 @@ kind: "package-reference"
 
 # @deepseek-ai/dsh-plugin-manager
 
-Application-owned profiles supply their bundled package-manager invocation through launcher facts. It takes precedence over `pnpmCommand` for package operations and registry inspection; its environment applies only to those subprocesses.
+Application-owned profiles supply their bundled package-manager invocation through launcher facts. It takes precedence over `pnpmCommand` for package operations and registry inspection; its environment applies only to those subprocesses. Desktop bundles the [pinned pnpm version](../../../docs/development.md#prerequisites). A standalone CLI uses pnpm on PATH. pnpm 11.7.0 can report `ERR_PNPM_MISSING_TARBALL_INTEGRITY` when retrying a URL after rollback. Retry with the pinned version to download the archive and record its checksum.
 
 ## Summary
 
@@ -55,7 +55,9 @@ The browser-safe `@deepseek-ai/dsh-plugin-manager/registry` entry exports `OFFIC
 
 `waitForInstall(requestId)` lets a client recover a lost response by waiting for the active installation, including its non-cancellable application phase. It returns the same outcome as the original call, or `null` if the request is not active. Completed results are not retained; `null` establishes neither success nor cancellation.
 
-When pnpm 11 blocks dependency scripts, the failed installation reports every pending package name in the profile under `pendingBuilds`, including names left by earlier attempts; a failed run restores `package.json` and `pnpm-lock.yaml` but deliberately not `pnpm-workspace.yaml`, where pnpm records them. The Web plugin page offers **Allow these scripts and retry**; the tool can grant permission on the user's behalf through `approvedBuilds` on `install_bundle`, after the user approves those scripts in the conversation. The service validates pending names; it does not verify conversation approval. Approval persists by package name in this profile, permits commands with the host user's permissions, and survives another installation failure. Only currently undecided names can be approved; existing denials and wildcard rules cannot be overridden through this action. Approval rejects YAML anchors or aliases inside `allowBuilds`. Retry preserves the original activation choice.
+When pnpm blocks dependency scripts, `pendingBuilds` lists undecided entries in the profile’s `allowBuilds`, including earlier attempts. Non-interactive pnpm can omit those entries. The manager then records exact registry versions and local file selectors from the blocked build report. A failed installation restores `package.json` and `pnpm-lock.yaml` and preserves the decisions in `pnpm-workspace.yaml`.
+
+The Web plugin page offers **Allow these scripts and retry**. The tool can submit `approvedBuilds` on `install_bundle` after the user approves the scripts in conversation. The service checks that each selector is still undecided. It cannot verify conversation approval. Approval persists in this profile, permits commands with the host user’s permissions and survives a failed retry. Existing denials and wildcard rules stay intact. The service rejects anchors and aliases in `allowBuilds`. Retry preserves the original activation choice.
 
 <a id="version-compatibility-and-exemptions"></a>
 ### Version compatibility and exemptions
