@@ -86,6 +86,9 @@ export class Loader extends EntryTree {
 
   public builtins: Dict<any> = Object.create(null)
 
+  /** Count of entries with an in-flight `_initTask`; avoids walking the tree while entries are initializing. */
+  _pendingInitCount = 0
+
   constructor(ctx: Context, public config: Loader.Config = {}) {
     super(ctx)
     if (config.baseUrl) {
@@ -174,7 +177,7 @@ export class Loader extends EntryTree {
 
   [Service.check]() {
     const config: Loader.Intercept = Service.prototype[Service.resolveConfig].call(this)
-    if (config.await && this.getTasks().length) return false
+    if (config.await && (this._pendingInitCount > 0 || this.getTasks().length)) return false
     return true
   }
 

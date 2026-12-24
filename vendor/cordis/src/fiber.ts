@@ -266,6 +266,7 @@ export class Fiber {
         const remove = runtime.fibers.push(this)
         return async () => {
           this.uid = null
+          this.ctx.reflect._removeDependent(this)
           emitPluginDisposed(this.context, this)
           if (this.ctx.registry.has(runtime.callback)) {
             remove()
@@ -313,6 +314,7 @@ export class Fiber {
       // disposer responsible for draining any PENDING effects instead.
       if (this.uid !== null && parent.fiber.state !== FiberState.UNLOADING) {
         for (const name of Object.keys(this.inject)) {
+          this.ctx.reflect._addDependent(name, this)
           this._checkImpl(name)
         }
         this._refresh()

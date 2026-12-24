@@ -156,6 +156,28 @@ export class EventsService {
   }
 
   /**
+   * Resolve matching hook records for one dispatch and apply context filtering.
+   *
+   * @param type — the dispatch mode, reported on `internal/dispatch`.
+   * @param args — the raw dispatch arguments; consumed up to the event name.
+   * @returns the dispatch `this` binding and snapshot list of matching hooks.
+   */
+  private _resolveHooks(type: string, args: any[]): { thisArg: any; hooks: Hook[] } {
+    const thisArg = typeof args[0] === 'object' || typeof args[0] === 'function' ? args.shift() : null
+    const name: string = args.shift()
+    if (!name.startsWith('internal/') && this._hooks['internal/dispatch']?.length) {
+      this.emit('internal/dispatch', type, name, args, thisArg)
+    }
+    const list = this._hooks[name]
+    if (!list?.length) return { thisArg, hooks: [] }
+    const filter = thisArg?.[Context.filter]
+    const hooks = filter
+      ? list.filter(hook => hook.global || filter.call(thisArg, hook.ctx))
+      : list.slice()
+    return { thisArg, hooks }
+  }
+
+  /**
    * Resolve listeners for one dispatch and apply context filtering.
    *
    * @param type — the dispatch mode, reported on `internal/dispatch`.
@@ -163,15 +185,8 @@ export class EventsService {
    * @returns the matching listener callbacks, bound to the dispatch `this`.
    */
   dispatch(type: string, args: any[]) {
-    const thisArg = typeof args[0] === 'object' || typeof args[0] === 'function' ? args.shift() : null
-    const name: string = args.shift()
-    if (!name.startsWith('internal/')) {
-      this.emit('internal/dispatch', type, name, args, thisArg)
-    }
-    const filter = thisArg?.[Context.filter]
-    return (this._hooks[name] || [])
-      .filter(hook => hook.global || !filter || filter.call(thisArg, hook.ctx))
-      .map(hook => hook.callback.bind(thisArg))
+    const { thisArg, hooks } = this._resolveHooks(type, args)
+    return hooks.map(hook => hook.callback.bind(thisArg))
   }
 
   /**
@@ -181,7 +196,8 @@ export class EventsService {
    * @returns a promise resolving once every listener has settled.
    */
   async parallel(...args: any[]) {
-    const results = await Promise.allSettled(this.dispatch('emit', args).map(async cb => cb(...args)))
+    const { thisArg, hooks } = this._resolveHooks('emit', args)
+    const results = await Promise.allSettled(hooks.map(async hook => hook.callback.apply(thisArg, args)))
     const errors = results.filter((result): result is PromiseRejectedResult => result.status === 'rejected')
     if (errors.length) throw new AggregateError(errors.map(error => error.reason))
   }
@@ -192,7 +208,10 @@ export class EventsService {
    * @param args — optional `this`, the event name, then listener arguments.
    */
   emit(...args: any[]) {
-    this.dispatch('emit', args).map(cb => cb(...args))
+    const { thisArg, hooks } = this._resolveHooks('emit', args)
+    for (let i = 0; i < hooks.length; i++) {
+      hooks[i].callback.apply(thisArg, args)
+    }
   }
 
   /**
@@ -202,8 +221,9 @@ export class EventsService {
    * @returns the first bail value (see {@link isBailed}), if any.
    */
   async serial(...args: any[]) {
-    for (const cb of this.dispatch('serial', args)) {
-      const result = await cb(...args)
+    const { thisArg, hooks } = this._resolveHooks('serial', args)
+    for (let i = 0; i < hooks.length; i++) {
+      const result = await hooks[i].callback.apply(thisArg, args)
       if (isBailed(result)) return result
     }
   }
@@ -215,8 +235,9 @@ export class EventsService {
    * @returns the first bail value (see {@link isBailed}), if any.
    */
   bail(...args: any[]) {
-    for (const cb of this.dispatch('bail', args)) {
-      const result = cb(...args)
+    const { thisArg, hooks } = this._resolveHooks('bail', args)
+    for (let i = 0; i < hooks.length; i++) {
+      const result = hooks[i].callback.apply(thisArg, args)
       if (isBailed(result)) return result
     }
   }
@@ -232,11 +253,12 @@ export class EventsService {
    * @returns the outermost listener's return value.
    */
   waterfall(...args: any[]) {
-    const cbs = this.dispatch('waterfall', args)
+    const { thisArg, hooks } = this._resolveHooks('waterfall', args)
     const inner = args.pop()
+    let index = 0
     const next = () => {
-      const cb = cbs.shift() ?? inner
-      return cb(...args)
+      const hook = hooks[index++]
+      return hook ? hook.callback.apply(thisArg, args) : inner(...args)
     }
     args.push(next)
     return next()
