@@ -134,6 +134,16 @@ export function apply(ctx: Context): void {
     }
   }
 
+  /**
+   * Discard goal rounds the loop returned to the queue from an unopened step.
+   * Their reservation is gone, so claiming one would reject the turn that the next prompt wakes.
+   */
+  function discardReturnedRounds(agent: Agent): void {
+    for (const message of [...agent.inbox.nextTurn]) {
+      if (isGoalRoundSource(message.source)) agent.inbox.remove(message.id)
+    }
+  }
+
   /** Process admitted work at quiescence, then reserve at most one next round. */
   async function drive(state: DriverState): Promise<void> {
     const { agent } = state
@@ -254,10 +264,12 @@ export function apply(ctx: Context): void {
       state.attempt = undefined
       state.competingQueued = false
       state.needsCheckpoint = false
+      discardReturnedRounds(agent)
     })
     ctx.on('agent/status', ({ agent, status }) => {
       const state = stateFor(agent)
       if (status === 'idle') {
+        discardReturnedRounds(agent)
         state.competingQueued = false
         const attempt = state.attempt
         const goal = currentGoal(state)
