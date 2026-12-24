@@ -38,7 +38,9 @@
             name: DeepSeek
             models:
               - id: deepseek-v4-flash
+                inputModalities: [text]
               - id: deepseek-v4-pro
+                inputModalities: [text]
 
     - id: subagent-settlement-marker
       name: './subagent-settlement-marker.ts'

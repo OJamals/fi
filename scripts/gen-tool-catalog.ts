@@ -72,6 +72,9 @@ import * as ToolTeam from '@deepseek-ai/dsh-experimental-tool-agent-team'
 import * as ToolTodo from '@deepseek-ai/dsh-tool-todo'
 import type PluginManager from '@deepseek-ai/dsh-plugin-manager'
 import * as PluginManagerTools from '@deepseek-ai/dsh-plugin-manager/tools'
+import type { PluginCompatService } from '@deepseek-ai/dsh-plugin-compat'
+import * as McpServerManager from '@deepseek-ai/dsh-plugin-compat/tools'
+import type ApprovalService from '@deepseek-ai/dsh-user-approval'
 import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
 import McpResources from '@deepseek-ai/dsh-mcp-resources'
 import * as ToolSubagent from '@deepseek-ai/dsh-tool-subagent'
@@ -231,6 +234,18 @@ const TOOL_PACKAGES: ToolPackage[] = [
       })
     },
     note: 'The optional FI authorization bundle configures these targets. Provider selection is explicit; no fallback occurs. Schema collection makes no provider request.',
+  },
+  {
+    pkg: '@deepseek-ai/dsh-plugin-compat',
+    dir: 'plugin-compat',
+    source: 'packages/extensions/plugin-compat/src/tools.ts',
+    requires: ['ctx.tools', 'ctx.pluginCompat', 'ctx.approval'],
+    writes: ['tool/call', 'tool/result', 'approval/asked', 'approval/decided'],
+    async mount(ctx) {
+      ctx.provide('pluginCompat', {} as PluginCompatService)
+      ctx.provide('approval', {} as ApprovalService)
+      await ctx.plugin(McpServerManager)
+    },
   },
   {
     pkg: '@deepseek-ai/dsh-plugin-manager',
