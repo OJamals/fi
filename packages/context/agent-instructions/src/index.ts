@@ -12,8 +12,9 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { isDeepStrictEqual } from 'node:util'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
+import type { FileSystem } from '@deepseek-ai/dsh-fs'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import type { Session, UserMessage } from '@deepseek-ai/dsh-session'
+import type { Session, SessionSeq, UserMessage } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import type { ToolExecution, ToolExecutionResult, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
 import { Config, resolveConfig, workspaceBaselineIdentity, type ResolvedConfig } from './config.ts'
@@ -43,23 +44,47 @@ export type {
 export { renderAgentInstructions } from './render.ts'
 export type { RenderedAgentInstructions, TruncatedInstruction } from './render.ts'
 
+type SurfaceBaselineCache = WeakMap<Session, {
+  length: number
+  replaceGeneration: number
+  lastSeq: SessionSeq | undefined
+  baseline: AgentInstructionSource | undefined
+}>
+
 function visibleBaselineSource(
   agent: Agent,
   authorityMessages: readonly UserMessage[],
+  cache: SurfaceBaselineCache,
 ): AgentInstructionSource | undefined {
   for (const message of authorityMessages.toReversed()) {
     if (message.source.kind === 'agent-instructions' && message.source.baseline === true) {
       return message.source
     }
   }
-  for (const seq of agent.session.surface.nodes.toReversed()) {
+  const { surface } = agent.session
+  const { length } = surface.nodes
+  const { replaceGeneration } = surface
+  const lastSeq = surface.nodes.at(-1)
+  const cached = cache.get(agent.session)
+  if (cached !== undefined
+    && cached.length === length
+    && cached.replaceGeneration === replaceGeneration
+    && cached.lastSeq === lastSeq) {
+    return cached.baseline
+  }
+  let baseline: AgentInstructionSource | undefined
+  for (const seq of surface.nodes.toReversed()) {
     // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
     const event = agent.session.eventAt(seq)
     if (event?.type === 'user/message'
       && event.data.source.kind === 'agent-instructions'
-      && event.data.source.baseline === true) return event.data.source
+      && event.data.source.baseline === true) {
+      baseline = event.data.source
+      break
+    }
   }
-  return undefined
+  cache.set(agent.session, { length, replaceGeneration, lastSeq, baseline })
+  return baseline
 }
 
 function isAgentInstructionsMessage(message: UserMessage): boolean {
@@ -84,6 +109,12 @@ function filePathFromExecution(exec: ToolExecution): string | undefined {
 export function apply(ctx: Context, config: Config): void {
   const resolved: ResolvedConfig = resolveConfig(config)
   const instructionVersions: InstructionVersionCache = new WeakMap()
+  const projectRoots = new WeakMap<Session, {
+    cwd: string
+    fs: FileSystem
+    root: string
+  }>()
+  const surfaceBaselines: SurfaceBaselineCache = new WeakMap()
   const baselinePreparations = new WeakMap<Session, {
     identity: string
     excludedScopes: ReadonlySet<string>
@@ -125,9 +156,16 @@ export function apply(ctx: Context, config: Config): void {
     const authorityMessages = [...claimed]
     /* v8 ignore next -- normal agents carry an absolute session cwd. */
     const cwd = agent.session.header.cwd ?? process.cwd()
-    const projectRoot = await findProjectRoot(cwd, resolved.projectRootMarkers, fileSystem, signal)
+    const cachedRoot = projectRoots.get(agent.session)
+    let projectRoot: string
+    if (cachedRoot !== undefined && cachedRoot.cwd === cwd && cachedRoot.fs === fileSystem) {
+      projectRoot = cachedRoot.root
+    } else {
+      projectRoot = await findProjectRoot(cwd, resolved.projectRootMarkers, fileSystem, signal)
+      projectRoots.set(agent.session, { cwd, fs: fileSystem, root: projectRoot })
+    }
     const identity = workspaceBaselineIdentity(resolved, cwd, projectRoot)
-    const visibleBaseline = visibleBaselineSource(agent, authorityMessages)
+    const visibleBaseline = visibleBaselineSource(agent, authorityMessages, surfaceBaselines)
     const baselinePresent = visibleBaseline !== undefined
     const keepVisibleBaseline = visibleBaseline?.baselineIdentity === identity
     const prepared = baselinePreparations.get(agent.session)
@@ -319,6 +357,7 @@ export function apply(ctx: Context, config: Config): void {
     const decision = await next()
     await waitForProjections(agent)
     const pending = agent.inbox.nextStep.filter(isAgentInstructionsMessage)
+    if (step === 1) projectRoots.delete(agent.session)
     const desired = await compose(agent, signal, messages, pending)
     signal.throwIfAborted()
     // An empty first entry owns a no-step turn; keep context pending instead

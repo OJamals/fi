@@ -716,4 +716,46 @@ describe('scoped execution dispatch', () => {
       expect.stringContaining('async observer failure'),
     ]))
   })
+
+  it('invalidates cached views when a scope parent is rebound to a different chain', async () => {
+    const ctx = await mount()
+    const rootA = await mintAgentScope(ctx, 'rootA')
+    const parentA = await mintAgentScope(ctx, 'parentA')
+    const parentB = await mintAgentScope(ctx, 'parentB')
+    const parentC = await mintAgentScope(ctx, 'parentC')
+    const child = await mintAgentScope(ctx, 'child')
+    parentA.scope.ctx.tools.register(tool('fromA'))
+    parentB.scope.ctx.tools.register(tool('fromB'))
+    parentC.scope.ctx.tools.register(tool('fromC'))
+    bindScopeParent(parentA.key, rootA.key)
+    const binding = bindScopeParent(child.key, parentA.key)
+
+    // Populate cache with chain [child, parentA, rootA] (length 3).
+    expect(ctx.tools.get('fromA', child.key)?.name).toBe('fromA')
+    expect(ctx.tools.get('fromB', child.key)).toBeUndefined()
+
+    // Rebind without mutating layers to shorter chain [child, parentB] (length 2).
+    binding.rebind(parentB.key)
+    expect(ctx.tools.get('fromA', child.key)).toBeUndefined()
+    expect(ctx.tools.get('fromB', child.key)?.name).toBe('fromB')
+
+    // Rebind without mutating layers to equal-length chain [child, parentC] (length 2).
+    binding.rebind(parentC.key)
+    expect(ctx.tools.get('fromB', child.key)).toBeUndefined()
+    expect(ctx.tools.get('fromC', child.key)?.name).toBe('fromC')
+  })
+
+  it('hides inherited tools whose deniedWith target is explicitly denied', async () => {
+    const ctx = await mount()
+    const { scope, key } = await mintAgentScope(ctx, 'restricted')
+    ctx.tools.register(tool('write'))
+    ctx.tools.register({ ...tool('patch'), deniedWith: ['write'] })
+    ctx.tools.register({ ...tool('patch_unrelated'), deniedWith: ['edit'] })
+    scope.ctx.tools.restrict({ deny: ['write'] })
+
+    expect(ctx.tools.get('write', key)).toBeUndefined()
+    expect(ctx.tools.get('patch', key)).toBeUndefined()
+    expect(ctx.tools.get('patch_unrelated', key)?.name).toBe('patch_unrelated')
+    expect(ctx.tools.get('patch')?.name).toBe('patch')
+  })
 })
