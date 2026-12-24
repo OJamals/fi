@@ -48,6 +48,8 @@ interface ActiveOperation {
 
 /** Owns application consent and enforces saved allow/deny decisions across sessions. */
 export class ApplicationAccess {
+  private readonly ctx: Context
+  private readonly options: AccessOptions
   private readonly clients = new Map<NativeClient, ClientSelections>()
   private readonly active = new Set<ActiveOperation>()
   private readonly selections = new Map<Agent['id'], Map<CuaApplicationId, PendingSelection>>()
@@ -55,7 +57,9 @@ export class ApplicationAccess {
   private disposal: Promise<void> | undefined
 
   /** @param ctx Host context owning this provider. @param options Live saved grants and profile persistence. */
-  constructor(private readonly ctx: Context, private readonly options: AccessOptions) {
+  constructor(ctx: Context, options: AccessOptions) {
+    this.ctx = ctx
+    this.options = options
     ctx.effect(() => () => this.dispose(), 'cua-application-access.dispose')
   }
 

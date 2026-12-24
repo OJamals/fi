@@ -19,12 +19,15 @@ function renderInputs(inputs: z.infer<typeof heldInputs>): string {
 }
 
 class InputOwner {
+  private readonly failed: (error: unknown) => void
   readonly controller = new AbortController()
   private client: NativeClient | undefined
   private removeCleanup: (() => void) | undefined
   closing: Promise<z.infer<typeof heldInputs>> | undefined
 
-  constructor(private readonly failed: (error: unknown) => void) {}
+  constructor(failed: (error: unknown) => void) {
+    this.failed = failed
+  }
 
   track(client: NativeClient): void {
     this.controller.signal.throwIfAborted()
@@ -71,6 +74,7 @@ class InputOwner {
 
 /** One provider's held input owners; the helper remains the authority for which inputs are pressed. */
 export class CuaHeldInputs {
+  private readonly ctx: Context
   private readonly owners = new WeakMap<Agent, InputOwner>()
   // Post-execute policy may fail after a newer owner has acquired input for the same Agent.
   private readonly programOwners = new WeakMap<ToolExecution, InputOwner>()
@@ -78,7 +82,9 @@ export class CuaHeldInputs {
   private readonly turnSignals = new Map<Agent, { signal: AbortSignal; remove: () => void }>()
 
   /** @param ctx - Provider scope owning input observers and program middleware. */
-  constructor(private readonly ctx: Context) {}
+  constructor(ctx: Context) {
+    this.ctx = ctx
+  }
 
   /**
    * Wait for cleanup and obtain an owner for a new operation.
