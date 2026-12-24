@@ -64,12 +64,20 @@ const homeAndGuide = routes([
     sourceAliases: ['docs/user/guide'],
   },
   {
+    source: 'docs/user/guide/first-task.md',
+    route: 'guide/first-task.md',
+    label: 'Complete your first task',
+    sidebar: 'en-guide',
+    section: 'Guide',
+    order: 2,
+  },
+  {
     source: 'docs/user/guide/providers.md',
     route: 'guide/providers.md',
     label: 'Configure models',
     sidebar: 'en-guide',
     section: 'Guide',
-    order: 2,
+    order: 3,
   },
   {
     source: 'docs/user/guide/network-proxy.md',
@@ -77,7 +85,7 @@ const homeAndGuide = routes([
     label: 'Network proxy',
     sidebar: 'en-guide',
     section: 'Guide',
-    order: 3,
+    order: 4,
   },
   {
     source: 'docs/agent-presets.md',
@@ -85,7 +93,7 @@ const homeAndGuide = routes([
     label: 'Automatic Cordis and project memory',
     sidebar: 'en-guide',
     section: 'Guide',
-    order: 4,
+    order: 5,
   },
   {
     source: 'docs/user/guide/python-sdk.md',
