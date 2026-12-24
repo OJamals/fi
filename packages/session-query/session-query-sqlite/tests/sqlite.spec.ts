@@ -215,6 +215,7 @@ describe('SQLite session search', () => {
   it('defaults and validates opening policy and persisted inspection concurrency through its Cordis config', async () => {
     const defaultCtx = await liveContext()
     expect((defaultCtx.sessionQuery as SqliteSessionQueryEngine).config.openAt).toBe('startup')
+    expect((defaultCtx.sessionQuery as SqliteSessionQueryEngine).config.queryMode).toBe('bm25')
     expect((defaultCtx.sessionQuery as SqliteSessionQueryEngine).config.persistedReadConcurrency)
       .toBe(SESSION_QUERY_DEFAULT_PERSISTED_INSPECT_CONCURRENCY)
 
@@ -222,13 +223,17 @@ describe('SQLite session search', () => {
     const configured = new SqliteSessionQueryEngine.Config({
       path: ':memory:',
       openAt: 'first-search',
+      queryMode: 'phrase',
       persistedReadConcurrency: configuredValue,
     })
+    expect(configured.onBusy).toBe('error')
     expect(configured.openAt).toBe('first-search')
+    expect(configured.queryMode).toBe('phrase')
     expect(configured.persistedReadConcurrency).toBe(configuredValue)
     const configuredCtx = await liveContext(configured)
     expect((configuredCtx.sessionQuery as SqliteSessionQueryEngine).config.persistedReadConcurrency)
       .toBe(configuredValue)
+    expect((configuredCtx.sessionQuery as SqliteSessionQueryEngine).config.queryMode).toBe('phrase')
 
     for (const persistedReadConcurrency of [0, Number.MAX_SAFE_INTEGER + 1]) {
       expect(() => new SqliteSessionQueryEngine.Config({
@@ -238,7 +243,15 @@ describe('SQLite session search', () => {
     }
     expect(() => new SqliteSessionQueryEngine.Config({
       path: ':memory:',
+      onBusy: 'ignore' as never,
+    })).toThrow()
+    expect(() => new SqliteSessionQueryEngine.Config({
+      path: ':memory:',
       openAt: 'later' as never,
+    })).toThrow()
+    expect(() => new SqliteSessionQueryEngine.Config({
+      path: ':memory:',
+      queryMode: 'fuzzy' as never,
     })).toThrow()
   })
 
@@ -509,7 +522,7 @@ describe('SQLite session search', () => {
     })).rejects.toThrow(expectCode('SESSION_QUERY_INVALID_FILTER'))
   })
 
-  it('uses literal phrase tokens, stable ties, and bounded Unicode snippets', async () => {
+  it('supports BM25 multi-term and literal phrase modes with inert syntax and bounded snippets', async () => {
     const ctx = await liveContext({ path: ':memory:', defaultLimit: 10, maxLimit: 10, snippetChars: 5 })
     ctx.sessions.create(SessionId('a'), { seed: messageEvents('😀😀 alpha beta BRAID 😀😀', 10), meta: { createdAt: 1 } })
     ctx.sessions.create(SessionId('b'), { seed: messageEvents('alpha beta', 10), meta: { createdAt: 1 } })
@@ -519,15 +532,76 @@ describe('SQLite session search', () => {
     ctx.sessions.create(SessionId('only'), { seed: messageEvents('needle only', 10), meta: { createdAt: 1 } })
     ctx.sessions.create(SessionId('quote'), { seed: messageEvents('say "needle" exactly', 10), meta: { createdAt: 1 } })
 
-    const phrase = await ctx.sessionQuery.searchSessions({ query: 'alpha beta' })
+    const bm25 = await ctx.sessionQuery.searchSessions({ query: 'alpha beta' })
+    expect(bm25.items.map(item => item.header.id)).toEqual([
+      SessionId('b'),
+      SessionId('d'),
+      SessionId('a'),
+      SessionId('c'),
+    ])
+    expect(bm25.items.every(item => Array.from(item.bestMatch.snippet).length <= 5)).toBe(true)
+
+    const phrase = await ctx.sessionQuery.searchSessions({ query: 'alpha beta', queryMode: 'phrase' })
     expect(phrase.items.map(item => item.header.id)).toEqual([SessionId('b'), SessionId('d'), SessionId('a')])
     expect(phrase.items.every(item => Array.from(item.bestMatch.snippet).length <= 5)).toBe(true)
+
     await expect(ctx.sessionQuery.searchSessions({ query: 'AI' })).resolves.toEqual({ items: [] })
     await expect(ctx.sessionQuery.searchSessions({ query: 'needle OR absent' }))
       .resolves.toMatchObject({ items: [{ header: { id: SessionId('operator') } }] })
     await expect(ctx.sessionQuery.searchSessions({ query: 'say "needle"' }))
       .resolves.toMatchObject({ items: [{ header: { id: SessionId('quote') } }] })
     await expect(ctx.sessionQuery.searchSessions({ query: '*' })).resolves.toEqual({ items: [] })
+  })
+
+  it('ranks BM25 matches with TF saturation, length normalization, and cursor mode binding', async () => {
+    const ctx = await liveContext({ path: ':memory:', defaultLimit: 10, maxLimit: 10 })
+    const filler = 'filler '.repeat(60)
+    // Both match `needle`; the short doc beats a much longer doc with only one extra mention.
+    ctx.sessions.create(SessionId('long-repeat'), {
+      seed: messageEvents(`${filler}needle needle`, 10),
+      meta: { createdAt: 1 },
+    })
+    ctx.sessions.create(SessionId('short-single'), {
+      seed: messageEvents('needle', 10),
+      meta: { createdAt: 1 },
+    })
+
+    const ranked = await ctx.sessionQuery.searchSessions({ query: 'needle' })
+    expect(ranked.items.map(item => item.header.id)).toEqual([
+      SessionId('short-single'),
+      SessionId('long-repeat'),
+    ])
+
+    const target = ctx.sessions.create(SessionId('modes'), {
+      seed: [
+        ...messageEvents('alpha middle beta', 10),
+        { ...messageEvents('alpha beta', 11)[0] as SessionEvent, seq: SessionSeq(1) },
+      ],
+    })
+    const eventBm25 = await ctx.sessionQuery.searchEvents({
+      sessionId: target.id,
+      query: 'alpha beta',
+      limit: 1,
+    })
+    expect(eventBm25.items.map(item => item.seq)).toEqual([SessionSeq(1)])
+    const bm25Cursor = eventBm25.nextCursor
+    expect(bm25Cursor).toEqual(expect.any(String))
+    if (bm25Cursor === undefined) throw new Error('expected continuation cursor')
+    const eventPhrase = await ctx.sessionQuery.searchEvents({
+      sessionId: target.id,
+      query: 'alpha beta',
+      queryMode: 'phrase',
+      limit: 1,
+    })
+    expect(eventPhrase.items.map(item => item.seq)).toEqual([SessionSeq(1)])
+    expect(eventPhrase.nextCursor).toBeUndefined()
+    await expect(ctx.sessionQuery.searchEvents({
+      sessionId: target.id,
+      query: 'alpha beta',
+      queryMode: 'phrase',
+      limit: 1,
+      cursor: bm25Cursor,
+    })).rejects.toThrow(expectCode('SESSION_QUERY_INVALID_CURSOR'))
   })
 
   it('removes deleted chats from exact reads and an already populated index', async () => {
@@ -587,6 +661,23 @@ describe('SQLite session search', () => {
     expect(page.items[0]!.snippet).toContain('—')
     expect(page.items[0]!.snippet).not.toContain('\n')
     expect(Array.from(page.items[0]!.snippet).length).toBeLessThanOrEqual(14)
+  })
+
+  it('keeps event ranking stable when an unrelated chat changes the average document length', async () => {
+    const ctx = await liveContext()
+    const target = ctx.sessions.create(SessionId('target'), {
+      seed: [
+        ...messageEvents('needle', 10),
+        { ...messageEvents('needle needle ' + 'padding '.repeat(40), 11)[0]!, seq: SessionSeq(1) },
+      ],
+    })
+    const request = { sessionId: target.id, query: 'needle', limit: 1 }
+    const first = await ctx.sessionQuery.searchEvents(request)
+    expect(first.items.map(item => item.seq)).toEqual([SessionSeq(0)])
+    if (!first.nextCursor) throw new Error('expected a second match')
+    ctx.sessions.create(SessionId('unrelated'), { seed: messageEvents('padding '.repeat(1000)) })
+    const second = await ctx.sessionQuery.searchEvents({ ...request, cursor: first.nextCursor })
+    expect(second.items.map(item => item.seq)).toEqual([SessionSeq(1)])
   })
 
   it('binds cursors to requests and only invalidates within-session pages for target changes', async () => {
@@ -737,7 +828,9 @@ describe('SQLite session search', () => {
       { path: ':memory:', preparedSessionCacheSize: Number.MAX_SAFE_INTEGER + 1 },
       { path: ':memory:', defaultLimit: 3, maxLimit: 2 },
       { path: ':memory:', openAt: 'later' },
+      { path: ':memory:', onBusy: 'ignore' },
       { path: ':memory:', journalMode: 'memory' },
+      { path: ':memory:', queryMode: 'fuzzy' },
     ]) {
       const direct = new Context()
       await direct.plugin(SessionStore)
@@ -1280,6 +1373,45 @@ describe('SQLite reconciliation and source lifecycle', () => {
 })
 
 describe('SQLite schema, cancellation, and real persistence integration', () => {
+  it('keeps a second instance in memory until disposal and releases the file on close', async () => {
+    const path = await temporaryPath('shared.db')
+    const config = { path, onBusy: 'memory' as const, openAt: 'first-search' as const }
+    const owner = await liveContext(config)
+    const other = await liveContext(config)
+    const strict = await liveContext({ path, openAt: 'first-search' })
+    try {
+      owner.sessions.create(SessionId('owner'), { seed: messageEvents('first needle') })
+      other.sessions.create(SessionId('other'), { seed: messageEvents('second needle') })
+      const query = { query: 'needle' }
+      expect((await owner.sessionQuery.searchSessions(query)).items.map(item => item.header.id)).toEqual(['owner'])
+      expect((await other.sessionQuery.searchSessions(query)).items.map(item => item.header.id)).toEqual(['other'])
+      await expect(strict.sessionQuery.searchSessions(query)).rejects.toThrow(expectCode('SESSION_QUERY_INDEX_FAILED'))
+      await owner.fiber.dispose()
+      const file = new DatabaseSync(path, { readOnly: true })
+      try {
+        expect(file.prepare('SELECT count(*) AS n FROM persisted_sessions').get()).toEqual({ n: 0 })
+      } finally {
+        file.close()
+      }
+      expect((await other.sessionQuery.searchSessions(query)).items.map(item => item.header.id)).toEqual(['other'])
+    } finally {
+      await Promise.all([owner.fiber.dispose(), other.fiber.dispose(), strict.fiber.dispose()])
+    }
+  })
+
+  it('refuses a foreign database even when memory fallback is enabled', async () => {
+    const path = await temporaryPath('foreign.db')
+    const foreign = new DatabaseSync(path)
+    foreign.exec('CREATE TABLE unrelated (value TEXT)')
+    foreign.close()
+    const ctx = await liveContext({ path, openAt: 'first-search', onBusy: 'memory' })
+    try {
+      await expect(ctx.sessionQuery.searchSessions({ query: 'needle' })).rejects.toThrow(/recognized derived index/)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('creates a new database and WAL sidecars owner-only without changing its parent mode', async () => {
     if (process.platform === 'win32') return
     const path = await temporaryPath()
@@ -1865,7 +1997,7 @@ describe('SQLite schema, cancellation, and real persistence integration', () => 
     const persistenceA = await first.plugin(JsonlSessionPersistence, { root: persistenceRootA, compression: 'none' })
     await storeSession(first, messageEvents('alpha source'))
     const openA = vi.spyOn(first.sessionPersistence, 'open')
-    const searchA = await first.plugin(SqliteSessionQueryEngine, { path: searchPath })
+    const searchA = await first.plugin(SqliteSessionQueryEngine, { path: searchPath, onBusy: 'memory' })
     await expect(first.sessionQuery.searchSessions({ query: 'alpha' }))
       .resolves.toMatchObject({ items: [{ header: shared }] })
     expect(openA).toHaveBeenCalledTimes(1)
@@ -1877,7 +2009,7 @@ describe('SQLite schema, cancellation, and real persistence integration', () => 
     await reopened.plugin(SessionProjectionRegistry)
     const persistenceAAgain = await reopened.plugin(JsonlSessionPersistence, { root: persistenceRootA, compression: 'none' })
     const reopenedOpen = vi.spyOn(reopened.sessionPersistence, 'open')
-    const searchAAgain = await reopened.plugin(SqliteSessionQueryEngine, { path: searchPath })
+    const searchAAgain = await reopened.plugin(SqliteSessionQueryEngine, { path: searchPath, onBusy: 'memory' })
     await expect(reopened.sessionQuery.searchSessions({ query: 'alpha' }))
       .resolves.toMatchObject({ items: [{ header: shared }] })
     expect(reopenedOpen).not.toHaveBeenCalled()

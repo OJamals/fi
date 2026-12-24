@@ -12,6 +12,7 @@ import type {
   SessionEventSearchRequest,
   SessionResultFilter,
   SessionSearchCursor,
+  SessionSearchQueryMode,
   SessionSearchRequest,
 } from '@deepseek-ai/dsh-session-query'
 
@@ -61,11 +62,14 @@ export interface QueryLimits {
   defaultLimit: number
   /** Largest accepted page size. */
   maxLimit: number
+  /** Matching and ranking mode used when the request omits one. */
+  defaultQueryMode?: SessionSearchQueryMode
 }
 
 /** Normalized cross-session request. */
 export interface NormalizedSessionRequest {
   query: string
+  queryMode: SessionSearchQueryMode
   sessionFilters: readonly SessionResultFilter[]
   eventFilters: readonly SessionEventMetadataFilter[]
   limit: number
@@ -76,6 +80,7 @@ export interface NormalizedSessionRequest {
 export interface NormalizedEventRequest {
   sessionId: SessionEventSearchRequest['sessionId']
   query: string
+  queryMode: SessionSearchQueryMode
   filters: readonly SessionEventMetadataFilter[]
   limit: number
   cursor?: SessionSearchCursor
@@ -106,6 +111,7 @@ export function normalizeSessionRequest(
   const cursor = materializeCursor(request.cursor)
   return {
     query: normalizeQuery(request.query),
+    queryMode: normalizeQueryMode(request.queryMode, limits.defaultQueryMode ?? 'bm25'),
     sessionFilters,
     eventFilters,
     limit: normalizeLimit(request.limit, limits),
@@ -131,6 +137,7 @@ export function normalizeEventRequest(
   return {
     sessionId: request.sessionId,
     query: normalizeQuery(request.query),
+    queryMode: normalizeQueryMode(request.queryMode, limits.defaultQueryMode ?? 'bm25'),
     filters,
     limit: normalizeLimit(request.limit, limits),
     ...cursor === undefined ? {} : { cursor },
@@ -225,6 +232,17 @@ export function quoteFtsData(query: string): string {
 }
 
 /**
+ * Build an FTS5 MATCH expression keeping every caller token inert data.
+ * @param query - normalized caller query.
+ * @param mode - multi-term BM25 token matching or exact literal phrase matching.
+ * @returns FTS5 MATCH expression with quoted tokens or one quoted literal phrase.
+ */
+export function buildFtsMatchExpression(query: string, mode: SessionSearchQueryMode): string {
+  if (mode === 'phrase') return quoteFtsData(query)
+  return query.split(' ').map(quoteFtsData).join(' ')
+}
+
+/**
  * Remove reserved marker collisions before text enters FTS5 or MATCH.
  * @param text - extracted document text or normalized caller query.
  * @returns text with reserved noncharacters mapped to replacement characters.
@@ -247,6 +265,7 @@ export function requestFingerprint(request: NormalizedSessionRequest | Normalize
       scope: 'events',
       sessionId: request.sessionId,
       query: request.query,
+      queryMode: request.queryMode,
       filters: canonicalFilters(request.filters),
       limit: request.limit,
     })
@@ -254,6 +273,7 @@ export function requestFingerprint(request: NormalizedSessionRequest | Normalize
   return JSON.stringify({
     scope: 'sessions',
     query: request.query,
+    queryMode: request.queryMode,
     sessionFilters: canonicalFilters(request.sessionFilters),
     eventFilters: canonicalFilters(request.eventFilters),
     limit: request.limit,
@@ -313,6 +333,22 @@ function normalizeMarkedText(markedText: string): { text: string; matchStart: nu
     text: characters.join(''),
     matchStart: matchStart ?? 0,
   }
+}
+
+const QUERY_MODES: readonly string[] = ['bm25', 'phrase']
+
+function normalizeQueryMode(
+  value: SessionSearchQueryMode | undefined,
+  fallback: SessionSearchQueryMode,
+): SessionSearchQueryMode {
+  const mode = value ?? fallback
+  if (!QUERY_MODES.includes(mode)) {
+    throw new SessionQueryError(
+      'session-search queryMode must be "bm25" or "phrase"',
+      'SESSION_QUERY_INVALID_QUERY',
+    )
+  }
+  return mode
 }
 
 function normalizeQuery(value: string): string {

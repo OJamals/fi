@@ -3,6 +3,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { SessionSearchCursor, type SessionQueryErrorCode } from '@deepseek-ai/dsh-session-query'
 import {
   buildEventWhere,
+  buildFtsMatchExpression,
   buildSessionWhere,
   FTS_HIGHLIGHT_END,
   FTS_HIGHLIGHT_START,
@@ -27,18 +28,21 @@ describe('SQLite search request normalization', () => {
   it('normalizes both scopes, defaults arrays and limits, and preserves cursors', () => {
     expect(normalizeSessionRequest({ query: '  alpha\n beta  ' }, limits)).toEqual({
       query: 'alpha beta',
+      queryMode: 'bm25',
       sessionFilters: [],
       eventFilters: [],
       limit: 2,
     })
     expect(normalizeSessionRequest({
       query: 'needle',
+      queryMode: 'phrase',
       sessionFilters: [{ kind: 'availability', values: ['live'] }],
       eventFilters: [{ kind: 'surface', values: ['current'] }],
       limit: 3,
       cursor: SessionSearchCursor('next'),
     }, limits)).toEqual({
       query: 'needle',
+      queryMode: 'phrase',
       sessionFilters: [{ kind: 'availability', values: ['live'] }],
       eventFilters: [{ kind: 'surface', values: ['current'] }],
       limit: 3,
@@ -47,6 +51,7 @@ describe('SQLite search request normalization', () => {
     expect(normalizeEventRequest({ sessionId: SessionId('s'), query: 'needle' }, limits)).toEqual({
       sessionId: SessionId('s'),
       query: 'needle',
+      queryMode: 'bm25',
       filters: [],
       limit: 2,
     })
@@ -55,9 +60,10 @@ describe('SQLite search request normalization', () => {
       query: 'needle',
       filters: [{ kind: 'seq', from: 1 }],
       cursor: SessionSearchCursor('next'),
-    }, limits)).toEqual({
+    }, { ...limits, defaultQueryMode: 'phrase' })).toEqual({
       sessionId: SessionId('s'),
       query: 'needle',
+      queryMode: 'phrase',
       filters: [{ kind: 'seq', from: 1 }],
       limit: 2,
       cursor: SessionSearchCursor('next'),
@@ -71,6 +77,13 @@ describe('SQLite search request normalization', () => {
       .toThrow(expectCode('SESSION_QUERY_INVALID_QUERY'))
     expect(() => normalizeSessionRequest({ query: 'bad\0query' }, limits))
       .toThrow(expectCode('SESSION_QUERY_INVALID_QUERY'))
+    expect(() => normalizeSessionRequest({ query: 'needle', queryMode: 'fuzzy' as never }, limits))
+      .toThrow(expectCode('SESSION_QUERY_INVALID_QUERY'))
+    expect(() => normalizeEventRequest({
+      sessionId: SessionId('s'),
+      query: 'needle',
+      queryMode: 'regex' as never,
+    }, limits)).toThrow(expectCode('SESSION_QUERY_INVALID_QUERY'))
     expect(() => normalizeEventRequest({ sessionId: 1 as never, query: 'x' }, limits))
       .toThrow(expectCode('SESSION_QUERY_INVALID_FILTER'))
     expect(() => normalizeEventRequest({
@@ -205,11 +218,15 @@ describe('SQLite search predicate compilation', () => {
 describe('SQLite query identity and presentation', () => {
   it('quotes all caller MATCH syntax as data', () => {
     expect(quoteFtsData('say "needle" OR *')).toBe('"say ""needle"" OR *"')
+    expect(buildFtsMatchExpression('say "needle" OR *', 'phrase')).toBe('"say ""needle"" OR *"')
+    expect(buildFtsMatchExpression('alpha beta', 'bm25')).toBe('"alpha" "beta"')
+    expect(buildFtsMatchExpression('say "needle" OR *', 'bm25')).toBe('"say" """needle""" "OR" "*"')
   })
 
   it('canonicalizes request and filter ordering in both scopes', () => {
     const sessionA: NormalizedSessionRequest = {
       query: 'needle',
+      queryMode: 'bm25',
       limit: 2,
       sessionFilters: [
         { kind: 'cwd', values: ['/b', '/a'] },
@@ -221,6 +238,7 @@ describe('SQLite query identity and presentation', () => {
     }
     const sessionB: NormalizedSessionRequest = {
       query: 'needle',
+      queryMode: 'bm25',
       limit: 2,
       sessionFilters: [
         { kind: 'created-at', from: 1 },
@@ -231,21 +249,25 @@ describe('SQLite query identity and presentation', () => {
       eventFilters: [{ kind: 'time', to: 9 }],
     }
     expect(requestFingerprint(sessionA)).toBe(requestFingerprint(sessionB))
+    expect(requestFingerprint(sessionA)).not.toBe(requestFingerprint({ ...sessionB, queryMode: 'phrase' }))
 
     const eventA: NormalizedEventRequest = {
       sessionId: SessionId('s'),
       query: 'needle',
+      queryMode: 'bm25',
       limit: 2,
       filters: [{ kind: 'seq' }, { kind: 'surface', values: ['shadowed', 'current'] }],
     }
     const eventB: NormalizedEventRequest = {
       sessionId: SessionId('s'),
       query: 'needle',
+      queryMode: 'bm25',
       limit: 2,
       filters: [{ kind: 'surface', values: ['current', 'shadowed'] }, { kind: 'seq' }],
     }
     expect(requestFingerprint(eventA)).toBe(requestFingerprint(eventB))
     expect(requestFingerprint(eventA)).not.toBe(requestFingerprint({ ...eventB, sessionId: SessionId('other') }))
+    expect(requestFingerprint(eventA)).not.toBe(requestFingerprint({ ...eventB, queryMode: 'phrase' }))
   })
 
   it('normalizes, bounds, and positions snippets by Unicode code point', () => {

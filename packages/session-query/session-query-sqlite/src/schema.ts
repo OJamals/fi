@@ -41,9 +41,12 @@ async function createDatabaseFile(path: string): Promise<void> {
  * Open, validate, and initialize persistent and connection-local schemas.
  * @param path - dedicated derived-index path or `:memory:`; missing filesystem paths are created owner-only.
  * @param journalMode - validated SQLite journal mode.
+ * @param onBusy - claim sole file ownership or use memory on contention when configured.
  * @returns initialized database handle owned by the search service.
  */
-export async function openSearchDatabase(path: string, journalMode: JournalMode): Promise<DatabaseSync> {
+export async function openSearchDatabase(
+  path: string, journalMode: JournalMode, onBusy: 'error' | 'memory',
+): Promise<DatabaseSync> {
   const actual = path === ':memory:' ? path : resolve(path)
   if (actual !== ':memory:') {
     await mkdir(dirname(actual), { recursive: true, mode: 0o700 })
@@ -52,6 +55,10 @@ export async function openSearchDatabase(path: string, journalMode: JournalMode)
   const { DatabaseSync } = await import('node:sqlite')
   const db = new DatabaseSync(actual)
   try {
+    if (actual !== ':memory:' && onBusy === 'memory') {
+      // Keep the SQLite file lock through close. Each connection owns its cursor generations and live shadows.
+      db.exec('PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT')
+    }
     const { application_id: applicationId } = db.prepare('PRAGMA application_id').get() as { application_id: number }
     const { user_version: version } = db.prepare('PRAGMA user_version').get() as { user_version: number }
     const userTables = listUserTables(db)
@@ -73,8 +80,17 @@ export async function openSearchDatabase(path: string, journalMode: JournalMode)
     return db
   } catch (error: unknown) {
     db.close()
+    if (actual !== ':memory:' && onBusy === 'memory' && isBusy(error)) {
+      return await openSearchDatabase(':memory:', journalMode, 'error')
+    }
     throw error
   }
+}
+
+function isBusy(error: unknown): boolean {
+  // Extended SQLITE_BUSY codes share the low byte with the primary result code.
+  return typeof error === 'object' && error !== null && 'errcode' in error
+    && typeof error.errcode === 'number' && (error.errcode & 0xff) === 5
 }
 
 function listUserTables(db: DatabaseSync): string[] {
