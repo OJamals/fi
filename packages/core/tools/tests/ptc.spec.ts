@@ -2052,13 +2052,14 @@ describe('per-agent presentation', () => {
     const selected = new Set<string>()
     scope.ctx.tools.presentAs('ptc', () => selected)
     const parameters = vi.fn(() => ({ type: 'object', properties: { query: { type: 'string' } } }))
-    const remove = ctx.tools.register({
+    const definition = {
       name: 'late_lookup',
       description: 'Lookup instructions.',
       get parameters() { return parameters() },
       output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
       execute: () => Promise.resolve('done'),
-    })
+    } satisfies Parameters<typeof ctx.tools.register>[0]
+    const remove = ctx.tools.register(definition)
     const render = async () => {
       const assembly = await systemPrompt.assemble({ agent, scope: agent })
       expect(assembly.tools.map(tool => tool.name)).toEqual([RUN_CODE_NAME])
@@ -2069,8 +2070,15 @@ describe('per-agent presentation', () => {
     selected.add('late_lookup')
     expect(await render()).toContain('Lookup instructions.')
     expect(parameters).toHaveBeenCalledTimes(1)
+    // Repeated assembly with the same selection reuses the cached SDK section.
+    expect(await render()).toContain('Lookup instructions.')
+    expect(parameters).toHaveBeenCalledTimes(1)
     remove()
     expect(await render()).not.toContain('late_lookup')
+    definition.description = 'Updated instructions.'
+    const unregister = ctx.tools.register(definition)
+    expect(await render()).toContain('Updated instructions.')
+    unregister()
   })
 
   it('gives one agent PTC mode while the deployment stays native', async () => {

@@ -6,6 +6,11 @@ describe('task-specific SDK declarations', () => {
   const tools = ['read', 'write', 'grep', 'web_search', 'web_fetch', 'bash', 'custom_lookup']
   const select = (request: string, project = false) => selectBindings(request, project, tools)
 
+  it('documents MCP server management for setup requests', () => {
+    const selected = selectBindings('Set up my MCPs', false, ['mcp_server_manager'])
+    expect(selected.has('mcp_server_manager')).toBe(true)
+  })
+
   it.each(['Write a haiku', 'write a thank-you note', '写一首诗', 'Thank you!', 'No tools. Explain git.', '不要使用工具，解释代码'])(
     'keeps a conversational request small in a repository: %s', (request) => {
       expect(select(request, true)).toEqual(new Set(['describe_tool', 'skill']))
@@ -89,6 +94,24 @@ describe('task-specific SDK declarations', () => {
     expect(select('Call custom_lookup').has('custom_lookup')).toBe(true)
     expect(select('Call custom_lookup_again').has('custom_lookup')).toBe(false)
     expect(selectBindings('Call custom_lookup', false, [])).not.toContain('custom_lookup')
+  })
+
+  it('selects recall_memory only when visible and the request asks about prior memory', () => {
+    const withMemory = [...tools, 'recall_memory']
+    for (const request of [
+      'Do you remember our auth approach?',
+      'Recall the earlier decision on caching',
+      'What did we discuss in previous chats?',
+      'Check project memory for deploy steps',
+      '我们之前聊过这个配色吗',
+      '回忆一下之前的方案',
+      '查看历史对话',
+    ]) {
+      expect(selectBindings(request, false, withMemory)).toContain('recall_memory')
+      expect(selectBindings(request, false, tools)).not.toContain('recall_memory')
+    }
+    expect(selectBindings('Fix renderer.ts', true, withMemory)).not.toContain('recall_memory')
+    expect(selectBindings('No tools. Recall earlier decisions.', true, withMemory)).not.toContain('recall_memory')
   })
 })
 

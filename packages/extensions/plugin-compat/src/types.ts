@@ -135,7 +135,7 @@ export interface PluginRepository {
   }[]
 }
 
-/** Browser requests operate only on the global registry. Writes require the revision the user reviewed. */
+/** Integration requests operate on the global registry. Writes require the reviewed revision. */
 export type IntegrationRequest =
   | { readonly action: 'list' }
   | { readonly action: 'repository'; readonly revision: number; readonly repo: string; readonly operation: 'add' | 'refresh' | 'remove' }

@@ -34,6 +34,7 @@ it('configures MCP on a live profile, restores it on restart, and removes its to
   const bundle = join(root, 'demo-mcp')
   await mkdir(bundle)
   await writeFile(join(bundle, 'package.json'), JSON.stringify({ name: '@test/creator-mcp', version: '1.0.0',
+    peerDependencies: { '@deepseek-ai/dsh-mcp-client': '>=0.2.0-0 <0.3.0-0' },
     dsh: { bundle: { patch: './cordis.patch.yml' } } }))
   await writeFile(join(bundle, 'cordis.patch.yml'), JSON.stringify([{ insert: [{ id: 'demo',
     name: '@deepseek-ai/dsh-mcp-client', config: { serverName: 'demo', transport: 'streamable-http',

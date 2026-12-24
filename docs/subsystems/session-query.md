@@ -156,6 +156,8 @@ type SessionSearchCursor = Branded<'SessionSearchCursor'>
 interface SessionSearchRequest {
   /** Full-text query interpreted as data, never executable FTS syntax. */
   query: string
+  /** Optional matching and ranking mode overriding the backend default. */
+  queryMode?: SessionSearchQueryMode
   /** Logical-session predicates applied before event ranking. */
   sessionFilters?: readonly SessionResultFilter[]
   /** Event predicates applied before event ranking. */
@@ -174,6 +176,8 @@ interface SessionEventSearchRequest {
   sessionId: SessionId
   /** Full-text query interpreted as data, never executable FTS syntax. */
   query: string
+  /** Optional matching and ranking mode overriding the backend default. */
+  queryMode?: SessionSearchQueryMode
   /** Event predicates applied before ranking. */
   filters?: readonly SessionEventMetadataFilter[]
   /** Maximum events in this page. */

@@ -43,6 +43,7 @@ Set `mode` explicitly on the presentation row. Compositions without this row inh
 | `projectMarkers` | empty | [Configured names](../../bundle/web-app/presets/ptc.patch.yml) | A matching entry enables tool learning and code project guidance. |
 | `requestWindow` | 2 | 6 | Maximum human requests checked for a continuation, including the current input. |
 | `workspacePreferences` | off | on | Use live and checkpointed choices across eligible chats, including projects without code markers. |
+| `memoryMode` | `auto` | `auto` | `auto` injects matching hints and excerpts into the prompt and exposes `recall_memory` on demand; `on-demand` skips per-turn injection and keeps `recall_memory` in the SDK. |
 | `semanticMemoryBytes` | 0 | 768 | Maximum UTF-8 bytes for the complete conversation section. Zero disables indexing and retrieval. Requires adaptive workspace preferences and a positive session budget. |
 | `semanticMemoryItems` | 2 | 2 | Maximum exchanges in a recap or multi-part request. A focused request gets at most one. |
 | `semanticMemoryCandidates` | 24 | 24 | Maximum candidates for word comparisons on a miss. Accepts 1 to 128. |
@@ -61,9 +62,15 @@ Automatic checks project markers while reading live projections or validated loc
 
 With semantic recall enabled, Automatic loads [Potion Base 8M](https://huggingface.co/minishlab/potion-base-8M) from the installed [mini-semantic-search](https://www.npmjs.com/package/mini-semantic-search) package. The conversation projection stores short user and final assistant text with a compact vector per completed exchange. For a direct user decision, the index keeps the decision alone so an acknowledgment cannot dilute the match. The host expands common English phrases in the search query before comparing one vector against eligible exchanges. For example, “sign in” adds authentication as a search term. Only the original words earn an exact match. The host favors explicit decisions and suppresses repeated subjects. Expansions never enter stored excerpts or the prompt. The [project memory guide](../../../docs/agent-presets.md#what-the-model-receives) describes retention, provider visibility and opt-out.
 
-For a focused request, Automatic omits weak answers with a close competitor. Repeated copies of a leading exchange count once. When the user repeats a question verbatim, the prompt can quote just the prior reply. A reply that consists entirely of a recognized expression of uncertainty supplies no answer. Automatic checks this when reading the exchange, including from existing checkpoints.
+SQLite FTS5 indexes chat search. Automatic and `recall_memory` select excerpts from the conversation projection independently of that index. For a focused request, Automatic omits weak answers with a close competitor. Repeated copies of a leading exchange count once. When the user repeats a question verbatim, the prompt can quote just the prior reply. A saved question supplies no answer when every sentence of its reply expresses uncertainty, defers the answer or asks something back. A deferral that also states a number or a likely answer still counts. If the request closely matches such an open question, only a match above the similarity threshold can answer it. Automatic checks this when reading the exchange, including from existing checkpoints.
 
 A shared subject can hide a mismatch in the requested detail. Automatic checks partial matches against a local index of 53,264 English words. Each unmatched query topic contributes its strongest association once. For a question and reply, independent evidence can offset missing words. A partial match to a decision or reply can fail a quantity question when it contains no recognizable number.
+
+For focused English questions, the selector also checks whether the best exchange holds the kind of fact requested. It recognizes times, dates, durations, frequencies, prices, counts, sizes, colors, identifiers, people and places. For example, “Quarter to eight sharp” cannot answer how many pupils are going. A reply is judged without the question that prompted it, so a saved “When does it open?” is not evidence of a time. A settled reply to the same kind of question needs no further cue. A name already in the request cannot answer “who”, and an exchange that mentions only the opposite attribute or another month, weekday or holiday does not qualify.
+
+The selector also rejects an exchange when the request matches it except for the word that identifies a shared noun. A saved answer about a dog’s fast before surgery cannot answer the same question about a cat. The rule needs a competing word in the exchange and a counterpart for every other topic in the request.
+
+The checks cover paraphrases and direct matches. If the evidence is missing, the selector omits the excerpt without substituting a weaker result. These [cues](src/answers.ts) can miss unusual wording or accept an unrelated value of the right kind. Exact repeats and prior requests can still match by intent.
 
 For short requests, the leading partial match also depends on its advantage over the runner-up, the specificity of a shared word and the length of the excerpt. The pinned encoder’s vocabulary order approximates specificity. A broad request needs stronger evidence for an extra excerpt unless it names multiple topics or asks for a recap.
 
@@ -71,7 +78,7 @@ If no match qualifies, Automatic can compare up to eight question terms against 
 
 Automatic caches whole words from the encoder’s public vocabulary. It skips tokenizing an exchange for literal matching if no query word occurs in the text. A 512-byte filter on reused exchanges rules out absent associations. Possible matches still require an exact index lookup. The cache retains neither requests nor rankings.
 
-The [generator](scripts/build-relations.py) combines Potion Base, [Potion Retrieval 32M](https://huggingface.co/minishlab/potion-retrieval-32M) and [MiniLM](https://huggingface.co/Xenova/all-MiniLM-L6-v2) using public vocabulary. The [model notice](models/NOTICE.txt) lists the inputs and regeneration procedure. The host verifies and loads the packaged index once per module. The local encoder and checkpoints stay compatible with earlier chats.
+The [generator](scripts/build-relations.py) combines Potion Base, [Potion Retrieval 32M](https://huggingface.co/minishlab/potion-retrieval-32M) and [MiniLM](https://huggingface.co/Xenova/all-MiniLM-L6-v2) using public vocabulary. The [model notice](models/NOTICE.txt) lists the inputs and regeneration procedure. The host verifies and loads the packaged index lazily on first cross-chat conversation recall, once per module. The local encoder and checkpoints stay compatible with earlier chats.
 
 ### Tool selection
 
@@ -83,13 +90,13 @@ Project checks read entry metadata only. A single recognized lockfile identifies
 
 When Desktop connects to Chrome, the selector includes Chrome instructions for tab operations and requests to open or interact with a URL. A successful tab operation lets the same agent reuse those instructions for follow-ups such as “click Save” while the tool stays registered. A Chrome error, a release or a Computer Use call clears this hint. The selector stores no tab content. Requests for another browser or desktop actions such as hovering use Computer Use instructions when available. Public research selects web tools. Searching inside open tabs or scrolling to read earlier messages alone selects neither public search nor file inspection. The selector ignores text after the Chrome attachment marker.
 
-Adaptive PTC exposes one top-level tool, `run_code`. Its SDK includes `describe_tool` and the skill loader when available. Other visible bindings appear by name until relevant. Calling `tools.describe_tool({name})` within a program returns the binding’s description and input and output schemas. Returning that value from the program records it in the session. Restrictions and approvals apply to the underlying call.
+Adaptive PTC exposes one top-level tool, `run_code`. Its SDK includes `describe_tool` and the skill loader when available. When memory recall is active, it also registers `tools.recall_memory({query, max_items?})` to pull project hints and up to six conversation excerpts on demand. Like the prompt, it omits a saved package manager when a single recognized lockfile identifies the current one. The SDK omits the full declaration during a reset, opt-out or no-tool request. Otherwise `on-demand` includes it by default and `auto` selects it for prior chats or decisions. Other visible bindings appear by name until relevant. Calling `tools.describe_tool({name})` within a program returns the binding’s description and input and output schemas. Returning that value from the program records it in the session. Restrictions and approvals apply to the underlying call.
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-agent-tool-presentation) is the exhaustive source for every accepted field. `mode` is required rather than defaulted because a preset without this row inherits the deployment default.
 
 ### Project memory benchmark
 
-Two development builds used the same encoder, relation table and 768-byte conversation budget. Each arrow runs from the previous selector to the current one. A hit means the prompt contained the assigned target. A false positive means a question with no target received an excerpt. Wrong-only results omit the target on an answerable question and include another excerpt instead.
+The original evaluation compared two development builds with the same encoder, relation table and 768-byte conversation budget. Each arrow runs from the earlier build to the fi 1.0.6 selector. A hit means the prompt contained the assigned target. A false positive means a question with no target received an excerpt. Wrong-only results omit the target on an answerable question and include another excerpt instead.
 
 | Workload | Hits | False positives | Wrong-only results |
 |---|---:|---:|---:|
@@ -98,7 +105,17 @@ Two development builds used the same encoder, relation table and 768-byte conver
 | Project chats | 301 → 325 of 540 | 248 → 216 of 540 | 36 → 19 |
 | Combined | 4,702 → 4,739 of 5,916 | 818 → 699 of 5,916 | 162 → 141 |
 
-**Evaluation.** The first 7,120 questions were unseen during ranking development. An extra excerpt on one project question led to a stricter rule for additional quotes. The rule removed that excerpt without changing hits or false positives. A separate 4,712-question confirmation set then returned 1,907 hits and 267 false positives, compared with 1,889 and 303. The table combines both sets. A separate 3,400-question development set went from 1,356 to 1,380 hits and 184 to 145 false positives.
+**Near-miss questions.** The answer-kind checks described above were measured separately on synthetic projects with eight exchanges each. Every question without an answer asks about a saved subject. On 20 projects that did not inform the checks, hits stayed at 51 of 120, false positives fell from 80 to 60 of 120 and wrong-only results stayed at two. On the 24 projects that informed them, hits stayed at 71 of 120 and false positives fell from 80 to 31 of 120. Raising the threshold to 0.5 on the first set removed eight more false positives and 13 hits. The remaining results in this section predate these checks.
+
+**Subject check.** On the same 20 projects, before their errors were read, adding the check changed neither the 51 hits nor the 60 false positives. On the 24 development projects it removed four false positives and one hit. In 60 separate pairs of questions that change one or two words of a saved exchange, it removed 22 of 52 answers about another subject and 14 of 58 correct recalls. Checking requests that open with “and” then reduced false positives on the 20 projects from 60 to 57 without losing a hit. That fix came from reading their errors, so both sets now serve development. With all checks, the 20 projects have 51 hits and 56 false positives, and the 24 projects have 70 hits and 26 false positives.
+
+**First fact checks.** Compared with the build immediately before the first fact checks, the selector retained all 4,735 previously retrieved targets. False positives fell from 692 to 632 and wrong-only results from 141 to 135. On the project subset, hits stayed at 325 of 540, false positives fell from 215 to 167 of 540 and wrong-only results from 19 to 17. The selector sent 65,937 bytes of project excerpts including separators, down from 71,538. These questions informed the checks.
+
+**New projects.** A separate 20-project test used 100 answerable questions and 100 related questions without answers. Neither set of questions was used to tune the checks. Both builds retrieved the same 62 targets, including two filtered targets in the denominator. False positives fell from 69 to 63 and wrong-only results from five to three.
+
+**Prompt and tool replay.** On the original 11,832 questions, Automatic prompts and explicit on-demand requests each returned 4,736 hits and 632 false positives. Trimming a heavily padded query before selection accounts for the extra hit. On-demand mode injected no conversation excerpts before the tool call. Forcing a call for every question leaves the model’s decision to call the tool untested.
+
+**Original evaluation.** The first 7,120 questions were unseen during ranking development. An extra excerpt on one project question led to a stricter rule for additional quotes. The rule removed that excerpt without changing hits or false positives. A separate 4,712-question confirmation set then returned 1,907 hits and 267 false positives, compared with 1,889 and 303. The table combines both sets. A separate 3,400-question development set went from 1,356 to 1,380 hits and 184 to 145 false positives.
 
 **Sample.** The public workloads used seeds `920187` and `61381711`. Each group had 16 candidates and 32 questions about present or absent topics or intents. The conversation filters excluded 22 targets, which count as misses. The selector received no labels.
 
@@ -106,7 +123,7 @@ Two development builds used the same encoder, relation table and 768-byte conver
 - [CLINC150](https://github.com/clinc/oos-eval) paired a request with a different training utterance of the same intent. Shared intent does not guarantee an answer or matching values.
 - The 108 independently written synthetic projects contained 719 exchanges. Each project had five answerable questions and five negative controls.
 
-**Context.** The conversation sections, including instructions and separators, fell from 825,391 to 808,172 UTF-8 bytes and from 180,110 to 167,626 tokens with `o200k_base`. Peak size stayed at 461 bytes. Individual requests can use more memory when the selector finds a previously missed result.
+**Original context measurements.** The conversation sections, including instructions and separators, fell from 825,391 to 808,172 UTF-8 bytes and from 180,110 to 167,626 tokens with `o200k_base`. Peak size stayed at 461 bytes. Individual requests can use more memory when the selector finds a previously missed result.
 
 | Warm ranking on macOS with Node.js 24.16.0 | Median | 95th percentile |
 |---|---:|---:|
@@ -149,6 +166,8 @@ The tool registry cannot move into a preset: its consumers are all host-plane �
 | [`src/memory.ts`](src/memory.ts) | Resolves workspace preferences and ranks tool outcomes for related tasks. |
 | [`src/conversations.ts`](src/conversations.ts) | Records short completed exchanges and their local vectors. |
 | [`src/relations.ts`](src/relations.ts) | Checks word associations and independent evidence for short questions. |
+| [`src/answers.ts`](src/answers.ts) | Checks that saved text holds the kind of fact a question requests. |
+| [`src/subjects.ts`](src/subjects.ts) | Rejects an exchange that answers the same question about another subject. |
 | [`src/semantic.ts`](src/semantic.ts) | Ranks related exchanges and bounds the quoted context. |
 | [`src/preferences.ts`](src/preferences.ts) | Folds supported choices into a host-only session checkpoint. |
 | — | No runtime invariant companion is published because the tools registry owns visibility and dispatch. This plugin derives its selection from the registry, the session and project markers without storing a separate tool list. |
@@ -181,7 +200,7 @@ Indirectly, through the logged system prompt, the model receives the selected SD
 
 #### KV Cache effect
 
-The wire tool stays fixed. Changes to declarations, excerpts or project hints can reduce prefix reuse. The same selection and schemas produce stable SDK text.
+The wire tool stays fixed. Ordinary adaptive turns omit `replaceSystemPrompt`, so capable routes append changed system prompt updates in history and preserve prefix reuse across the conversation; incapable routes, explicit memory resets and requests to ignore project memory consolidate at the head system node. During a reset or opt-out, `recall_memory` returns no matches even if the model supplies a different query. Earlier tool results remain in the chat. The same selection and schemas produce stable SDK text.
 
 ## Known Limitations and Deferred Work
 
@@ -191,6 +210,7 @@ The wire tool stays fixed. Changes to declarations, excerpts or project hints ca
 These limits define when this row needs special care. They are current package constraints, not a task backlog.
 
 - Semantic matches are approximate. The model favors English. Similar topics can produce false matches, and a decision outside the retained exchanges may be missed.
+- The [subject check](src/subjects.ts) cannot tell a synonym from a different subject. It can reject “garden society” for a saved “allotment society”, and it misses subjects whose surrounding wording also changes. Questions that begin with “why” or expect yes or no receive no check, nor do “what” and “which” questions about other kinds of facts.
 - A failed or interrupted checkpoint write can leave a cold preference stale. A chat outside the fallback window needs a compatible checkpoint or a new completed request before it contributes preferences.
 - **The runtime stays host-plane** — a preset can select PTC mode but cannot supply the TypeScript runtime it needs; a deployment that composes none can compose no PTC preset.
 

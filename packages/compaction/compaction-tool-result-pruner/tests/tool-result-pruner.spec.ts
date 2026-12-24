@@ -132,6 +132,33 @@ describe('ToolResultPruner content transform', () => {
     expect(prune.measureContent(blocks)).toBe(3)
     expect(prune.pruneContent(blocks)).toBeNull()
     expect(codePointLength('a😀b')).toBe(3)
+    expect(codePointLength('a\uD83Db\uDE00\uD83D')).toBe(5)
+    expect(codePointLength('\uD83D\uE000')).toBe(2)
+  })
+
+  it('matches code-point boundaries with mixed surrogate pairs and lone surrogates', () => {
+    const prune = service()
+    const head = 'a😀\uD83Db'
+    const tail = '\uDE00😀z'
+    const result = prune.pruneContent([
+      { type: 'text', text: `${head}${'x'.repeat(60)}${tail}` },
+    ])
+    expect(result).toEqual([{
+      type: 'text',
+      text: `${head}${PRUNE_MARKER}${tail}`,
+    }])
+  })
+
+  it('retains a trailing text block that begins inside the tail budget', () => {
+    const prune = service()
+    const result = prune.pruneContent([
+      { type: 'text', text: 'A'.repeat(60) },
+      { type: 'text', text: 'Z' },
+    ])
+    expect(result).toEqual([
+      { type: 'text', text: `AAAA${PRUNE_MARKER}AA` },
+      { type: 'text', text: 'Z' },
+    ])
   })
 
   it('keeps configured head and tail without splitting surrogate pairs', () => {

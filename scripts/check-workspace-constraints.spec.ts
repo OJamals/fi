@@ -403,7 +403,7 @@ it.each([
   ['apps/desktop-host', ['lib/index.js']],
   ['packages/client/ui-plugin-manager', ['lib/client.*.js']],
   ['packages/core/agent-tool-presentation', ['models/relations.bin', 'models/NOTICE.txt']],
-  ['packages/extensions/plugin-compat', ['lib/command.js', 'lib/manifest-*.js', 'lib/document-*.js', 'lib/repositories-*.js', 'lib/oauth-*.js', 'lib/types/types.js']],
+  ['packages/extensions/plugin-compat', ['lib/command.js', 'lib/tools.js', 'lib/servers-*.js', 'lib/manifest-*.js', 'lib/document-*.js', 'lib/repositories-*.js', 'lib/oauth-*.js', 'lib/types/types.js']],
   ['packages/computer-use/cua', ['lib/*.js', 'lib/types/access-types.js', 'native/bin', 'windows/bin', 'native/LICENSE.*']],
 ] as const)('checks the runtime files in %s and rejects missing or extraneous files', (dir, required) => {
   const manifest = JSON.parse(readFileSync(new URL(`../${dir}/package.json`, import.meta.url), 'utf8')) as WorkspaceManifest['manifest']

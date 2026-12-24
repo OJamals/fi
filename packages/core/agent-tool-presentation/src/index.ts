@@ -38,6 +38,9 @@ export const name = 'tool-presentation'
  */
 export const inject = ['tools']
 
+/** How project memory is delivered to adaptive PTC agents. */
+export type ProjectMemoryMode = 'auto' | 'on-demand'
+
 /** Plugin config. */
 export interface Config {
   /**
@@ -54,6 +57,12 @@ export interface Config {
   requestWindow?: number
   /** Share checkpointed preferences across registered project chats, including folders without code markers. */
   workspacePreferences?: boolean
+  /**
+   * `'auto'` (default) injects relevant project hints and excerpts into the system prompt and exposes
+   * `recall_memory` on demand; `'on-demand'` skips per-turn prompt injection and exposes `recall_memory`
+   * in the SDK so the model pulls project memory only when needed.
+   */
+  memoryMode?: ProjectMemoryMode
   /** Maximum UTF-8 bytes of project conversation excerpts and framing. Zero disables semantic recall. */
   semanticMemoryBytes?: number
   /** Maximum number of prior exchanges to include in a prompt. */
@@ -85,6 +94,7 @@ export const Config: z<Config> = z.object({
   adaptive: z.boolean(),
   requestWindow: z.natural().min(1).default(DEFAULT_REQUEST_WINDOW),
   workspacePreferences: z.boolean().default(false),
+  memoryMode: z.union(['auto', 'on-demand'] as const).default('auto'),
   semanticMemoryBytes: z.natural().max(4096).default(0),
   semanticMemoryItems: z.natural().min(1).max(6).default(DEFAULT_SEMANTIC_ITEMS),
   semanticMemoryCandidates: z.natural().min(1).max(128).default(DEFAULT_SEMANTIC_CANDIDATES),
@@ -106,6 +116,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   if (config.semanticMemoryBytes && (!config.adaptive || !config.workspacePreferences)) {
     throw new Error('Semantic memory requires adaptive mode and workspacePreferences')
   }
+  if (config.memoryMode === 'on-demand' && !config.adaptive) {
+    throw new Error('On-demand project memory requires adaptive mode')
+  }
+  if (config.memoryMode === 'on-demand' && !config.memorySessions) {
+    throw new Error('On-demand project memory requires a positive memorySessions budget')
+  }
   if (config.mode === 'native') {
     ctx.tools.presentAs('native')
     return
@@ -114,16 +130,17 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   // what `dsh-agent-preset-registry` reports as an unusable row, naming this id.
   if (config.adaptive) {
     const bytes = config.semanticMemoryBytes ?? 0
-    const retrieval = bytes && config.memorySessions ? await Promise.all([StaticModel.load(), loadRelations()]) : undefined
+    const model = bytes && config.memorySessions ? await StaticModel.load() : undefined
     if (ctx.fiber.uid === null) return
     ctx.inject(['ptcRuntime', 'sessionProjections'], (scope: Context) => {
       installAdaptiveSdk(scope, {
         markers: config.projectMarkers ?? [], window: config.requestWindow ?? DEFAULT_REQUEST_WINDOW,
         workspacePreferences: config.workspacePreferences ?? false,
+        memoryMode: config.memoryMode ?? 'auto',
         sessions: config.memorySessions ?? 0, events: config.memoryEvents ?? DEFAULT_MEMORY_EVENTS,
         tools: config.learnedTools ?? DEFAULT_LEARNED_TOOLS,
-        ...retrieval && { semantic: {
-          model: retrieval[0], relations: retrieval[1], projection: conversationProjection(retrieval[0]), bytes,
+        ...model && { semantic: {
+          model, projection: conversationProjection(model), bytes, loadRelations,
           items: config.semanticMemoryItems ?? DEFAULT_SEMANTIC_ITEMS,
           candidates: config.semanticMemoryCandidates ?? DEFAULT_SEMANTIC_CANDIDATES,
           threshold: config.semanticMemoryThreshold ?? DEFAULT_SEMANTIC_THRESHOLD,

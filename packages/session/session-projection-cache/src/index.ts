@@ -18,7 +18,7 @@
 
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { deepFreeze, snapshotJsonValue } from '@deepseek-ai/dsh-util-values'
+import { deepFreeze, isJsonValue, snapshotJsonValue } from '@deepseek-ai/dsh-util-values'
 import { SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type {
   Session,
@@ -300,6 +300,7 @@ export class SessionProjectionCache extends Service {
       identityOf(session.header, session.inheritedEventCount),
       rows,
       !live,
+      true,
     )
   }
 
@@ -418,8 +419,19 @@ export class SessionProjectionCache extends Service {
   }
 
   /** Replace one session's stored record with its log identity and a detached snapshot of `rows`. */
-  private async put(id: SessionId, identity: CheckpointIdentity, rows: ProjectionCheckpoint, closing = false): Promise<void> {
-    const detached = snapshotJsonValue(rows)
+  private async put(
+    id: SessionId,
+    identity: CheckpointIdentity,
+    rows: ProjectionCheckpoint,
+    closing = false,
+    alreadyDetached = false,
+  ): Promise<void> {
+    let detached: ProjectionCheckpoint | undefined
+    if (alreadyDetached) {
+      detached = isJsonValue(rows) ? rows : undefined
+    } else {
+      detached = snapshotJsonValue(rows)
+    }
     if (detached === undefined) {
       throw new TypeError('projection checkpoint is not losslessly JSON-serializable (a unit state violates the plain-JSON contract)')
     }

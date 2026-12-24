@@ -33,12 +33,12 @@ export interface ProfileMcpSettings {
   application?: ChangeResult['application']
 }
 
-/** A package whose declared DSH peers reject the running DSH version, without an exemption for the exact pair. */
+/** A package whose declared DSH peers reject the installed fi runtime, without an exemption for the exact pair. */
 export interface IncompatiblePlugin {
   name: string
   version: string
   runtimeVersion: string
-  /** Only the DSH peer ranges the running version does not satisfy. */
+  /** Unsatisfied ranges or conflicting DSH and fi requirements. */
   peers: Record<string, string>
 }
 
@@ -46,7 +46,7 @@ export interface IncompatiblePlugin {
 export interface ManagementError {
   code: ReadOnlyReason | 'unknown-plugin' | 'invalid-spec' | 'ambiguous-install' | 'not-bundle' | 'not-removable' | 'stop-profile' | 'bundle-in-use' | 'stale-approval' | 'incompatible-version' | 'operation-error'
   diagnostic?: string
-  /** Present with `incompatible-version`: the packages the running DSH version rejects. */
+  /** Present with `incompatible-version`: the packages the installed fi runtime rejects. */
   incompatible?: IncompatiblePlugin[]
 }
 
@@ -128,7 +128,7 @@ export interface PackageResult {
   kind?: PluginInstallFailureKind
   /** The manager terminated the run after it printed nothing for its silence bound; `exitCode` still reports how it ended. */
   timedOut?: boolean
-  /** Present when a compatibility check refused the run: the packages the running DSH version rejects. */
+  /** Present when a compatibility check refused the run: the packages the installed fi runtime rejects. */
   incompatible?: IncompatiblePlugin[]
 }
 
