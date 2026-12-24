@@ -36,6 +36,7 @@ export interface PresetMount {
 }
 
 const mounts = new Set<PresetMount>()
+const mountsByKey = new Map<ScopeKey, JoinedPresetMount>()
 
 /**
  * Every preset composition retained by the registry.
@@ -121,9 +122,7 @@ export function standingMountFor(agentCtx: Context): JoinedPresetMount | undefin
   if (agentKey === undefined) return undefined
   const standingKey = scopeParentOf(agentKey)
   if (standingKey === undefined) return undefined
-  return livePresetMounts().find(
-    (candidate): candidate is JoinedPresetMount => candidate.key === standingKey,
-  )
+  return mountsByKey.get(standingKey)
 }
 
 /**
@@ -256,7 +255,8 @@ function mountDetail(error: unknown): string {
  * @returns The live tree; scope disposal owns its teardown.
  */
 export async function mountPreset(ctx: Context, id: string, plugins: PresetDefinition['plugins']): Promise<PresetMount> {
-  if (scopeOf(ctx) === undefined) throw new Error('agent-preset: mounting requires a scope')
+  const key = scopeOf(ctx)
+  if (key === undefined) throw new Error('agent-preset: mounting requires a scope')
   await ctx.fiber.await()
   const tree = new PresetTree(ctx)
   ctx.effect(() => () =>{  tree.root.stop() }, 'agent-preset.tree')
@@ -265,8 +265,12 @@ export async function mountPreset(ctx: Context, id: string, plugins: PresetDefin
   const leaked = leakedServices(ctx, ctx.fiber)
   if (audit.failed.length > 0) throw new Error(audit.failed.join('\n'))
   if (leaked.length > 0) throw new Error(`Preset services require isolate realms: ${leaked.join(', ')}`)
-  const mount = { presetId: id, fiber: ctx.fiber, tree, key: scopeOf(ctx) }
+  const mount: JoinedPresetMount = { presetId: id, fiber: ctx.fiber, tree, key }
   mounts.add(mount)
-  ctx.effect(() => () => { mounts.delete(mount) }, 'agent-preset.mount')
+  mountsByKey.set(key, mount)
+  ctx.effect(() => () => {
+    mounts.delete(mount)
+    mountsByKey.delete(key)
+  }, 'agent-preset.mount')
   return mount
 }

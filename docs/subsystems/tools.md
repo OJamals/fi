@@ -525,7 +525,7 @@ presentAs(mode: ToolPresentationMode, select?: SdkSelection): () => void
 /**
  * Register globally or in the calling agent scope. Scoped tools shadow
  * globals; duplicates within one layer and the reserved `run_code` name fail.
- * @param definition - tool schema, execution, and optional finalization/presentation callbacks.
+ * @param definition - tool schema and callbacks. Keep schema fields stable until disposal. Re-register to publish changes.
  * @returns the exact disposer that unregisters the tool.
  */
 register(definition: ToolDefinition): () => void

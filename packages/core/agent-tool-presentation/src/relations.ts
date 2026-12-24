@@ -92,6 +92,18 @@ const grammar = new Set((
   'much many neither no none other several some such either enough next last former latter same another must may might shall'
 ).split(' '))
 
+/** Whether the table strongly associates two words, such as a common paraphrase.
+ * @param table - public term associations.
+ * @param left - lowercase word.
+ * @param right - lowercase word.
+ * @returns False when either word is outside the vocabulary.
+ */
+export function associated(table: Relations, left: string, right: string): boolean {
+  const from = table.id(left)
+  const to = table.id(right)
+  return from !== undefined && to !== undefined && (table.link(from, to) & strong) !== 0
+}
+
 interface Term {
   word: string
   id: number

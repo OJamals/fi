@@ -171,7 +171,7 @@ export interface Config {
 
 - `inject`: `tools`
 - `refs`: [`ToolPresentationMode`](subsystems/tools.md)
-- `source`: [`packages/core/agent-tool-presentation/src/index.ts:42`](../packages/core/agent-tool-presentation/src/index.ts)
+- `source`: [`packages/core/agent-tool-presentation/src/index.ts:45`](../packages/core/agent-tool-presentation/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config. */
@@ -190,6 +190,12 @@ export interface Config {
   requestWindow?: number
   /** Share checkpointed preferences across registered project chats, including folders without code markers. */
   workspacePreferences?: boolean
+  /**
+   * `'auto'` (default) injects relevant project hints and excerpts into the system prompt and exposes
+   * `recall_memory` on demand; `'on-demand'` skips per-turn prompt injection and exposes `recall_memory`
+   * in the SDK so the model pulls project memory only when needed.
+   */
+  memoryMode?: ProjectMemoryMode
   /** Maximum UTF-8 bytes of project conversation excerpts and framing. Zero disables semantic recall. */
   semanticMemoryBytes?: number
   /** Maximum number of prior exchanges to include in a prompt. */
@@ -207,6 +213,9 @@ export interface Config {
   /** Workspace entries that identify a code project, relative to the working directory. */
   projectMarkers?: string[]
 }
+
+/** How project memory is delivered to adaptive PTC agents. */
+export type ProjectMemoryMode = 'auto' | 'on-demand'
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-agent-tool-presentation -->
 
@@ -2865,8 +2874,8 @@ export interface Config {
 ## `@deepseek-ai/dsh-session-query-sqlite`
 
 - `inject`: `sessions`
-- `refs`: [`SessionQueryConfig`](../packages/session-query/session-query/src/index.ts)
-- `source`: [`packages/session-query/session-query-sqlite/src/index.ts:92`](../packages/session-query/session-query-sqlite/src/index.ts)
+- `refs`: [`SessionQueryConfig`](../packages/session-query/session-query/src/index.ts) · [`SessionSearchQueryMode`](../packages/session-query/session-query/src/index.ts)
+- `source`: [`packages/session-query/session-query-sqlite/src/index.ts:93`](../packages/session-query/session-query-sqlite/src/index.ts)
 
 ```ts config-catalog
 /** Combined session-query configuration backed by SQLite full-text search. */
@@ -2885,8 +2894,12 @@ export interface Config extends SessionQueryConfig {
    * never imported or opened. Defaults to `startup`.
    */
   openAt?: OpenAt
+  /** Use a private in-memory index when another process owns the file. Defaults to an error. */
+  onBusy?: 'error' | 'memory'
   /** SQLite journal mode. Defaults to `wal`. */
   journalMode?: JournalMode
+  /** Full-text matching and ranking mode. Defaults to `bm25`. */
+  queryMode?: SessionSearchQueryMode
   /** Page size when a request omits `limit`. At most `Number.MAX_SAFE_INTEGER - 1`; defaults to 20. */
   defaultLimit?: number
   /** Largest accepted page size. At most `Number.MAX_SAFE_INTEGER - 1`; defaults to 100. */
@@ -3264,7 +3277,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-storage-sqlite`
 
 - `inject`: `storage`
-- `source`: [`packages/storage/storage-sqlite/src/index.ts:24`](../packages/storage/storage-sqlite/src/index.ts)
+- `source`: [`packages/storage/storage-sqlite/src/index.ts:28`](../packages/storage/storage-sqlite/src/index.ts)
 
 ```ts config-catalog
 /** Plugin configuration. */
@@ -3286,6 +3299,12 @@ export interface Config {
    * {@link JournalMode}.
    */
   journalMode?: JournalMode
+  /**
+   * Optional directory path of an existing `storage-json` root for one-time,
+   * non-destructive import of `per-record` units that have no entry yet in
+   * SQLite. Source JSON files are never edited or deleted.
+   */
+  importJsonRoot?: string
 }
 
 /**
@@ -3538,7 +3557,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-system-prompt`
 
-- `source`: [`packages/core/system-prompt/src/index.ts:251`](../packages/core/system-prompt/src/index.ts)
+- `source`: [`packages/core/system-prompt/src/index.ts:276`](../packages/core/system-prompt/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config: the deployment-authored fragment of the system prompt (see {@link Config.personaPrefix} for its contract). */

@@ -7,12 +7,18 @@ import type { SessionObservation } from '@deepseek-ai/dsh-session-query'
 import { WorkspaceId, type Workspace } from '@deepseek-ai/dsh-workspace'
 import { createScope } from '@deepseek-ai/dsh-scope'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
+import ToolRuntime, { defineTool, type ToolExecutionToken, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { createUserMessage, type ImageBlock, ToolCallId } from '@deepseek-ai/dsh-llm'
 import SessionStore, { Session, SessionId, SessionLogOffset, SessionSeq, type SessionHeader, type SessionEvent } from '@deepseek-ai/dsh-session'
-import { apply, inject, name } from '@deepseek-ai/dsh-agent-tool-presentation'
+import { apply, Config, inject, name, type ProjectMemoryMode } from '@deepseek-ai/dsh-agent-tool-presentation'
 import { projectPreferences } from '../src/preferences.ts'
 import { reflect, summarize, workspaceHistory } from '../src/memory.ts'
+import { loadRelations } from '../src/relations.ts'
+
+vi.mock('../src/relations.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/relations.ts')>()
+  return { ...actual, loadRelations: vi.fn(actual.loadRelations) }
+})
 
 function chat(...turns: [string | ImageBlock, ...string[]][]): SessionEvent[] {
   return appendChat(Session.create(SessionId('history')), ...turns)
@@ -138,14 +144,30 @@ const current = SessionId('active')
 const other = SessionId('other')
 const folder = '/project'
 
-async function project(ctx: Context, adaptive = false) {
+function ask(target: Session, text: string) {
+  return target.append('user/message', createUserMessage({
+    source: { kind: 'user' }, content: [{ type: 'text', text }],
+  }), { surfaceOp: 'append' })
+}
+
+async function project(
+  ctx: Context,
+  adaptive = false,
+  options: { memoryMode?: ProjectMemoryMode; semanticMemoryBytes?: number; memorySessions?: number; workspacePreferences?: boolean } = {},
+) {
   await ctx.plugin(SessionStore)
   await ctx.plugin(SessionProjections)
   const session = ctx.sessions.create(current, { meta: { cwd: folder } })
   const agent = { id: current, session } as Agent
   if (adaptive) {
     await createScope(ctx, agent).ctx.plugin({ name, inject: [...inject], apply }, {
-      semanticMemoryBytes: 768, mode: 'ptc', adaptive: true, projectMarkers: ['.git', 'missing'], workspacePreferences: true, memorySessions: 5,
+      semanticMemoryBytes: options.semanticMemoryBytes ?? 768,
+      mode: 'ptc',
+      adaptive: true,
+      projectMarkers: ['.git', 'missing'],
+      workspacePreferences: options.workspacePreferences ?? true,
+      memorySessions: options.memorySessions ?? 5,
+      ...options.memoryMode && { memoryMode: options.memoryMode },
     })
   } else ctx.sessionProjections.register(projectPreferences)
   const older = SessionId('older')
@@ -231,9 +253,6 @@ describe('project history', () => {
     ctx.provide('ptcRuntime', { language: 'typescript' } as Context['ptcRuntime'])
     const { session, agent, archived, observe } = await project(ctx, true)
     const source = ctx.sessions.create(other, { meta: { cwd: folder } })
-    const ask = (target: Session, text: string) => target.append('user/message', createUserMessage({
-      source: { kind: 'user' }, content: [{ type: 'text', text }],
-    }), { surfaceOp: 'append' })
     source.append('turn/start', { turn: 1 })
     ask(source, 'We decided that the homepage background is indigo.')
     source.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
@@ -393,5 +412,293 @@ describe('project history', () => {
     expect(await read()).toHaveLength(3)
     expect(resolve).toHaveBeenCalledWith(folder)
     expect(observe).toHaveBeenCalledTimes(3)
+  })
+
+  it('omits replaceSystemPrompt on ordinary adaptive turns and sets it on explicit memory reset', async ({ onTestFinished }) => {
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    await ctx.plugin(SystemPrompt, {})
+    await ctx.plugin(ToolRuntime, {})
+    ctx.provide('ptcRuntime', { language: 'typescript' } as Context['ptcRuntime'])
+    const { session, agent } = await project(ctx, true)
+    const assembleFor = async (text: string) => {
+      session.append('user/message', createUserMessage({
+        source: { kind: 'user' }, content: [{ type: 'text', text }],
+      }), { surfaceOp: 'append' })
+      return ctx.systemPrompt.assemble({ agent, scope: agent })
+    }
+    const ordinary = await assembleFor('What color is the landing page?')
+    expect(ordinary.replaceSystemPrompt).toBeUndefined()
+    const resetAssembly = await assembleFor('Forget project memory')
+    expect(resetAssembly.replaceSystemPrompt).toBe(true)
+  })
+
+  it('loads the relation table lazily only when recalling cross-chat conversations without opt-out', async ({ onTestFinished }) => {
+    const loadRelationsMock = vi.mocked(loadRelations)
+    loadRelationsMock.mockClear()
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    await ctx.plugin(SystemPrompt, {})
+    await ctx.plugin(ToolRuntime, {})
+    ctx.provide('ptcRuntime', { language: 'typescript' } as Context['ptcRuntime'])
+    const { session, agent, archived } = await project(ctx, true)
+    expect(loadRelationsMock).not.toHaveBeenCalled()
+    archived.push(other)
+    const assembleFor = async (text: string, signal?: AbortSignal) => {
+      ask(session, text)
+      return ctx.systemPrompt.assemble({ agent, scope: agent, ...signal && { signal } })
+    }
+    const emptyCtx = ctx.sessions.create(SessionId('older'), { meta: { cwd: folder } })
+    expect(emptyCtx.header.id).toBe(SessionId('older'))
+    await assembleFor('What color is the landing page?')
+    expect(loadRelationsMock).not.toHaveBeenCalled()
+
+    archived.length = 0
+    const source = ctx.sessions.create(other, { meta: { cwd: folder } })
+    source.append('turn/start', { turn: 1 })
+    ask(source, 'We decided that the homepage background is indigo.')
+    source.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+
+    const optedOut = await assembleFor('Ignore project memory. What color is the landing page?')
+    expect(optedOut.sections.find(section => section.name === 'project:conversations')).toBeUndefined()
+    expect(loadRelationsMock).not.toHaveBeenCalled()
+
+    const controller = new AbortController()
+    loadRelationsMock.mockImplementationOnce(async () => {
+      controller.abort(new Error('aborted during relation load'))
+      return { id: () => undefined, link: () => 0, markNeighbors: () => {} }
+    })
+    await expect(assembleFor('What color is the landing page?', controller.signal))
+      .rejects.toThrow('aborted during relation load')
+    expect(loadRelationsMock).toHaveBeenCalledTimes(1)
+
+    const recalled = await assembleFor('What color is the landing page?')
+    expect(loadRelationsMock).toHaveBeenCalledTimes(2)
+    expect(recalled.sections.find(section => section.name === 'project:conversations')?.text).toContain('indigo')
+  })
+
+  it.each(['auto', 'on-demand'] as const)('honors the active user opt-out during %s recall', async (memoryMode) => {
+    const ctx = new Context()
+    try {
+      await ctx.plugin(SystemPrompt, {})
+      await ctx.plugin(ToolRuntime, {})
+      ctx.provide('ptcRuntime', { language: 'typescript' } as Context['ptcRuntime'])
+      const { session, agent } = await project(ctx, true, { memoryMode })
+      appendChat(ctx.sessions.create(other, { meta: { cwd: folder } }), ['We decided that the homepage background is indigo.'])
+      const topic = 'What color is the landing page?'
+      const recallTopic = () => ctx.tools.execute({
+        name: 'recall_memory', arguments: { query: topic }, agent,
+        signal: new AbortController().signal, parent: Symbol('ptc') as ToolExecutionToken, callId: ToolCallId('recall'),
+      })
+      ask(session, topic)
+      const found = await recallTopic()
+      if (found.isError) throw new Error('expected the prior decision')
+      expect(found.value).toContain('indigo')
+      for (const text of ['Ignore project memory. ' + topic, 'Continue', 'Forget project memory']) {
+        ask(session, text)
+        const assembly = await ctx.systemPrompt.assemble({ agent, scope: agent })
+        expect(await recallTopic()).toMatchObject({ value: 'No matching project memory found.' })
+        expect(assembly.replaceSystemPrompt).toBe(true)
+        expect(assembly.sections.some(section => section.name === 'project:conversations')).toBe(false)
+        expect(assembly.sections.find(section => section.name === 'tools:sdk')?.text).not.toContain('recall_memory: {')
+      }
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('validates memoryMode configuration and requirements', async () => {
+    expect(Config({ mode: 'ptc', memoryMode: 'on-demand' }).memoryMode).toBe('on-demand')
+    expect(Config({ mode: 'ptc' }).memoryMode).toBe('auto')
+    expect(() => Config({ mode: 'ptc', memoryMode: 'invalid' as ProjectMemoryMode })).toThrow()
+    await expect(apply(new Context(), { mode: 'ptc', memoryMode: 'on-demand', memorySessions: 2 }))
+      .rejects.toThrow('On-demand project memory requires adaptive mode')
+    await expect(apply(new Context(), { mode: 'ptc', adaptive: true, memoryMode: 'on-demand', memorySessions: 0 }))
+      .rejects.toThrow('On-demand project memory requires a positive memorySessions budget')
+  })
+
+  it('exposes recall_memory in auto mode with hints, excerpts, clamping, guards and abort handling', async ({ onTestFinished }) => {
+    const loadRelationsMock = vi.mocked(loadRelations)
+    loadRelationsMock.mockClear()
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    await ctx.plugin(SystemPrompt, {})
+    await ctx.plugin(ToolRuntime, {})
+    ctx.provide('ptcRuntime', { language: 'typescript' } as Context['ptcRuntime'])
+    const { session, agent, archived } = await project(ctx, true)
+    const source = ctx.sessions.create(other, { meta: { cwd: folder } })
+    source.append('turn/start', { turn: 1 })
+    ask(source, 'We use pnpm. We decided that the homepage background is indigo.')
+    source.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    const tool = ctx.tools.get('recall_memory', agent)
+    if (!tool) throw new Error('expected recall_memory tool')
+    expect(tool.presentCall?.({ query: 'homepage color' })).toMatchObject({
+      card: 'generic', title: 'Recall project memory', kind: 'read', rawInput: 'homepage color',
+    })
+    expect(tool.output.render({ query: 'homepage color' }, 'result')).toEqual([{ type: 'text', text: 'result' }])
+    const invoke = (args: { query: string; max_items?: number }, signal = new AbortController().signal) =>
+      ctx.tools.execute({
+        name: 'recall_memory', arguments: args, agent, signal,
+        parent: Symbol('ptc') as ToolExecutionToken, callId: ToolCallId('recall'),
+      })
+
+    const runContext = (callId: string, query: string, caller?: Agent): ToolRunContext => ({
+      name: 'recall_memory',
+      arguments: { query },
+      ...caller && { agent: caller },
+      signal: new AbortController().signal,
+      callId: ToolCallId(callId),
+      rootCallId: ToolCallId(callId),
+      token: Symbol(callId) as ToolExecutionToken,
+      deferContext: () => {},
+      concludeTurn: () => {},
+    })
+    expect(await tool.execute({ query: 'homepage color' }, runContext('no-agent', 'homepage color'))).toBe('No active session.')
+    expect((await invoke({ query: '   ' })).isError).toBe(false)
+    expect(await tool.execute({ query: '   ' }, runContext('blank', '   ', agent))).toBe('No matching project memory found.')
+    expect(await tool.execute({ query: 'Forget project memory' }, runContext('reset', 'Forget project memory', agent)))
+      .toBe('No matching project memory found.')
+    expect(await tool.execute(
+      { query: 'Ignore project memory. homepage color' },
+      runContext('optout', 'Ignore project memory. homepage color', agent),
+    )).toBe('No matching project memory found.')
+    expect(loadRelationsMock).not.toHaveBeenCalled()
+
+    const first = await invoke({ query: 'What color is the landing page?' })
+    expect(first.isError).toBe(false)
+    if (first.isError) throw new Error('expected recall result')
+    expect(first.value).toContain('indigo')
+    expect(first.value).toContain('Project hints (current instructions take priority): package manager = pnpm.')
+    expect(loadRelationsMock).toHaveBeenCalledTimes(1)
+
+    const clampedLow = await invoke({ query: 'What color is the landing page?', max_items: 0 })
+    expect(clampedLow.isError).toBe(false)
+    const clampedHigh = await invoke({ query: 'What color is the landing page?', max_items: 10 })
+    expect(clampedHigh.isError).toBe(false)
+    await expect(tool.execute(
+      { query: 'What color is the landing page?', max_items: 1.5 },
+      runContext('float', 'What color is the landing page?', agent),
+    )).rejects.toThrow('must be an integer')
+
+    const controller = new AbortController()
+    loadRelationsMock.mockImplementationOnce(async () => {
+      controller.abort(new Error('recall aborted'))
+      return { id: () => undefined, link: () => 0, markNeighbors: () => {} }
+    })
+    expect((await invoke({ query: 'What color is the landing page?' }, controller.signal)).isError).toBe(true)
+
+    archived.push(other)
+    const afterArchive = await invoke({ query: 'What color is the landing page?' })
+    expect(afterArchive.isError).toBe(false)
+    if (afterArchive.isError) throw new Error('expected recall result after archive')
+    expect(afterArchive.value).not.toContain('indigo')
+    expect(afterArchive.value).toContain('package manager = bun')
+
+    const unmatched = await invoke({ query: 'unrelated topic with no matching history' })
+    expect(unmatched.isError).toBe(false)
+    if (unmatched.isError) throw new Error('expected unmatched result')
+    expect(unmatched.value).toContain('package manager = bun')
+
+    archived.push(SessionId('older'))
+    const empty = await invoke({ query: 'unrelated topic' })
+    expect(empty.isError).toBe(false)
+    if (empty.isError) throw new Error('expected empty result')
+    expect(empty.value).toBe('No matching project memory found.')
+
+    ask(session, 'Do you remember the landing page color?')
+    const sdk = (await ctx.systemPrompt.assemble({ agent, scope: agent }))
+      .sections.find(section => section.name === 'tools:sdk')?.text
+    expect(sdk).toContain('recall_memory: {')
+  })
+
+  it('supports preferences-only recall_memory without semantic config', async ({ onTestFinished }) => {
+    const loadRelationsMock = vi.mocked(loadRelations)
+    loadRelationsMock.mockClear()
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    await ctx.plugin(SystemPrompt, {})
+    await ctx.plugin(ToolRuntime, {})
+    ctx.provide('ptcRuntime', { language: 'typescript' } as Context['ptcRuntime'])
+    const { agent } = await project(ctx, true, { semanticMemoryBytes: 0 })
+    const tool = ctx.tools.get('recall_memory', agent)
+    if (!tool) throw new Error('expected recall_memory tool')
+    const run = () => tool.execute({ query: 'testing setup' }, {
+      name: 'recall_memory',
+      arguments: { query: 'testing setup' },
+      agent,
+      signal: new AbortController().signal,
+      callId: ToolCallId('prefs'),
+      rootCallId: ToolCallId('prefs'),
+      token: Symbol('prefs') as ToolExecutionToken,
+      deferContext: () => {},
+      concludeTurn: () => {},
+    })
+    const value = await run()
+    expect(value).toContain('Project hints (current instructions take priority): ')
+    expect(value).toContain('package manager = bun')
+    expect(value).toContain('tests = jest')
+    expect(loadRelationsMock).not.toHaveBeenCalled()
+    ctx.provide('fs', {
+      lstat: async (path: string) => path === 'yarn.lock' ? { type: 'file' } : undefined,
+    } as Partial<Context['fs']> as Context['fs'])
+    expect(await run()).toBe('Project hints (current instructions take priority): tests = jest.')
+  })
+
+  it('skips prompt injection and exposes recall_memory in on-demand mode', async ({ onTestFinished }) => {
+    const loadRelationsMock = vi.mocked(loadRelations)
+    loadRelationsMock.mockClear()
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    await ctx.plugin(SystemPrompt, {})
+    await ctx.plugin(ToolRuntime, {})
+    ctx.provide('ptcRuntime', { language: 'typescript' } as Context['ptcRuntime'])
+    const lstat = vi.fn(async (path: string) => path === '.git' ? { type: 'directory' as const } : undefined)
+    ctx.provide('fs', { lstat } as Partial<Context['fs']> as Context['fs'])
+    const { session, agent, observe } = await project(ctx, true, { memoryMode: 'on-demand' })
+    const source = ctx.sessions.create(other, { meta: { cwd: folder } })
+    source.append('turn/start', { turn: 1 })
+    ask(source, 'We use pnpm. We decided that the homepage background is indigo.')
+    source.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+
+    const assembleFor = async (text: string) => {
+      ask(session, text)
+      return ctx.systemPrompt.assemble({ agent, scope: agent })
+    }
+    const normal = await assembleFor('What color is the landing page?')
+    expect(normal.sections.find(section => section.name === 'project:conversations')).toBeUndefined()
+    expect(normal.sections.find(section => section.name === 'project:observations')).toBeUndefined()
+    expect(normal.sections.find(section => section.name === 'tools:sdk')?.text).toContain('recall_memory: {')
+    expect(observe).not.toHaveBeenCalled()
+    expect(loadRelationsMock).not.toHaveBeenCalled()
+    expect(lstat).toHaveBeenCalled()
+
+    const noTools = await assembleFor('No tools')
+    expect(noTools.sections.find(section => section.name === 'tools:sdk')?.text).not.toContain('recall_memory: {')
+
+    const result = await ctx.tools.execute({
+      name: 'recall_memory', arguments: { query: 'What color is the landing page?' }, agent,
+      signal: new AbortController().signal, parent: Symbol('ptc') as ToolExecutionToken, callId: ToolCallId('on-demand'),
+    })
+    expect(result.isError).toBe(false)
+    if (result.isError) throw new Error('expected on-demand recall result')
+    expect(result.value).toContain('indigo')
+    expect(result.value).toContain('package manager = pnpm')
+    expect(loadRelationsMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('omits recall_memory in on-demand mode when neither preferences nor semantic recall is enabled', async ({ onTestFinished }) => {
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    await ctx.plugin(SystemPrompt, {})
+    await ctx.plugin(ToolRuntime, {})
+    ctx.provide('ptcRuntime', { language: 'typescript' } as Context['ptcRuntime'])
+    const { session, agent, observe } = await project(ctx, true, {
+      memoryMode: 'on-demand', workspacePreferences: false, semanticMemoryBytes: 0, memorySessions: 1,
+    })
+    ask(session, 'Fix renderer')
+    const assembly = await ctx.systemPrompt.assemble({ agent, scope: agent })
+    expect(ctx.tools.get('recall_memory', agent)).toBeUndefined()
+    expect(assembly.sections.find(section => section.name === 'tools:sdk')?.text).not.toContain('recall_memory')
+    expect(observe).not.toHaveBeenCalled()
   })
 })

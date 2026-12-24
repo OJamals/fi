@@ -247,10 +247,15 @@ export interface SessionSearchExecContext {
   signal?: AbortSignal
 }
 
+/** Full-text matching and ranking mode: multi-term BM25 or exact literal phrase. */
+export type SessionSearchQueryMode = 'bm25' | 'phrase'
+
 /** Cross-session full-text search request. */
 export interface SessionSearchRequest {
   /** Full-text query interpreted as data, never executable FTS syntax. */
   query: string
+  /** Optional matching and ranking mode overriding the backend default. */
+  queryMode?: SessionSearchQueryMode
   /** Logical-session predicates applied before event ranking. */
   sessionFilters?: readonly SessionResultFilter[]
   /** Event predicates applied before event ranking. */
@@ -267,6 +272,8 @@ export interface SessionEventSearchRequest {
   sessionId: SessionId
   /** Full-text query interpreted as data, never executable FTS syntax. */
   query: string
+  /** Optional matching and ranking mode overriding the backend default. */
+  queryMode?: SessionSearchQueryMode
   /** Event predicates applied before ranking. */
   filters?: readonly SessionEventMetadataFilter[]
   /** Maximum events in this page. */

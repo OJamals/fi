@@ -55,6 +55,8 @@ The optional command plugin manages local imports at global scope.
 
 Changes apply to new sessions. The Plugins page manages global settings. Removing a plugin server preserves its sibling components. The host keeps environment values, HTTP headers and OAuth access tokens in its private registry. A server can request OAuth through its declaration or a Bearer challenge during a connection test. Sign in again when the token expires.
 
+In Automatic Cordis on Web and Desktop, ask the agent to add, enable, disable or remove a standalone MCP server. Each change requires approval. Adding a server saves it disabled so you can review it before enabling it. Open a new chat or reopen a session after the change. Use **Settings → MCP servers** for connection tests, credentials and OAuth sign-in.
+
 The registry loads the scanner when a local plugin needs inspection. **Update from disk** checks the plugin’s original path, format and identity. If the files changed, fi retains the plugin ID and data directory, disables every component and clears all workspace component overrides. The plugin switch and workspace-level plugin switches retain their values. An unchanged scan preserves the revision and all approvals.
 
 ### Observable success and failures
@@ -111,11 +113,19 @@ Each `IntegrationRequest` write checks the registry revision. The returned `Inte
 <a id="model-experience"></a>
 ## Model Experience
 
-Indirectly, through `dsh-skill`, `dsh-mcp-client`, `dsh-hooks-claude-code`, and `dsh-hooks-codex`, which own all model-visible rendering of an enabled contribution.
+### MCP server management tool
+
+#### What the model sees
+
+The [MCP server management tool](../../../docs/tool-catalog.md#deepseek-aidsh-plugin-compat) returns the registry revision and each standalone server's name, transport and enabled state. `dsh-skill`, `dsh-mcp-client`, `dsh-hooks-claude-code` and `dsh-hooks-codex` render enabled contributions.
+
+#### Token effect
+
+The tool adds a declaration to the agent's catalog. Each call adds its result to the transcript.
 
 #### KV Cache effect
 
-No effect until a plugin is imported and a component enabled. Once mounted, an enabled skill, MCP tool, or hook follows the KV-cache behavior already documented by the package that renders it.
+Once mounted, an enabled skill, MCP tool or hook follows the KV-cache behavior of the package that renders it.
 
 ## Known Limitations and Deferred Work
 

@@ -24,6 +24,7 @@ Send “keep going” to continue, or describe a different task. [Automatic Cord
 
 ## Continue
 
+- [Complete your first task](./first-task.md) in a disposable project
 - [Configure models](./providers.md)
 - [Use the Python SDK](./python-sdk.md)
 - [Use other CLI modes](../../../apps/cli/README.md)

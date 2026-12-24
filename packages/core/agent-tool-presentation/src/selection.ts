@@ -2,6 +2,8 @@
 
 /** Tool used by adaptive PTC programs to look up deferred schemas. */
 export const discovery = 'describe_tool'
+/** Tool used by adaptive PTC programs to pull project memory on demand. */
+export const recallMemoryTool = 'recall_memory'
 const inspect = ['read', 'glob', 'grep']
 const modify = [...inspect, 'edit', 'write', 'apply_patch', 'bash', 'pwsh']
 const web = ['web_search', 'web_fetch']
@@ -20,6 +22,7 @@ const groups: readonly [RegExp, readonly string[]][] = [
   [/\b(?:fix|debug|refactor|implement|edit|patch|modify|update|build|tests?|install)\b|修复|调试|实现|修改|测试/iu, modify],
   [/\b(?:terminal|shell|command|git|run|npm|pnpm|pytest|cargo|makefile)\b|终端|执行/iu, modify],
   [/\b(?:plugins?|cordis|presets?|extensions?)\b|插件|预设/iu, ['cordis_inspect_list', 'cordis_inspect_query', 'plugin_manager']],
+  [/\bmcps?\b|model context protocol/iu, ['mcp_server_manager']],
   [/\b(?:delegate|subagents?|parallel)\b|子代理|并行/iu, ['subagent', 'subagent_fork', 'list_agents']],
   [/\bworkflows?\b|工作流/iu, ['workflow']],
   [/\bgoals?\b|目标/iu, ['create_goal', 'get_goal', 'update_goal']],
@@ -35,6 +38,7 @@ const file = /(?:^|[\s/'"`])(?:\.{0,2}\/|[\w.-]+\.(?:[cm]?[jt]sx?|py|go|rs|rb|ja
 const online = /https?:\/\/|\b(?:online|research|browse|url|internet|web(?! (?:app|server|client)\b))\b|网页|联网|搜索引擎|调研/iu
 const searchTerms = /\b(?:search|sources|latest)\b|搜索/iu
 const offline = /\b(?:offline|no web|without (?:the )?(?:web|internet)|do(?:n't| not) search)\b|离线|不要联网/iu
+const memoryRequest = /\b(?:remember|recall|(?:previous|prior|past|other) chats?|project memory|earlier decisions?)\b|记住|回忆|之前聊过|历史对话/iu
 
 /** Strip browser observations before matching tasks, continuations or memories.
  * @param request - direct chat input.
@@ -103,5 +107,6 @@ export function selectBindings(request: string, project: boolean, names: readonl
   if (offline.test(request)) {
     for (const name of web) selected.delete(name)
   } else if (research || (!interact && !chromeTask && (online.test(request) || (search && !coding)))) add(web)
+  if (names.includes(recallMemoryTool) && memoryRequest.test(words)) selected.add(recallMemoryTool)
   return selected
 }

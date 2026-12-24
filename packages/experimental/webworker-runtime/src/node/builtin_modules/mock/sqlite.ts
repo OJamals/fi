@@ -1,7 +1,8 @@
 /**
  * `node:sqlite` stub. The web profile configures session-query-sqlite with
- * `:memory:` and `openAt: never`, so no database is opened during the acceptance
- * chain; reaching the constructor means that configuration changed.
+ * `openAt: first-search`, so no database is opened during the
+ * acceptance chain unless a search executes; reaching the constructor means a
+ * search ran or that configuration changed.
  */
 import { notAvailableError, notImplementedFail } from '../../notImplementedFail.ts'
 

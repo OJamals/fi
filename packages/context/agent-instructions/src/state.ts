@@ -7,7 +7,7 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { Message } from '@deepseek-ai/dsh-llm'
-import type { Session, UserMessage } from '@deepseek-ai/dsh-session'
+import type { Session, SessionSeq, UserMessage } from '@deepseek-ai/dsh-session'
 import type { FileSystem, FsVersion } from '@deepseek-ai/dsh-fs'
 import type { ResolvedConfig } from './config.ts'
 import { instructionContentSha1, trimmedInstructionDigest } from './digest.ts'
@@ -133,27 +133,53 @@ function sameInstructionChange(a: AgentInstructionChange, b: AgentInstructionCha
     && a.digest === b.digest
 }
 
+const surfaceInstructionChangesCache = new WeakMap<Session, {
+  length: number
+  replaceGeneration: number
+  lastSeq: SessionSeq | undefined
+  changes: ReadonlyMap<string, AgentInstructionChange>
+}>()
+
+function cachedSurfaceInstructionChanges(session: Session): ReadonlyMap<string, AgentInstructionChange> {
+  const { surface } = session
+  const { length } = surface.nodes
+  const { replaceGeneration } = surface
+  const lastSeq = surface.nodes.at(-1)
+  const cached = surfaceInstructionChangesCache.get(session)
+  if (cached !== undefined
+    && cached.length === length
+    && cached.replaceGeneration === replaceGeneration
+    && cached.lastSeq === lastSeq) {
+    return cached.changes
+  }
+  const changes = new Map<string, AgentInstructionChange>()
+  for (const seq of surface.nodes) {
+    // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
+    const event = session.eventAt(seq)
+    if (event?.type !== 'user/message' || !isAgentInstructionsSource(event.data.source)) continue
+    for (const change of workspaceInstructionChanges(event.data.source)) {
+      changes.set(change.scope, change)
+    }
+  }
+  surfaceInstructionChangesCache.set(session, { length, replaceGeneration, lastSeq, changes })
+  return changes
+}
+
 function visibleInstructionChanges(
   agent: Agent,
   authorityMessages: readonly UserMessage[],
-): Map<string, AgentInstructionChange> {
-  const visible = new Map<string, AgentInstructionChange>()
-  for (const seq of agent.session.surface.nodes) {
-    // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
-    const event = agent.session.eventAt(seq)
-    if (event?.type !== 'user/message' || !isAgentInstructionsSource(event.data.source)) continue
-    const changes = workspaceInstructionChanges(event.data.source)
-    for (const change of changes) {
-      visible.set(change.scope, change)
-    }
-  }
+): ReadonlyMap<string, AgentInstructionChange> {
+  const surfaceChanges = cachedSurfaceInstructionChanges(agent.session)
+  if (authorityMessages.length === 0) return surfaceChanges
+  let overlay: Map<string, AgentInstructionChange> | undefined
   for (const message of authorityMessages) {
     if (!isAgentInstructionsSource(message.source)) continue
+    overlay ??= new Map(surfaceChanges)
     for (const change of workspaceInstructionChanges(message.source)) {
-      visible.set(change.scope, change)
+      overlay.set(change.scope, change)
     }
   }
-  return visible
+  return overlay ?? surfaceChanges
 }
 
 /**
@@ -329,26 +355,38 @@ export async function reconcileInstructionContext(
     if (directoryScopes === undefined) scopesByDirectory.set(directory, [scope])
     else directoryScopes.push(scope)
   }
-  for (const [directory, directoryScopes] of scopesByDirectory) {
-    const probedScopes: string[] = []
+  const isExcludedBaselineScope = (scope: string): boolean => (
+    options.excludedBaselineScopes !== undefined
+    && baselineScopes.has(scope)
+    && options.excludedBaselineScopes.has(scope)
+  )
+  // Probe every independent scope in parallel, then apply transitions and
+  // group rollbacks in the original deterministic directory/candidate order.
+  const probesByDirectory = await Promise.all(
+    [...scopesByDirectory.entries()].map(async ([directory, directoryScopes]) => {
+      const probedScopes = directoryScopes.filter(scope => !isExcludedBaselineScope(scope))
+      const probed = await Promise.all(
+        probedScopes.map(async scope => ({
+          scope,
+          probe: await probeScopeInstruction(scope, projectRoot, resolved, fileSystem, options.signal),
+        })),
+      )
+      return { directory, directoryScopes, probed }
+    }),
+  )
+  for (const { directory, directoryScopes, probed } of probesByDirectory) {
     for (const scope of directoryScopes) {
-      if (options.excludedBaselineScopes !== undefined
-        && baselineScopes.has(scope)
-        && options.excludedBaselineScopes.has(scope)) {
-        const previous = effective.get(scope)
-        if (previous === undefined || previous.action === 'remove') versions.delete(scope)
-        else pushRemoval(scope, previous.path)
-      } else {
-        probedScopes.push(scope)
-      }
+      if (!isExcludedBaselineScope(scope)) continue
+      const previous = effective.get(scope)
+      if (previous === undefined || previous.action === 'remove') versions.delete(scope)
+      else pushRemoval(scope, previous.path)
     }
     const itemStart = items.length
     const versionUpdateStart = versionUpdates.length
     const addedAbsolutePaths: string[] = []
-    const priorVersions = new Map(probedScopes.map(scope => [scope, versions.get(scope)]))
-    for (const scope of probedScopes) {
+    const priorVersions = new Map(probed.map(({ scope }) => [scope, versions.get(scope)]))
+    for (const { scope, probe } of probed) {
       const previous = effective.get(scope)
-      const probe = await probeScopeInstruction(scope, projectRoot, resolved, fileSystem, options.signal)
       if (probe.kind === 'unavailable') {
         if (previous === undefined || previous.action === 'remove') continue
         // Same-directory candidates form one deduplicated authority group. If an

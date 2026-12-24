@@ -64,17 +64,16 @@ Add **Ignore project memory** to a request to skip excerpts for that turn. See [
 <details>
 <summary>Project memory benchmark on 11,832 questions</summary>
 
-We compared two development builds with the same local model and 768-byte memory limit. Half the questions had a target in project memory. The rest tested whether fi would leave unrelated history out of the prompt.
+We repeated the same 11,832 retrieval questions with the same local model and 768-byte memory limit. Half had an assigned target. The other half tested whether fi would leave unrelated history out.
 
-| Measure | Previous selector | Current selector |
-|---|---:|---:|
-| Questions that retrieved the target | 4,702 / 5,916 | 4,739 / 5,916 |
-| Questions without a saved answer that received an excerpt | 818 / 5,916 | 699 / 5,916 |
-| Project questions that retrieved the target | 301 / 540 | 325 / 540 |
-| Total conversation memory tokens | 180,110 | 167,626 |
-| Median local ranking time | 14.88 µs | 13.46 µs |
+| Measure | fi 1.0.6 | Previous build | Current build |
+|---|---:|---:|---:|
+| Questions that retrieved the target | 4,739 / 5,916 | 4,735 / 5,916 | 4,735 / 5,916 |
+| Questions without a saved answer that received an excerpt | 699 / 5,916 | 692 / 5,916 | 632 / 5,916 |
+| Project questions that retrieved the target | 325 / 540 | 325 / 540 | 325 / 540 |
+| Project questions without a saved answer that received an excerpt | 216 / 540 | 215 / 540 | 167 / 540 |
 
-The current selector used 6.9% fewer tokens. It recovered more facts and project decisions but missed ten more short intent matches. In the project-chat sample, 216 of 540 questions without a saved answer still received an excerpt. These results measure retrieval. The selected model can still supply an unsupported answer.
+The current build kept every target retrieved by the previous build. It returned 48 fewer false positives on project questions. On a separate set of 200 new project questions, both builds retrieved 62 of 100 targets. False positives fell from 69 to 63 out of 100 questions without a target. These tests measure excerpt selection. They do not measure the accuracy of model answers.
 
 See the [datasets, latency measurements and error breakdown](packages/core/agent-tool-presentation/README.md#project-memory-benchmark).
 
@@ -112,6 +111,8 @@ Turn on **Agent Teams** or **Automation tasks** under **Plugins → Experimental
 1. [Download fi 1.0.6][stable] for macOS, Windows, or Linux and open a project folder.
 2. In **Settings → Models**, sign in with a subscription or add an [API key or custom endpoint](docs/user/guide/providers.md).
 3. Choose a model beside the message box. Ask “How do I run this project’s tests?” Then switch models and ask “Run them and explain any failures.”
+
+To practice on a disposable project first, [complete your first task](docs/user/guide/first-task.md).
 
 Review [tool permissions](docs/SAFETY.md) before granting access to files, commands, or apps.
 
@@ -194,7 +195,7 @@ Across all 84 browser attempts, Chromium recorded zero tab activations and the f
 
 ## Run from source
 
-Install Node.js `^22.19.0 || >=24.0.0` and pnpm `11.7.0`. To build the stable release, check out the [1.0.6 release tag](https://github.com/OJamals/fi/tree/v1.0.6).
+Install Node.js `^22.19.0 || >=24.0.0` and use the pnpm version pinned in the checkout’s `package.json`. To build the stable release, check out the [1.0.6 release tag](https://github.com/OJamals/fi/tree/v1.0.6).
 
 ```sh
 git clone --depth 1 --branch v1.0.6 https://github.com/OJamals/fi.git
@@ -208,7 +209,7 @@ For the web app, run `pnpm run start:web` after the build. See the [CLI guide](a
 
 ## Contributing
 
-[Report a bug](https://github.com/OJamals/fi/issues/new?template=bug.md) or read the [contribution guide](.github/CONTRIBUTING.md). For implementation details, see the [architecture overview](docs/architecture.md) and [desktop packaging guide](apps/desktop/README.md).
+[Report a bug](https://github.com/OJamals/fi/issues/new?template=bug.md), [share installation feedback](https://github.com/OJamals/fi/issues/new?template=installation.md), or read the [contribution guide](.github/CONTRIBUTING.md). For implementation details, see the [architecture overview](docs/architecture.md) and [desktop packaging guide](apps/desktop/README.md).
 
 ## License
 

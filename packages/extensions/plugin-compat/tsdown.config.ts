@@ -1,7 +1,7 @@
 import { defineConfig } from 'tsdown'
 
 export default defineConfig({
-  entry: ['lib/types/index.js', 'lib/types/command.js'],
+  entry: ['lib/types/index.js', 'lib/types/command.js', 'lib/types/tools.js'],
   outDir: 'lib',
   format: ['esm'],
   platform: 'node',

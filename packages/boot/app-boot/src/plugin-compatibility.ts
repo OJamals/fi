@@ -4,12 +4,16 @@ import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import semver from 'semver'
 
+/** Upstream tag merged into fi. Update with the next DSH API sync, independently of fi releases. */
+const DSH_API_VERSION = '0.2.0-rc.2'
+const rangeOptions = { includePrerelease: true }
+
 /** Incompatible dsh peers and the exact plugin/runtime exemption decision. */
 export interface PluginCompatibility {
   name: string
   version: string
   runtimeVersion: string
-  /** Only peer requirements not satisfied by the running dsh version. */
+  /** Unsatisfied requirements, or the conflicting peers when no single release satisfies them. */
   peers: Record<string, string>
   exempted: boolean
 }
@@ -48,13 +52,19 @@ export function getDshRuntimeVersion(): string {
   return runtimeVersionOf(Object.hasOwn(manifest, 'version') ? manifest.version : undefined)
 }
 
+/** An open DSH minimum such as >=0.3 must not pass just because fi has a larger major version. */
+function targetsFi(range: string, runtimeVersion: string): boolean {
+  return range.split('||').some(branch => semver.satisfies(runtimeVersion, branch, rangeOptions)
+    && semver.minVersion(branch)?.major === semver.major(runtimeVersion))
+}
+
 /**
- * Check every @deepseek-ai/dsh or @deepseek-ai/dsh-* peer against the runtime.
- * Prereleases participate in ranges. workspace:^, workspace:~, and workspace:*
- * refer to the current runtime; other invalid ranges are incompatible.
+ * Require one release to satisfy all @deepseek-ai/dsh and @deepseek-ai/dsh-* peers.
+ * The merged DSH release and explicitly targeted fi releases participate in prerelease matching.
+ * Workspace shorthands accept either release. Invalid ranges are incompatible.
  * @param manifest - parsed plugin package.json; inherited fields are ignored.
  * @param exemptions - exact plugin name@version keys mapped to exact runtime versions.
- * @param runtimeVersion - running dsh version, defaulting to this app-boot package.
+ * @param runtimeVersion - exact fi release used for exemptions. A 0.x runtime represents a standalone DSH release.
  * @returns incompatible peers and exemption status, or undefined when none are incompatible.
  * @throws for malformed manifest peer fields, invalid runtime versions, or missing identity on a mismatch.
  */
@@ -67,17 +77,28 @@ export function evaluatePluginCompatibility(
   const fields = objectOf(manifest, 'Plugin manifest')
   if (!Object.hasOwn(fields, 'peerDependencies')) return undefined
   const dependencies = objectOf(fields.peerDependencies, 'Plugin manifest peerDependencies')
-  const peers: Record<string, string> = {}
+  const dshVersion = semver.major(runtimeVersion) === 0 ? runtimeVersion : DSH_API_VERSION
+  const unsupported: Record<string, string> = {}
+  const dshOnly: Record<string, string> = {}
+  const fiOnly: Record<string, string> = {}
   for (const [name, range] of Object.entries(dependencies)) {
     if (typeof range !== 'string') {
       throw new Error(`Plugin manifest peerDependencies[${JSON.stringify(name)}] must be a string`)
     }
     if (name !== '@deepseek-ai/dsh' && !name.startsWith('@deepseek-ai/dsh-')) continue
-    const requirement = ['workspace:^', 'workspace:~', 'workspace:*'].includes(range) ? runtimeVersion : range
-    if (requirement.trim() === '' || !semver.satisfies(runtimeVersion, requirement, { includePrerelease: true })) {
-      peers[name] = range
+    if (['workspace:^', 'workspace:~', 'workspace:*'].includes(range)) continue
+    if (range.trim() === '') {
+      unsupported[name] = range
+      continue
     }
+    const dsh = semver.satisfies(dshVersion, range, rangeOptions)
+    const fi = semver.satisfies(runtimeVersion, range, rangeOptions) && (dsh || targetsFi(range, runtimeVersion))
+    if (!dsh && !fi) unsupported[name] = range
+    else if (!fi) dshOnly[name] = range
+    else if (!dsh) fiOnly[name] = range
   }
+  const peers = Object.keys(dshOnly).length > 0 && Object.keys(fiOnly).length > 0
+    ? { ...unsupported, ...dshOnly, ...fiOnly } : unsupported
   if (Object.keys(peers).length === 0) return undefined
   const name = identityField(fields, 'name')
   const version = identityField(fields, 'version')

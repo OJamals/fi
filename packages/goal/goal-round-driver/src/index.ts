@@ -256,6 +256,9 @@ export function apply(ctx: Context): void {
     ctx.on('agent/error', ({ agent }) => {
       const state = stateFor(agent)
       disarm(state)
+      // An unopened step returns its claim before reporting the error. Only the reserved round belongs to us.
+      const attempt = state.attempt
+      if (attempt?.phase === 'claimed') agent.inbox.remove(attempt.messageId)
     })
 
     ctx.on('agent/disposed', ({ agent }) => { states.delete(agent) })
@@ -392,18 +395,7 @@ export function apply(ctx: Context): void {
         requestDrive(state)
         return { kind: 'reject' }
       }
-      let decision: PreStepDecision
-      try {
-        decision = await next()
-      } catch (error: unknown) {
-        if (signal.aborted) throw error
-        // A throwing downstream hook drops the whole step proposal. Clear the
-        // reservation before the balanced no-step turn returns to idle so the
-        // next drive pass can reschedule the round.
-        state.attempt = undefined
-        requestDrive(state)
-        throw error
-      }
+      const decision = await next()
       if (signal.aborted) {
         if (decision.kind === 'enter') restoreOtherClaimed(agent, decision.messages, submitted.id)
         return decision

@@ -1,9 +1,13 @@
 import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
+import { createServer } from 'node:http'
+import { createRequire } from 'node:module'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
+import { execa } from 'execa'
 import { zipSync } from 'fflate'
+import { c as pack } from 'tar'
 import { expect, it } from 'vitest'
 import { downloadPrimaryRuntimeAsset, prepareOfficeSkillAssets, preparePrimaryRuntimePnpm, primaryRuntimePayloadDigest, smokePrimaryRuntime, unpackPrimaryRuntimeWheel } from './prepare.ts'
 import lock from './lock.json' with { type: 'json' }
@@ -160,6 +164,36 @@ it('copies complete Office resources outside the application archive and removes
 it('gives Python-only payloads a distinct identity', () => {
   expect(primaryRuntimePayloadDigest('linux-x64', lock, undefined)).not.toBe(primaryRuntimePayloadDigest('linux-x64', lock, '11.7.0'))
 })
+
+it('pins the archive hash when another profile has already installed the same plugin URL', async (test) => {
+  const root = await mkdtemp(join(tmpdir(), 'profile-tarball-'))
+  test.onTestFinished(() => rm(root, { recursive: true, force: true }))
+  await mkdir(join(root, 'package'))
+  await writeFile(join(root, 'package/package.json'), JSON.stringify({
+    name: 'demo-plugin', version: '1.0.0', dsh: { bundle: { patch: './cordis.patch.yml' } },
+  }))
+  await writeFile(join(root, 'package/cordis.patch.yml'), '[]\n')
+  const file = join(root, 'plugin.tgz')
+  await pack({ cwd: root, file, gzip: true }, ['package'])
+  const bytes = await readFile(file)
+  const server = createServer((_request, response) => response.end(bytes))
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject).listen(0, '127.0.0.1', resolve)
+  })
+  test.onTestFinished(() => new Promise<void>((resolve) => { server.close(() => { resolve() }) }))
+  const address = server.address()
+  if (!address || typeof address === 'string') throw new Error('Missing plugin server port')
+  const url = `http://127.0.0.1:${String(address.port)}/plugin.tgz`
+  const pnpm = join(dirname(createRequire(import.meta.url).resolve('pnpm')), 'bin/pnpm.mjs')
+  for (const profile of ['first', 'second']) {
+    const cwd = join(root, profile)
+    await mkdir(cwd)
+    await writeFile(join(cwd, 'package.json'), JSON.stringify({ name: profile, private: true }))
+    await writeFile(join(cwd, 'pnpm-workspace.yaml'), 'packages: [.]\nnodeLinker: hoisted\nautoInstallPeers: false\n')
+    await execa(process.execPath, [pnpm, 'add', url, '--store-dir', join(root, 'store')], { cwd, timeout: 20_000 })
+    expect(await readFile(join(cwd, 'pnpm-lock.yaml'), 'utf8')).toContain(`sha512-${createHash('sha512').update(bytes).digest('base64')}`)
+  }
+}, 60_000)
 
 it('keeps carrier pnpm versions aligned with the shared payload build', () => {
   const root = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as {

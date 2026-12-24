@@ -5,7 +5,7 @@ import { createAssistantMessage, createUserMessage, ToolCallId, type ContentBloc
 import { Session, SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { conversationProjection, topics, type ProjectExchange } from '../src/conversations.ts'
 import { loadRelations, decodeRelations } from '../src/relations.ts'
-import { semanticRecall } from '../src/semantic.ts'
+import { optOut, semanticRecall } from '../src/semantic.ts'
 import { reflect, summarize } from '../src/memory.ts'
 
 const model = await StaticModel.load()
@@ -56,6 +56,120 @@ const color = 'We decided that the homepage background is indigo.'
 const design = 'What color is the landing page?'
 
 describe('project excerpts', () => {
+  it.each([
+    ['When will the north elevator open?', 'We chose a hydraulic lift for the north elevator.'],
+    ['What is the checkout fee?', 'We decided to use Stripe for checkout.'],
+    ['What is the checkout fee', 'We decided to use Stripe for checkout.'],
+    ['Which access code opens the side entrance?', 'The side entrance opens toward the street.'],
+    ['How wide is the east entrance?', 'We agreed to install a ramp for the east entrance.'],
+    ['What is the capacity of the packing machine?', 'Our packing machine runs on compressed air.'],
+    ['What color is the station roof?', 'The station roof needs fresh shingles.'],
+  ])('omits a related topic without evidence for %s', (question, statement) => {
+    expect(recall(question, [conversation(statement)])).toBe('')
+  })
+
+  it.each([
+    ['What is the checkout fee?', 'The checkout fee is waived for students.'],
+    ['How wide is the east entrance?', 'The east entrance is six feet wide.'],
+    ['When will the north elevator open?', 'The north elevator opens after inspection.'],
+    ['How long is the training period?', 'The training period lasts several weeks.'],
+    ['What color is the station roof?', 'The station roof is vermilion.'],
+    ['What tax code are we using for gift cards?', 'Use GT for gift cards.'],
+  ])('keeps evidence for %s', (question, statement) => {
+    expect(recall(question, [conversation(statement)])).toContain(statement)
+  })
+
+  it('retains a prior request with the same intent for an unpunctuated query', () => {
+    const request = conversation('Please check my train departure')
+    expect(recall('When does my train leave', [request])).toContain(request.user)
+  })
+
+  it('checks both sides of a saved exchange for the requested identifier', () => {
+    const question = 'What tax code are we using for gift cards?'
+    const policy = conversation("Gift cards don't expire.", 1, "I'll remove the end date field.")
+    expect(recall(question, [policy])).toBe('')
+    const code = conversation("Gift cards don't expire.", 1, 'Use GT for gift cards.')
+    expect(recall(question, [code])).toContain('Use GT')
+  })
+
+  it('does not substitute a weaker excerpt when the winning topic lacks the requested fact', () => {
+    const question = 'What is the checkout fee?'
+    const provider = conversation('We decided to use Stripe for checkout.')
+    const layout = conversation('Checkout has two buttons.', 0)
+    expect(recall(question, [provider, layout])).toBe('')
+  })
+
+  it.each([
+    ['When does the north elevator open?', 'When will the north elevator open?', 'I have not heard back from the contractor.'],
+    ['How many guests are coming to the gala?', 'How many guests will attend the gala?', "Good question. I'll check with the events team."],
+    ['Who approves refunds for the shop?', 'Who approves shop refunds?', 'Still waiting on finance to decide.'],
+    ['Where are the spare keys kept?', 'Where do we keep the spare keys?', 'Not decided yet.'],
+    ['What color is the station roof?', 'What color should the station roof be?', 'Which palette do you prefer?'],
+    ['Does the van need winter tires?', 'Does the van need winter tires this year?', 'I could not find that in the maintenance log.'],
+  ])('omits a saved question that was never settled for %s', (question, prior, reply) => {
+    const open = conversation(prior, 1, reply)
+    expect(recall(question, [open])).toBe('')
+    expect(recall(prior, [open])).toBe('')
+  })
+
+  it.each([
+    'When you update the homepage, keep the background we chose',
+    'Where the homepage background is set in the stylesheet, replace the literal with a token',
+    'When you update the homepage, which background color did we choose?',
+  ])('does not treat an opening clause as a request for a time or place in %s', (request) => {
+    const chosen = conversation('What color should the homepage background be?', 1, 'We decided that the homepage background is indigo.')
+    expect(recall(request, [chosen])).toContain('indigo')
+    expect(recall('When does the homepage background change?', [chosen])).toBe('')
+  })
+
+  it('checks evidence when a request opens with "and" but keeps both parts of a joined request', () => {
+    const saturday = conversation('How many covers do we do on a Saturday night?', 1, 'Usually around 110.')
+    expect(recall('How many covers do we do on a Saturday?', [saturday])).toContain('110')
+    expect(recall('And how many covers do we do on a Saturday?', [saturday])).toContain('110')
+    expect(recall('And how many covers do we do on a Friday?', [saturday])).toBe('')
+    const topics = [conversation('We decided that the homepage background is indigo.', 2), conversation('We decided to use Stripe for checkout.', 3)]
+    const both = recall('What are the homepage background and the checkout provider?', topics)
+    expect(both).toContain('indigo')
+    expect(both).toContain('Stripe')
+  })
+
+  it('omits an answer about another subject', () => {
+    const dog = conversation('How long should a dog fast before surgery?', 1, 'From midnight the night before.')
+    expect(recall('How long should a dog fast before surgery?', [dog])).toContain('midnight')
+    expect(recall('How long should a cat fast before surgery?', [dog])).toBe('')
+  })
+
+  it('answers an open question from a later decision but not from a weak match', () => {
+    const open = conversation('When will the loyalty cards arrive?', 1, 'I have not heard back from the marketing team.')
+    const retry = conversation('Retry unsuccessful payments twice before canceling the order.', 2)
+    const stripe = conversation('We decided to use Stripe for checkout.', 3)
+    const decided = conversation('We decided that the loyalty cards arrive in June.', 4)
+    expect(recall('When will the loyalty cards arrive?', [open, retry, stripe])).toBe('')
+    expect(recall('When will the loyalty cards arrive?', [open, retry, stripe, decided])).toContain('June')
+  })
+
+  it('keeps a reply that qualifies its uncertainty with a fact', () => {
+    const seats = conversation('How many seats will the new hall have?', 1, "It hasn't been confirmed, but probably 40 seats.")
+    expect(recall('How many seats does the new hall have?', [seats])).toContain('40 seats')
+    const thanks = conversation('Can you order the brass hinges?', 1, 'Sure.')
+    expect(recall('Can you order the brass hinges?', [thanks])).toContain('Sure.')
+  })
+
+  it.each([
+    ['Ignore project memory. Where is it?', true],
+    ['Ignore memory. Which provider should we use?', true],
+    ['Ignore the project memory and answer', true],
+    ['Do not use any project memory', true],
+    ['Ignore my previous chats', true],
+    ["Don't use memory for this", true],
+    ['Write this parser without memory leaks', false],
+    ['Ignore the memory limit warning', false],
+    ['Skip memory profiling and fix the bug', false],
+    ['Read the file without memory-mapping it', false],
+  ])('separates an opt-out from computer memory in %s', (request, expected) => {
+    expect(optOut.test(request)).toBe(expected)
+  })
+
   it('rejects an incompatible term index and shares only the public table between loads', async () => {
     expect(() => decodeRelations(Buffer.from('invalid'))).toThrow('Invalid semantic memory relation table')
     expect(await loadRelations()).toBe(limits.relations)
@@ -169,6 +283,8 @@ describe('project excerpts', () => {
     expect(result).toContain('median of the last seven days')
     expect(recall(query, history)).toBe(result)
     expect(recall('Where is the replacement motor for the boat stored?', history)).toBe('')
+    const serviced = conversation('Any verdict on who will service the launch boat?', 2, 'Harbor Marine will do it in the spring.')
+    expect(recall('Where is the replacement motor for the boat stored?', [serviced, station])).toBe('')
     const explicit = conversation('We decided to aggregate readings for the public chart using a monthly median.', 3)
     expect(recall(query, [...history, explicit])).toContain(explicit.user)
   })
@@ -184,6 +300,8 @@ describe('project excerpts', () => {
     expect(result).not.toContain('octet')
     const pending = conversation('Should the chatbot handle chargebacks?', 3, 'I\'m still waiting for a decision from the support team.')
     expect(recall('Who approves new support staff accounts?', [pending])).toBe('')
+    const settled = conversation('Should the chatbot handle chargebacks?', 3, 'The support team handles them by hand.')
+    expect(recall('Who approves new support staff accounts?', [settled])).toBe('')
   })
 
   it('omits near-tied topics and checks each competing excerpt against the remaining byte budget', () => {
@@ -506,5 +624,19 @@ describe('project excerpts', () => {
     expect(result([earlier, forget, entry(3, color, true)])).toBeUndefined()
     expect(result([earlier, forget, entry(3, color)])).toContain('indigo')
     expect(result([])).toBeUndefined()
+  })
+
+  it('downweights ubiquitous project terms in partial matches while keeping unique terms', () => {
+    const shared = 'quillframe'
+    const history = [
+      conversation(`${shared} schedules nightly invoice batches.`, 1),
+      conversation(`${shared} stores telemetry snapshots locally.`, 2),
+      conversation(`${shared} archives signed compliance PDFs.`, 3),
+      conversation(`${shared} renders preview thumbnails cleanly.`, 4),
+    ]
+    // "quillframe" is OOV (global specificity = 1) yet appears in every exchange (IDF ≈ 0.087).
+    expect(recall(`${shared} keyboard shortcut?`, history)).toBe('')
+    // A unique project term keeps full specificity and still matches.
+    expect(recall(`${shared} compliance?`, history)).toContain('compliance PDFs')
   })
 })

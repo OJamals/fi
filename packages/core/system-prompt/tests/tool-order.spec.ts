@@ -78,6 +78,21 @@ describe('SystemPrompt tool order', () => {
     expect(assembly.tools.map(t => t.description)).toEqual(['anchor', 'first', 'second'])
   })
 
+  it('keeps collection order for duplicate listed tools under a configured toolOrder', async () => {
+    const ctx = await mount({ toolOrder: ['dup', 'absent', TOOL_ORDER_REST] })
+    ctx.systemPrompt.tools(() => ({
+      schemas: [tool('rest_b'), tool('dup', 'first'), tool('rest_a'), tool('dup', 'second')],
+      knownNames: ['rest_a', 'rest_b', 'dup', 'absent'],
+    }))
+    const assembly = await ctx.systemPrompt.assemble()
+    expect(assembly.tools.map(t => [t.name, t.description])).toEqual([
+      ['dup', 'first'],
+      ['dup', 'second'],
+      ['rest_a', 'rest_a'],
+      ['rest_b', 'rest_b'],
+    ])
+  })
+
   it('canonicalizes BEFORE the assemble waterfall: listeners see the ordered list and own their own edits', async () => {
     const ctx = await mount()
     ctx.systemPrompt.tools(() => ({ schemas: [tool('zulu'), tool('alpha')] }))

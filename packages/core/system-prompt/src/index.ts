@@ -188,8 +188,8 @@ export const PERSONA_SUFFIX_SECTION = 'deployment:persona-suffix'
 /** Valid variable names: how they are written between the braces. */
 const VARIABLE_NAME = /^[a-z][a-z0-9_]*$/
 
-/** A complete `{{...}}` reference group at the scan position (validated after). */
-const GROUP_AT = /^\{\{([^{}]*)\}\}/
+/** A complete `{{...}}` reference group anchored at `lastIndex` (validated after). */
+const GROUP_AT = /\{\{([^{}]*)\}\}/y
 
 /** Reserved {@link Config.toolOrder} marker for unlisted tools. */
 export const TOOL_ORDER_REST = '<unlisted-tools>'
@@ -216,20 +216,45 @@ function validateToolOrder(toolOrder: string[] | undefined): string[] | undefine
  * {@link TOOL_ORDER_REST}. Unknown configured names fail; known but restricted
  * names may be absent.
  */
-function orderTools(tools: ToolSchema[], toolOrder: string[] | undefined, knownNames: ReadonlySet<string>): ToolSchema[] {
+function orderTools(
+  tools: ToolSchema[],
+  toolOrder: string[] | undefined,
+  toolOrderSet: ReadonlySet<string> | undefined,
+  knownNames: ReadonlySet<string>,
+): ToolSchema[] {
   const reserved = tools.find(tool => tool.name === TOOL_ORDER_REST)
   if (reserved !== undefined) {
     throw new Error(`tool provider returned reserved tool name "${TOOL_ORDER_REST}" (reserved for toolOrder's rest entry)`)
   }
   if (toolOrder === undefined) return tools.sort(compareToolNames)
+  /* v8 ignore next -- SystemPrompt always constructs toolOrderSet alongside toolOrder. */
+  if (toolOrderSet === undefined) return tools.sort(compareToolNames)
   const unknown = toolOrder.filter(name => name !== TOOL_ORDER_REST && !knownNames.has(name))
   if (unknown.length > 0) {
     throw new Error(`toolOrder lists unregistered tool${unknown.length > 1 ? 's' : ''} ${unknown.map(name => `"${name}"`).join(', ')}; known tools: ${[...knownNames].sort().join(', ') || '(none)'}`)
   }
-  const listed = new Set(toolOrder)
-  const rest = tools.filter(tool => !listed.has(tool.name)).sort(compareToolNames)
-  return toolOrder.flatMap(name =>
-    name === TOOL_ORDER_REST ? rest : tools.filter(tool => tool.name === name))
+  const byName = new Map<string, ToolSchema[]>()
+  const rest: ToolSchema[] = []
+  for (const tool of tools) {
+    if (!toolOrderSet.has(tool.name)) {
+      rest.push(tool)
+      continue
+    }
+    const bucket = byName.get(tool.name)
+    if (bucket === undefined) byName.set(tool.name, [tool])
+    else bucket.push(tool)
+  }
+  rest.sort(compareToolNames)
+  const ordered: ToolSchema[] = []
+  for (const name of toolOrder) {
+    if (name === TOOL_ORDER_REST) {
+      ordered.push(...rest)
+      continue
+    }
+    const bucket = byName.get(name)
+    if (bucket !== undefined) ordered.push(...bucket)
+  }
+  return ordered
 }
 
 /** Code-unit name comparison — locale-independent, so the order is identical on every machine. */
@@ -335,7 +360,8 @@ function interpolate(
   let result = ''
   let last = 0
   for (let open = text.indexOf('{{'); open >= 0; open = text.indexOf('{{', last)) {
-    const group = GROUP_AT.exec(text.slice(open))
+    GROUP_AT.lastIndex = open
+    const group = GROUP_AT.exec(text)
     if (group === null) {
       // A later closing brace makes this malformed; otherwise it is literal prose.
       if (text.indexOf('}}', open + 2) >= 0) {
@@ -405,6 +431,19 @@ class PromptLayer implements ScopeLayer {
   }
 }
 
+/** Materialize global named entries shadowed by already-resolved scope-chain layers. */
+function mergeLayers<V>(
+  global: PromptLayer,
+  scopeLayers: readonly PromptLayer[],
+  pick: (layer: PromptLayer) => NamedEntries<V>,
+): Map<string, V> {
+  const merged = new Map(pick(global).entries())
+  for (const layer of scopeLayers) {
+    for (const [name, value] of pick(layer).entries()) merged.set(name, value)
+  }
+  return merged
+}
+
 /** Registry service for the prompt inputs assembled before each model step. */
 export class SystemPrompt extends Service {
   static Config: z<Config> = z.object({
@@ -421,10 +460,12 @@ export class SystemPrompt extends Service {
     () => { this.ctx.emit('system-prompt/change') },
   )
   private readonly toolOrder: string[] | undefined
+  private readonly toolOrderSet: ReadonlySet<string> | undefined
 
   constructor(ctx: Context, config: Config) {
     super(ctx, 'systemPrompt')
     this.toolOrder = validateToolOrder(config.toolOrder)
+    this.toolOrderSet = this.toolOrder === undefined ? undefined : new Set(this.toolOrder)
     // Keep harness-owned openers independent of the selected loop plugin.
     if (config.includeHarnessIdentity ?? true) {
       this.section({
@@ -576,8 +617,8 @@ export class SystemPrompt extends Service {
       }
     }
     // Scoped sections shadow globals before the deterministic order sort.
-    const sectionByName = this.layers.merge(scope, layer => layer.sections)
-    const contextByName = this.layers.merge(scope, layer => layer.contexts)
+    const sectionByName = mergeLayers(this.layers.global, scopeLayers, layer => layer.sections)
+    const contextByName = mergeLayers(this.layers.global, scopeLayers, layer => layer.contexts)
     // Validate order against pre-restriction names while collecting visible schemas.
     const providers = [
       ...this.layers.global.toolProviders.values(),
@@ -622,7 +663,7 @@ export class SystemPrompt extends Service {
             name: entry.name,
             text: typeof entry.text === 'function' ? entry.text(context) : entry.text,
           })),
-      tools: orderTools(collected, this.toolOrder, knownNames),
+      tools: orderTools(collected, this.toolOrder, this.toolOrderSet, knownNames),
       variables,
     }
     const transformed = await this.ctx.waterfall(

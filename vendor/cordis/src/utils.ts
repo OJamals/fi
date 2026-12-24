@@ -162,6 +162,8 @@ function createShadowMethod(ctx: Context, value: any, outer: any, shadow: {}) {
   })
 }
 
+const traceableCache = new WeakMap<Context, WeakMap<object, object>>()
+
 function createTraceable(ctx: Context, value: any, tracker: Tracker) {
   // noShadow services are identity-aware (e.g. logger uses the origin fiber to
   // derive its name): keep the shadow ctx so they can read [symbols.shadow]
@@ -169,6 +171,26 @@ function createTraceable(ctx: Context, value: any, tracker: Tracker) {
   // bind to caller, not origin.
   if (ctx[symbols.shadow] && !tracker.noShadow) {
     ctx = Object.getPrototypeOf(ctx)
+  }
+  let perValue = traceableCache.get(ctx)
+  if (perValue) {
+    const existing = perValue.get(value)
+    if (existing) return existing
+  } else {
+    perValue = new WeakMap()
+    traceableCache.set(ctx, perValue)
+  }
+  let cachedOrigin: any
+  let cachedShadow: any
+  let methodCache: WeakMap<Function, Function> | undefined
+  const getShadow = (target: any, receiver: any) => {
+    if (receiver !== proxy) return createShadow(ctx, target, tracker.property, receiver)
+    const origin = tracker.property ? Reflect.getOwnPropertyDescriptor(target, tracker.property)?.value : undefined
+    if (cachedShadow === undefined || origin !== cachedOrigin) {
+      cachedOrigin = origin
+      cachedShadow = origin ? withProp(proxy, tracker.property!, ctx.extend({ [symbols.shadow]: origin })) : proxy
+    }
+    return cachedShadow
   }
   const proxy = new Proxy(value, {
     get: (target, prop, receiver) => {
@@ -185,13 +207,24 @@ function createTraceable(ctx: Context, value: any, tracker: Tracker) {
       if (desc && 'value' in desc) {
         innerValue = desc.value
       } else {
-        shadow = createShadow(ctx, target, tracker.property, receiver)
+        shadow = getShadow(target, receiver)
         innerValue = Reflect.get(target, prop, shadow)
       }
       const innerTracker = innerValue?.[symbols.tracker]
       if (innerTracker) {
         return createTraceable(ctx, innerValue, innerTracker)
       } else if (!tracker.noShadow && typeof innerValue === 'function') {
+        if (receiver === proxy) {
+          methodCache ??= new WeakMap()
+          let wrapped = methodCache.get(innerValue)
+          if (!wrapped) {
+            shadow ??= getShadow(target, receiver)
+            const created = createShadowMethod(ctx, innerValue, proxy, shadow)
+            methodCache.set(innerValue, created)
+            return created
+          }
+          return wrapped
+        }
         shadow ??= createShadow(ctx, target, tracker.property, receiver)
         return createShadowMethod(ctx, innerValue, receiver, shadow)
       } else {
@@ -207,13 +240,14 @@ function createTraceable(ctx: Context, value: any, tracker: Tracker) {
       if (tracker.associate && ctx.reflect.props[`${tracker.associate}.${prop}`]) {
         return Reflect.set(ctx, `${tracker.associate}.${prop}`, value, withProp(ctx, symbols.receiver, receiver))
       }
-      const shadow = createShadow(ctx, target, tracker.property, receiver)
+      const shadow = getShadow(target, receiver)
       return Reflect.set(target, prop, value, shadow)
     },
     apply: (target, thisArg, args) => {
       return applyTraceable(proxy, target, thisArg, args)
     },
   })
+  perValue.set(value, proxy)
   return proxy
 }
 
