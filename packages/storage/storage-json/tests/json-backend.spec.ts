@@ -366,7 +366,7 @@ describe('per-record layout', () => {
     const legacy = JSON.stringify({
       unit: { name: 'recs', version: descriptor.version },
       global: null,
-      tables: { t: { old1: { v: 1 }, old2: { v: 2 } }, undeclared: { k: { v: 0 } } },
+      tables: { t: { old1: { v: 1 }, old2: { v: 2 }, 'invalid key': {} }, undeclared: { k: { v: 0 } } },
     })
     await writeFile(join(root, 'recs.json'), legacy, 'utf8')
     const backend = new JsonStorageBackend(root)
@@ -377,6 +377,22 @@ describe('per-record layout', () => {
     const unit2 = await backend.kv.open(descriptor)
     expect(await unit2.loadAll()).toEqual({ tables: { t: { old1: { v: 1 }, old2: { v: 2 } } }, global: null })
     await backend.close()
+  })
+
+  it('ignores malformed legacy tables without creating record documents', async () => {
+    const root = await freshRoot()
+    const backend = new JsonStorageBackend(root)
+    const unit = await backend.kv.open(descriptor)
+    try {
+      for (const source of [null, { tables: [] }, { tables: { t: null } }, { tables: { t: [1] } }]) {
+        const document = source && { unit: { name: 'recs', version: descriptor.version }, ...source }
+        await writeFile(join(root, 'recs.json'), JSON.stringify(document))
+        expect(await unit.loadAll()).toEqual({ tables: { t: {} }, global: null })
+        expect(await readdir(root)).toEqual(['recs.json'])
+      }
+    } finally {
+      await backend.close()
+    }
   })
 
   it('bootstraps from a legacy file only when its stored version is accepted', async () => {
@@ -523,5 +539,25 @@ describe('per-record layout', () => {
     const unit6 = await backend6.kv.open(descriptor)
     expect(await unit6.loadAll()).toEqual({ tables: { t: {} }, global: null })
     await backend6.close()
+  })
+
+  it('loads more than the concurrency cap of per-record documents in directory order', async () => {
+    const root = await freshRoot()
+    await mkdir(join(root, 'recs', 't'), { recursive: true })
+    const expected: Record<string, { v: number }> = {}
+    await Promise.all(Array.from({ length: 40 }, async (_, index) => {
+      const key = `rec_${index}`
+      expected[key] = { v: index }
+      // Documents of different sizes finish loading out of order.
+      const padding = ' '.repeat(index % 3 === 0 ? 200_000 : 0)
+      await writeFile(recordPath(root, key), JSON.stringify({ version: 2, record: { v: index } }) + padding, 'utf8')
+    }))
+    const backend = new JsonStorageBackend(root)
+    const unit = await backend.kv.open(descriptor)
+    const loaded = await unit.loadAll()
+    expect(loaded).toEqual({ tables: { t: expected }, global: null })
+    const files = await readdir(join(root, 'recs', 't'))
+    expect(Object.keys(loaded.tables.t ?? {})).toEqual(files.map(file => file.slice(0, -'.json'.length)))
+    await backend.close()
   })
 })

@@ -33,7 +33,7 @@ Choose it when a deployment restarts sessions and needs durable projection value
 
 Both throttle fields are required — flush cadence is a deployment choice with no universally correct value:
 
-The cache opens its domain through the storage stack, so base mounts `storage`, `storage-json` (root `dshHomePath('storages')`), and `storage-domain` (`backend: json`) before it:
+The cache opens its domain through the storage stack, so base mounts `storage`, `storage-json` (root `dshHomePath('storages')`), and `storage-domain` (`backend: json`) before it. Deployments can optionally route `session_projcache` to `@deepseek-ai/dsh-storage-sqlite` via `storage-domain`'s `routes`, and set `importJsonRoot` on `storage-sqlite` for a one-time, non-destructive import from an existing `storage-json` root:
 
 ```yaml
 - id: session-projection-cache
