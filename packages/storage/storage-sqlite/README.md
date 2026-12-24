@@ -31,7 +31,7 @@ Choose it when writes are frequent and point-sized — each key maps to exactly 
 
 ### Configuration
 
-Two fields: the database path and the journal mode. `:memory:` opens an in-process database whose contents disappear with the process.
+Three fields: the database path, the journal mode, and an optional legacy JSON root for one-time `per-record` import. `:memory:` opens an in-process database whose contents disappear with the process.
 
 ```yaml
 - name: '@deepseek-ai/dsh-storage'
@@ -47,12 +47,13 @@ Two fields: the database path and the journal mode. `:memory:` opens an in-proce
 |---|---|---|
 | `path` | required | SQLite database file path, or `:memory:` |
 | `journalMode` | `wal` | Journal mode: `wal`, `delete`, `truncate`, or `persist` |
+| `importJsonRoot` | unset | Optional `storage-json` root for one-time, non-destructive import of missing `per-record` units |
 
 `wal` suits local disks; a rollback-journal mode (`delete`/`truncate`/`persist`) fits filesystems where WAL's shared-memory files do not work, such as network mounts. The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-storage-sqlite) is the exhaustive source for every accepted field and its JSDoc.
 
 ### Observable behavior
 
-Missing directories and database files are created owner-only (`0o700`/`0o600`); an existing database keeps its modes. A unit whose stored format version differs from its descriptor rejects `version-mismatch`, and a database stamped with a physical layout version other than the current one rejects outright — no migration, pre-release stance. Failures carry stable `StorageError` codes, and writes are durable once resolved.
+Missing directories and database files are created owner-only (`0o700`/`0o600`); an existing database keeps its modes. In `single` layout, a unit whose stored format version differs from its descriptor rejects `version-mismatch`; unparsable JSON rejects `malformed-medium`; and `backupRecord` is omitted. In `per-record` layout, each row carries its own `version` column, `loadAll` accepts the descriptor's current version plus `compatibleVersions` and skips rows or globals with unaccepted versions or unparsable JSON, a unit version bump updates `units.version`, and `backupRecord` transactionally copies the row into `unit_record_backups` before deleting it from the unit table. Reopening a unit under a different layout than recorded in `units.layout` rejects `malformed-medium`. When `importJsonRoot` is set and a `per-record` unit has no row in `units` yet, opening it imports accepted records non-destructively from `<importJsonRoot>/<name>/` (falling back to `<importJsonRoot>/<name>.json` only when no declared record or global document exists) while preserving each record's version stamp and never editing or deleting source files. The unit metadata and records commit together. If the import fails, opening the unit again retries it. Opening a recognized layout 1 file automatically creates a private backup and upgrades the file. The [upgrade guide](../../../docs/upgrade-guide/v1.0.6/sqlite-storage/guide.md) covers recovery. Failures carry stable `StorageError` codes, and writes are durable once resolved.
 
 -----
 
@@ -66,22 +67,24 @@ The backend is a document-per-row layout over one `node:sqlite` connection, desi
 
 ### Design concept
 
-- **Document per row.** Each unit table becomes a physical STRICT table `u_<unit>_<table> (key TEXT PRIMARY KEY, value TEXT)` whose `value` column holds the record's JSON text; the global singleton lives in a shared `unit_globals` table. One key update touches exactly one row — the reason to route a high-churn domain here.
-- **Single-statement atomicity.** Every write primitive is one prepared statement, so SQLite's per-statement atomicity satisfies the KV contract without explicit transactions; write ordering stays the caller's responsibility (the domain layer's write chain).
+- **Document per row.** Each unit table becomes a physical STRICT table `u_<unit>_<table>` (`(key TEXT PRIMARY KEY, value TEXT NOT NULL)` for `single`, `(key TEXT PRIMARY KEY, version INTEGER NOT NULL, value TEXT NOT NULL)` for `per-record`) whose `value` column holds the record's JSON text; the global singleton lives in a shared `unit_globals` table with a nullable `version` column; backed-up `per-record` rows move into `unit_record_backups`. One key update touches exactly one row — the reason to route a high-churn domain here.
+- **Single-statement atomicity and backup transactions.** Single-record writes and deletes are single prepared statements, so SQLite's per-statement atomicity satisfies the KV contract; `per-record` backups and one-time JSON imports wrap multi-statement changes in `BEGIN IMMEDIATE` / `COMMIT` with `ROLLBACK` on error. Write ordering stays the caller's responsibility (the domain layer's write chain).
 - **Names validated before DDL.** Unit and table names must match `UNIT_NAME_RE` before they reach DDL, so no external input is ever interpolated into SQL identifiers.
-- **Versions fail loud.** The physical layout version lives in `PRAGMA user_version` (fresh databases stamp it last); unit format versions live in the `units` table. Any other stamped value rejects — no migrations.
+- **Versions fail loud.** The physical layout version lives in `PRAGMA user_version` (fresh databases stamp it last); unit format versions and layouts live in the `units` table. An unrecognized layout version or a conflicting `units.layout` fails the open.
 
 ### Open sequence
 
-Opening the database creates the parent as `0o700`, exclusively creates a missing file as `0o600`, applies `PRAGMA foreign_keys = ON` and the journal mode, checks `user_version`, creates the `units` and `unit_globals` metadata tables, and stamps fresh databases last so a failure leaves the medium unstamped.
+Opening the database dynamically imports `node:sqlite`, creates the parent as `0o700`, exclusively creates a missing file as `0o600`, enables foreign keys, checks `user_version` before setting the journal mode, creates the `units`, `unit_globals`, and `unit_record_backups` metadata tables, and stamps fresh databases last so a failure leaves the medium unstamped.
+
+Layout 1 has no application identifier. The backend recognizes its original table definitions and reserves the writer with `BEGIN IMMEDIATE`. A separate reader copies the committed data with `VACUUM INTO`. The backend checks the copy and the upgraded database against the original row counts, verifies SQLite integrity and foreign keys, and commits both new columns, the backup table and the layout stamp together.
 
 ### Source map
 
 | File | Role |
 |---|---|
-| [`src/index.ts`](src/index.ts) | Plugin entry: backend registration, `path`/`journalMode` config, unit table |
-| [`src/schema.ts`](src/schema.ts) | Open sequence, physical layout version, metadata tables, record table naming |
-| [`src/unit.ts`](src/unit.ts) | One opened unit: prepared statements, JSON value parse, close |
+| [`src/index.ts`](src/index.ts) | Plugin entry: backend registration, `path`/`journalMode`/`importJsonRoot` config, unit materialization, JSON import |
+| [`src/schema.ts`](src/schema.ts) | Open sequence, dynamic `node:sqlite` load, physical layout version, metadata/backup tables, record table naming |
+| [`src/unit.ts`](src/unit.ts) | One opened unit: `single` and `per-record` prepared statements, JSON parsing, transactional backup, close |
 | — | No runtime invariant companion is published; schema-version and unit-version consistency are open-time checks that reject before a unit exists, and durability needs the backend round-trip tests in the shared KV conformance suite; this package exposes no continuously observable in-process relation. |
 
 </details>
@@ -124,9 +127,8 @@ None — the backend never touches live request prefixes.
 
 These limits define when this backend is a poor fit or needs special operational care. They are current package constraints, not a task backlog.
 
-- **Synchronous driver blocks the event loop** — each write is a synchronous `DatabaseSync` call; the block lasts a single statement, which is acceptable at domain-data scale.
+- **Synchronous driver blocks the event loop** — a point write executes one statement. Imports and backups block until their transactions finish.
 - **No busy-wait or retry policy** — a competing connection holding a write lock rejects the operation immediately instead of waiting; the domain layer's write chain serializes writes within one process, and cross-process coordination is out of scope.
-- **Only the current physical layout version opens** — any other stamped `user_version` is rejected rather than migrated (pre-release stance).
 - **Open sequence duplicated with the query provider** — `openDatabase` and `session-query-sqlite` both enforce SQLite file ownership, but each package owns a distinct application identity and schema; no shared medium helper couples them.
 
 <a id="dev-note"></a>

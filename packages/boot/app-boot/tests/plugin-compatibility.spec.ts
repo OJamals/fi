@@ -46,6 +46,32 @@ describe('dsh runtime version', () => {
 })
 
 describe('plugin compatibility', () => {
+  const dshRange = '>=0.2.0-0 <0.2.1-0 || >=0.2.1-0 <0.2.2-0 || >=0.2.2-0 <0.3.0-0'
+  const fi = getDshRuntimeVersion()
+
+  it('admits DSH peers against the merged release and fi peers against the product version', () => {
+    for (const range of [dshRange, '0.2.0-rc.2', '0.2.x', fi, '^1.0.0', '^0.3 || ^1.0.0']) {
+      expect(evaluatePluginCompatibility({ ...identity, peerDependencies: {
+        '@deepseek-ai/dsh-agent': range, '@deepseek-ai/dsh-llm': range, '@deepseek-ai/dsh-tools': 'workspace:*',
+      } }), range).toBeUndefined()
+    }
+  })
+
+  it.each(['^0.1.0', '>=0.2.0', '>=0.2.1', '>=0.3', '^0.3', '>=2', 'invalid'])(
+    'keeps an unsupported peer %s and keys exemptions to the fi release', (range) => {
+      const plugin = { ...identity, peerDependencies: { '@deepseek-ai/dsh-agent': dshRange, '@deepseek-ai/dsh-llm': range } }
+      expect(evaluatePluginCompatibility(plugin, { '@example/plugin@2.0.0': ['0.2.0-rc.2'] })).toEqual({
+        ...identity, runtimeVersion: fi, exempted: false, peers: { '@deepseek-ai/dsh-llm': range },
+      })
+      expect(evaluatePluginCompatibility(plugin, { '@example/plugin@2.0.0': [fi] })?.exempted).toBe(true)
+    },
+  )
+
+  it('requires one release to satisfy the whole peer set', () => {
+    const peers = { '@deepseek-ai/dsh-agent': dshRange, '@deepseek-ai/dsh-tools': fi }
+    expect(evaluatePluginCompatibility({ ...identity, peerDependencies: { ...peers, '@deepseek-ai/dsh': '*' } })?.peers).toEqual(peers)
+  })
+
   it('defaults to the installed runtime and needs no identity without mismatches', () => {
     expect(evaluatePluginCompatibility({})).toBeUndefined()
     expect(evaluatePluginCompatibility({ peerDependencies: { '@deepseek-ai/dsh': getDshRuntimeVersion() } })).toBeUndefined()

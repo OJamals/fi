@@ -108,8 +108,8 @@ function acceptedStamps(descriptor: KvUnitDescriptor): readonly number[] {
 
 /**
  * Bootstrap an empty per-record tree from a legacy whole-unit file
- * (`<root>/<name>.json`, the pre-per-record layout). Every declared-table
- * record is copied into a current-version document, while the legacy file is
+ * (`<root>/<name>.json`, the pre-per-record layout). Each path-safe record in a
+ * declared table is copied into a current-version document, while the legacy file is
  * retained unchanged. A missing, foreign (another unit's name), malformed,
  * or non-unit legacy file is left alone, and so is one whose stored unit
  * version is outside the accepted set — migrating records the owner never
@@ -129,25 +129,24 @@ async function bootstrapLegacyUnit(descriptor: KvUnitDescriptor, dir: string, st
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     return
   }
-  // The legacy document is runtime data: only `unit.name`, `unit.version`,
-  // and the tables map shape are checked here — the record values are
-  // migrated as-is and the domain layer's schemas judge them.
-  let document: { unit?: { name?: unknown; version?: unknown }; tables?: unknown }
+  // The domain validates individual record values after migration.
+  let document: { unit?: { name?: unknown; version?: unknown }; tables?: unknown } | null
   try {
-    document = JSON.parse(text) as { unit?: { name?: unknown; version?: unknown }; tables?: unknown }
+    document = JSON.parse(text) as typeof document
   } catch {
     return // Malformed legacy file: not ours to interpret or delete.
   }
-  if (document.unit?.name !== descriptor.name) return
+  if (document?.unit?.name !== descriptor.name) return
   const stamped = document.unit.version
   if (typeof stamped !== 'number' || !acceptedStamps(descriptor).includes(stamped)) return
   const tables = document.tables
-  if (typeof tables !== 'object' || tables === null) return
-  const recordsByTable = tables as Record<string, Record<string, unknown>>
+  if (typeof tables !== 'object' || tables === null || Array.isArray(tables)) return
+  const recordsByTable = tables as Record<string, unknown>
   for (const [table, records] of Object.entries(recordsByTable)) {
     const target = state.tables.get(table)
-    if (target === undefined) continue
-    for (const [key, value] of Object.entries(records)) {
+    if (target === undefined || typeof records !== 'object' || records === null || Array.isArray(records)) continue
+    for (const [key, value] of Object.entries(records as Record<string, unknown>)) {
+      if (!SAFE_KEY_RE.test(key)) continue
       const path = join(dir, table, `${key}.json`)
       await mkdir(dirname(path), { recursive: true, mode: 0o700 })
       await writeAtomic(path, serializeRecord(descriptor.version, value))
@@ -155,6 +154,9 @@ async function bootstrapLegacyUnit(descriptor: KvUnitDescriptor, dir: string, st
     }
   }
 }
+
+/** Maximum concurrent file reads while loading a `per-record` table directory. */
+const MAX_CONCURRENT_RECORD_READS = 32
 
 /**
  * Read one declared table's record documents into `records`.
@@ -164,15 +166,25 @@ async function bootstrapLegacyUnit(descriptor: KvUnitDescriptor, dir: string, st
 async function loadTableRecords(records: Map<string, unknown>, versions: readonly number[], dir: string): Promise<boolean> {
   const files = await readdir(dir, { withFileTypes: true })
   const hasDocuments = files.some(file => file.name.endsWith('.json'))
-  const loaded = await Promise.all(files.map(async (file) => {
-    if (!file.name.endsWith('.json')) return
+  const candidates: string[] = []
+  for (const file of files) {
+    if (!file.name.endsWith('.json')) continue
     const key = file.name.slice(0, -'.json'.length)
-    if (!SAFE_KEY_RE.test(key)) return
-    const record = await readRecord(join(dir, file.name), versions)
-    if (record !== undefined) return [key, record] as const
+    if (!SAFE_KEY_RE.test(key)) continue
+    candidates.push(key)
+  }
+  // Workers finish out of order. Keep results by position so the table lists records in directory order.
+  const loaded: unknown[] = []
+  let next = 0
+  const workers = Math.min(MAX_CONCURRENT_RECORD_READS, candidates.length)
+  await Promise.all(Array.from({ length: workers }, async () => {
+    while (next < candidates.length) {
+      const index = next++
+      loaded[index] = await readRecord(join(dir, `${candidates[index]}.json`), versions)
+    }
   }))
-  for (const record of loaded) {
-    if (record !== undefined) records.set(...record)
+  for (const [index, key] of candidates.entries()) {
+    if (loaded[index] !== undefined) records.set(key, loaded[index])
   }
   return hasDocuments
 }

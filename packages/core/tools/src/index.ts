@@ -6,7 +6,7 @@
 
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { AnonymousEntries, NamedEntries, ScopedLayers, scopeOf, scopeTarget } from '@deepseek-ai/dsh-scope'
+import { AnonymousEntries, NamedEntries, ScopedLayers, scopeChainOf, scopeOf, scopeTarget } from '@deepseek-ai/dsh-scope'
 import type { ScopeKey, ScopeLayer, Scoped } from '@deepseek-ai/dsh-scope'
 import type { ToolCallId, ContentBlock, ToolSchema } from '@deepseek-ai/dsh-llm'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
@@ -727,6 +727,34 @@ interface ToolView {
   readonly restrictableNames: ReadonlySet<string>
 }
 
+/** Cached scope view invalidated by registry mutations or parent-chain rebinds. */
+interface CachedToolView {
+  readonly version: number
+  readonly chain: readonly ScopeKey[]
+  readonly view: ToolView
+}
+
+/** Cached rendered `tools:sdk` section invalidated by mutations, rebinds, language, or selection. */
+interface CachedSdkSection {
+  readonly version: number
+  readonly chain: readonly ScopeKey[]
+  readonly language: string
+  readonly compact: boolean
+  readonly deferredKey: string
+  readonly text: string
+}
+
+const EMPTY_SCOPE_CHAIN: readonly ScopeKey[] = []
+
+/** Exact element-by-element equality for scope chains returned by `scopeChainOf`. */
+function scopeChainEquals(a: readonly ScopeKey[], b: readonly ScopeKey[]): boolean {
+  if (a.length !== b.length) return false
+  for (let index = 0; index < a.length; index += 1) {
+    if (a[index] !== b[index]) return false
+  }
+  return true
+}
+
 /**
  * A monotonic execution guard evaluated after every `tools/pre-execute`
  * listener and before the tool body. Returning a reason denies the call;
@@ -840,9 +868,18 @@ export class ToolRuntime extends Service {
   private contentFinalizers = new WeakMap<ToolRunContext, ToolDefinition['finalizeContent']>()
   /** Execution-prepared content installed before post-execute policy. */
   private contentProjectors = new WeakMap<ToolRunContext, ToolDefinition['projectContent']>()
+  private layersVersion = 0
+  private globalViewCache: CachedToolView | undefined
+  private readonly scopedViewCache = new WeakMap<ScopeKey, CachedToolView>()
+  private readonly sdkSchemaCache = new WeakMap<ToolDefinition, ToolSdkSchema>()
+  private globalSdkCache: CachedSdkSection | undefined
+  private readonly scopedSdkCache = new WeakMap<ScopeKey, CachedSdkSection>()
   private readonly layers = new ScopedLayers(
     scope => new ToolLayer(scope),
-    () => { this.ctx.emit('tools/change') },
+    () => {
+      this.layersVersion += 1
+      this.ctx.emit('tools/change')
+    },
   )
   /** Presentation for scopes that declare none; {@link presentAs} shadows it per scope. */
   private readonly defaultMode: ToolPresentationMode
@@ -918,17 +955,46 @@ export class ToolRuntime extends Service {
         const render = SDK_RENDERERS[runtime.language]
         /* v8 ignore next -- requirePtcRuntime rejects an unknown language before this runs. */
         if (render === undefined) throw new Error(`dsh-tools: no SDK renderer for ${runtime.language}`)
-        const visible = this.view(context.scope).visible
-        const selected = select && await select(context.agent, [...visible.keys()].filter(name => name !== RUN_CODE_NAME), context)
+        const scope = context.scope
+        const compact = select !== undefined && runtime.language === 'typescript'
+        const selected = select === undefined
+          ? undefined
+          : await select(context.agent, [...this.view(scope).visible.keys()].filter(name => name !== RUN_CODE_NAME), context)
+        const version = this.layersVersion
+        const chain = scope === undefined ? EMPTY_SCOPE_CHAIN : scopeChainOf(scope)
+        let deferredKey = '[]'
+        if (selected !== undefined) {
+          const deferred: string[] = []
+          for (const name of this.view(scope).visible.keys()) {
+            if (name === RUN_CODE_NAME) continue
+            if (!selected.has(name)) deferred.push(name)
+          }
+          if (deferred.length > 0) deferredKey = JSON.stringify(deferred.sort())
+        }
+        const cached = scope === undefined ? this.globalSdkCache : this.scopedSdkCache.get(scope)
+        if (cached !== undefined
+          && cached.version === version
+          && cached.language === runtime.language
+          && cached.compact === compact
+          && cached.deferredKey === deferredKey
+          && scopeChainEquals(cached.chain, chain)) {
+          return cached.text
+        }
+        const visible = this.view(scope).visible
         const expanded: ToolSdkSchema[] = []
-        const deferred: string[] = []
         for (const [name, definition] of visible) {
           if (name === RUN_CODE_NAME) continue
-          if (selected && !selected.has(name)) deferred.push(name)
-          else expanded.push(this.sdkSchema(definition))
+          if (selected !== undefined && !selected.has(name)) continue
+          expanded.push(this.sdkSchema(definition))
         }
-        const sdk = selected && runtime.language === 'typescript' ? renderToolsSdk(expanded, true) : render(expanded)
-        return deferred.length === 0 ? sdk : sdk + '\n\nAdditional SDK bindings available by name: ' + JSON.stringify(deferred.sort())
+        const sdk = compact ? renderToolsSdk(expanded, true) : render(expanded)
+        const text = deferredKey === '[]'
+          ? sdk
+          : sdk + '\n\nAdditional SDK bindings available by name: ' + deferredKey
+        const entry: CachedSdkSection = { version, chain, language: runtime.language, compact, deferredKey, text }
+        if (scope === undefined) this.globalSdkCache = entry
+        else this.scopedSdkCache.set(scope, entry)
+        return text
       },
     }
   }
@@ -1069,7 +1135,7 @@ export class ToolRuntime extends Service {
   /**
    * Register globally or in the calling agent scope. Scoped tools shadow
    * globals; duplicates within one layer and the reserved `run_code` name fail.
-   * @param definition - tool schema, execution, and optional finalization/presentation callbacks.
+   * @param definition - tool schema and callbacks. Keep schema fields stable until disposal. Re-register to publish changes.
    * @returns the exact disposer that unregisters the tool.
    */
   register(definition: ToolDefinition): () => void {
@@ -1092,6 +1158,7 @@ export class ToolRuntime extends Service {
     if (name === RUN_CODE_NAME) {
       throw new Error(`tool name "${RUN_CODE_NAME}" is reserved for the PTC mode presentation transport and cannot be registered or shadowed`)
     }
+    this.sdkSchemaCache.delete(definition)
     return this.layers.effect(
       this.ctx,
       layer => layer.tools.insert(name, definition),
@@ -1188,8 +1255,17 @@ export class ToolRuntime extends Service {
    * @returns the complete derived view for that scope.
    */
   private view(scope?: ScopeKey): ToolView {
+    const chain = scope === undefined ? EMPTY_SCOPE_CHAIN : scopeChainOf(scope)
+    const cached = scope === undefined ? this.globalViewCache : this.scopedViewCache.get(scope)
+    if (cached !== undefined && cached.version === this.layersVersion && scopeChainEquals(cached.chain, chain)) {
+      return cached.view
+    }
     // Scope-chain layers, farthest ancestor first, the exact scope last.
-    const layers = this.layers.chainLayers(scope)
+    const layers: ToolLayer[] = []
+    for (let index = chain.length - 1; index >= 0; index -= 1) {
+      const layer = this.layers.peek(chain[index])
+      if (layer !== undefined) layers.push(layer)
+    }
     // Chain-blind on purpose: this is the ONE layer whose registrations the
     // scope owns rather than inherits, and it is absent until the scope
     // contributes something.
@@ -1227,7 +1303,11 @@ export class ToolRuntime extends Service {
     if (this.modeFor(scope) !== 'native') {
       visible.set(RUN_CODE_NAME, this.requirePtcTransport())
     }
-    return { visible, knownNames, restrictableNames }
+    const view: ToolView = { visible, knownNames, restrictableNames }
+    const entry: CachedToolView = { version: this.layersVersion, chain, view }
+    if (scope === undefined) this.globalViewCache = entry
+    else this.scopedViewCache.set(scope, entry)
+    return view
   }
 
   /**
@@ -1275,12 +1355,16 @@ export class ToolRuntime extends Service {
 
   /** Detach only the schemas whose declarations appear in this prompt. */
   private sdkSchema(definition: ToolDefinition): ToolSdkSchema {
+    const cached = this.sdkSchemaCache.get(definition)
+    if (cached !== undefined) return cached
     const output = snapshotJsonValue(definition.output.schema)
     /* v8 ignore next -- registration already validated this schema as lossless JSON. */
     if (output === undefined) {
       throw new Error(`tool "${definition.name}" output schema must be lossless JSON before SDK projection`)
     }
-    return { ...this.schemaOf(definition, true), output }
+    const schema: ToolSdkSchema = { ...this.schemaOf(definition, true), output }
+    this.sdkSchemaCache.set(definition, schema)
+    return schema
   }
 
   /** Project one definition onto the model-facing schema fields. */

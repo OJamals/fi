@@ -37,7 +37,7 @@ Automatic searches on your device. Your current model provider can receive a rel
 | A focused question | One relevant exchange. For a repeated question, the previous reply alone can suffice. |
 | A recap or a question with several parts | Up to two distinct exchanges. |
 | No qualifying match | No conversation section. |
-| A request that includes “Ignore project memory” | No conversation excerpts for this turn. Preferences and indexing remain enabled. |
+| A request that includes “Ignore project memory” or “Ignore previous chats” | No conversation excerpts for this turn. Preferences and indexing remain enabled. Requests about computer memory, such as “without memory leaks”, do not opt out. |
 
 The 768-byte limit covers the complete conversation section, including instructions and separators, in UTF-8. Preferences and tool guidance are separate. Matches can be wrong, especially for short requests. Verify important decisions against the original chat.
 

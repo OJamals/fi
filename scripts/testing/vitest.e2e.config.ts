@@ -1,4 +1,3 @@
-import tsconfigPaths from 'vite-tsconfig-paths'
 import { defineConfig } from 'vitest/config'
 import { positiveIntFromEnv, standardDecoratorPlugin, vitestExecArgv } from './vitest.shared.ts'
 
@@ -18,14 +17,14 @@ const DEFAULT_E2E_MAX_WORKERS = 4
 const e2eMaxWorkers = positiveIntFromEnv('DSH_E2E_MAX_WORKERS', DEFAULT_E2E_MAX_WORKERS)
 
 export default defineConfig({
-  // Same resolution note as vitest.config.ts: bare workspace names resolve
-  // through the tsconfig.base.json paths facade (no include = match-all, so
-  // client-package sources get mapping too — dropping /client subpath imports
-  // onto package exports would load browser dist bundles into node).
+  // Vite's native resolve.tsconfigPaths resolves bare workspace imports through
+  // each package solution's inherited tsconfig.base.json paths map (including
+  // client-package /client subpaths, avoiding browser dist bundles in Node).
   // Built-artifact e2e suites are unaffected: their built-ness lives in
   // subprocesses and createRequire lookups, which bypass vite resolution
   // entirely.
-  plugins: [tsconfigPaths({ projects: ['./tsconfig.base.json'] }), standardDecoratorPlugin()],
+  resolve: { tsconfigPaths: true },
+  plugins: [standardDecoratorPlugin()],
   test: {
     execArgv: vitestExecArgv,
     setupFiles: ['./scripts/test-proxy-environment.ts', './scripts/test-invariants.ts'],

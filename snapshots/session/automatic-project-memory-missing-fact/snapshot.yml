@@ -1,0 +1,8 @@
+version: 1
+scenario: automatic-project-memory-missing-fact
+profile: headless
+composition: automatic-project-memory
+recording: authored
+header:
+  class: automatic-project-memory-missing-fact
+  pin: true

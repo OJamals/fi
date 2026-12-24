@@ -16,6 +16,7 @@ This table connects model-visible tool names to the plugin package and service s
 | Tool package | Model-visible names | Requires | Writes / affects | Shipped aliases | Deployment note |
 | --- | --- | --- | --- | --- | --- |
 | `@fi/tool-image-generation` | `image_gen` | `ctx.tools`, `ctx.attachments`, `ctx.fs`, `ctx.credentials` | `tool/call`, `fs/observed for reference images`, `tool/result with durable ImageBlock` | - | The optional FI authorization bundle configures these targets. Provider selection is explicit; no fallback occurs. Schema collection makes no provider request. |
+| `@deepseek-ai/dsh-plugin-compat` | `mcp_server_manager` | `ctx.tools`, `ctx.pluginCompat`, `ctx.approval` | `tool/call`, `tool/result`, `approval/asked`, `approval/decided` | - | - |
 | `@deepseek-ai/dsh-plugin-manager` | `plugin_manager` | `ctx.tools`, `ctx.pluginManager`, `ctx.sandboxPolicy` | `tool/call`, `tool/result`, `user/message` | - | - |
 | `@deepseek-ai/dsh-mcp-resources` | `list_mcp_resource_templates`, `list_mcp_resources`, `read_mcp_resource` | `ctx.tools`, `ctx.mcpResources` | `tool/call`, `tool/result` | - | - |
 | `@deepseek-ai/dsh-experimental-browser-use-stagehand-native` | `stagehand_act`, `stagehand_extract`, `stagehand_navigate`, `stagehand_observe`, `stagehand_screenshot`, `stagehand_tabs` | `ctx.browserUse`, `ctx.agents`, `ctx.tools`, `ctx.systemPrompt` | `tool/call`, `tool/result` | - | - |
@@ -118,6 +119,66 @@ Generate raster images from a prompt, or edit ordered PNG/JPEG/WebP workspace im
 Source: [`packages/fi/tool-image-generation/src/tool.ts`](../packages/fi/tool-image-generation/src/tool.ts)
 
 The optional FI authorization bundle configures these targets. Provider selection is explicit; no fallback occurs. Schema collection makes no provider request.
+
+<a id="deepseek-aidsh-plugin-compat"></a>
+
+## `@deepseek-ai/dsh-plugin-compat`
+
+### `mcp_server_manager`
+
+List, add, enable, disable, or remove standalone MCP servers. List first for the revision required by every change. Adding saves a disabled server. Each change requires user approval and applies when a session is opened. Enabling can start a local executable or connect to a remote service for other sessions. Use Settings → MCP servers for credentials, OAuth, and connection tests. Keep secrets out of tool arguments.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "action": {
+      "type": "string",
+      "description": "Management operation.",
+      "enum": [
+        "list",
+        "add_http",
+        "add_stdio",
+        "enable",
+        "disable",
+        "remove"
+      ]
+    },
+    "revision": {
+      "type": "number",
+      "description": "Registry revision from the latest list or change response."
+    },
+    "serverName": {
+      "type": "string",
+      "description": "Server name for changes. Use 1–32 letters, digits, hyphens or underscores."
+    },
+    "url": {
+      "type": "string",
+      "description": "For add_http, the Streamable HTTP endpoint without credentials, query or fragment."
+    },
+    "command": {
+      "type": "string",
+      "description": "For add_stdio, the executable to launch."
+    },
+    "args": {
+      "type": "array",
+      "description": "For add_stdio, arguments passed directly to the executable.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "cwd": {
+      "type": "string",
+      "description": "For add_stdio, optional absolute working directory."
+    }
+  },
+  "required": [
+    "action"
+  ]
+}
+```
+
+Source: [`packages/extensions/plugin-compat/src/tools.ts`](../packages/extensions/plugin-compat/src/tools.ts)
 
 <a id="deepseek-aidsh-plugin-manager"></a>
 

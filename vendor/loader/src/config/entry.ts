@@ -206,13 +206,18 @@ export class Entry {
 
   /** Import and start the configured plugin if it is not already running. */
   async init() {
-    try {
-      await (this._initTask ??= this._init())
-    } finally {
-      this._initTask = undefined
+    let task = this._initTask
+    if (!task) {
+      this.loader._pendingInitCount++
+      task = this._init().finally(() => {
+        this._initTask = undefined
+        this.loader._pendingInitCount--
+      })
+      this._initTask = task
     }
+    await task
     const notify = () => {
-      if (this.loader.getTasks().length) return
+      if (this.loader._pendingInitCount > 0 || this.loader.getTasks().length) return
       this.ctx.reflect.notify(['loader'])
     }
     this.fiber?.await().then(notify, notify)
@@ -225,8 +230,6 @@ export class Entry {
     } catch (error) {
       this.ctx.logger.error(error)
       return
-    } finally {
-      this._initTask = undefined
     }
     const plugin = this.loader.unwrapExports(exports)
     this._patchContext([])

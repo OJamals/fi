@@ -7,7 +7,7 @@ kind: "package-reference"
 
 ## Summary
 
-Use this package to add ranked SQLite FTS5 search across session history, either across sessions or within one session, with cursor pagination. It indexes live and persisted history in a separate derived database, so searches reflect current state without modifying the session-persistence store. Exact reads, filters, and traces remain available through the same query API. Search is opt-in in shipped compositions; configure `openAt` to open the index at startup, on first search, or never. Results match tokens and phrases rather than arbitrary substrings, and each index path has a single process owner.
+Search for terms and phrases across chats or within one session, and page through ranked results. The first search in the base and Web bundles indexes persisted conversations in `cache/session-search.db` under fi’s home directory. Later launches reuse unchanged entries, and live sessions take precedence over stored copies. Only one process can own the index at a time. Set `openAt` to `never` to disable full-text search while keeping exact reads, filters and traces available.
 
 ## Table of Contents
 
@@ -22,6 +22,8 @@ Use this package to add ranked SQLite FTS5 search across session history, either
 
 <a id="use-this-package"></a>
 ## Use this package
+
+The file contains searchable conversation text. Use `path: ':memory:'` for a temporary index. The [search upgrade guide](../../../docs/upgrade-guide/v1.0.6/session-search/guide.md) explains how to clear an existing cache.
 
 Search reconciliation excludes live and persisted ids rejected by `session-query/exclude`. The next query removes their previously indexed results before ranking matches.
 
@@ -43,8 +45,10 @@ Choose it when you want full-text recall over prior sessions with ranking and pa
 | Field | Default | Meaning |
 |---|---|---|
 | `path` | required | Dedicated derived-index SQLite path, or `:memory:`; missing paths are created owner-only on POSIX |
+| `onBusy` | `error` | The base and Web bundles set `memory` to claim an exclusive SQLite lock and use a temporary index if another process holds it. |
 | `openAt` | `startup` | `startup` opens at activation; `first-search` defers the SQLite module until the first search; `never` disables full-text search while inherited reads stay available |
 | `journalMode` | `wal` | `wal`, `delete`, `truncate`, or `persist` |
+| `queryMode` | `bm25` | `bm25` for multi-term token matching with BM25 ranking and phrase boost, or `phrase` for exact literal phrase matching |
 | `defaultLimit` | `20` | Page size when a request omits `limit` |
 | `maxLimit` | `100` | Largest accepted request page size |
 | `snippetChars` | `240` | Maximum snippet length in Unicode code points |
@@ -56,9 +60,9 @@ The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-a
 
 ### Search behavior
 
-`searchSessions` searches the whole corpus and groups results by each session's strongest matching event; `searchEvents` searches one logical session. Queries are literal phrases: they are trimmed and whitespace-normalized, and FTS5 syntax such as quotes, `OR`, `NEAR`, and `*` is treated as data, never as executable query syntax. Metadata filters (session id, cwd, created-at, parent, availability, event seq/time/type/surface) narrow results before ranking. All `current`, `shadowed`, and `log-only` events are searchable by default; pass a surface filter to narrow.
+`searchSessions` searches the whole corpus and groups results by each session's strongest matching event; `searchEvents` searches one logical session. Queries are trimmed and whitespace-normalized, and FTS5 syntax such as quotes, `OR`, `NEAR`, and `*` is always quoted as inert data rather than executable query syntax. The default `queryMode` (`bm25`) requires every quoted query token to match (in any order) and ranks hits by BM25 term-frequency saturation, normalized document length, and an exact-phrase boost. Length normalization uses the target chat for event searches and all visible chats for cross-session searches. Phrase mode skips the length average. Set `queryMode` to `phrase` (in plugin config or per request) to require an exact literal phrase match ranked by highlighted-match span count and shorter document length. Metadata filters (session id, cwd, created-at, parent, availability, event seq/time/type/surface) narrow results before ranking. All `current`, `shadowed`, and `log-only` events are searchable by default; pass a surface filter to narrow.
 
-Ranking is deterministic: more actual FTS5 highlighted-match spans first, then shorter documents, with event time, session id, and seq breaking ties. Results carry plain-text snippets bounded by `snippetChars` Unicode code points, with no provider-specific numeric score. Pages continue through an opaque `SessionSearchCursor` bound to the exact normalized request; a cursor becomes stale when its relevant corpus changes (`SESSION_QUERY_STALE_CURSOR`), and a within-session cursor survives changes to unrelated sessions while a cross-session cursor does not.
+Ranking is deterministic: `bm25` orders by `bm25_score` descending before match-span count descending and document length ascending; `phrase` orders by match-span count descending and document length ascending; event time, session id, and seq break remaining ties in both modes. Results carry plain-text snippets bounded by `snippetChars` Unicode code points, with no provider-specific numeric score. Pages continue through an opaque `SessionSearchCursor` bound to the exact normalized request (including `queryMode`); a cursor becomes stale when its relevant corpus changes (`SESSION_QUERY_STALE_CURSOR`), and a within-session cursor survives changes to unrelated sessions while a cross-session cursor does not.
 
 The `unicode61` tokenizer matches tokens and phrases, not arbitrary substrings: `AI` does not match the token `BRAID`. Use `ctx.sessionQuery.filterEvents()` with a `text` clause when a literal whitespace-flexible substring scan is required.
 
@@ -87,7 +91,7 @@ The backend is built on one separation and three commitments:
 - **Derived index, never the source store.** The FTS rows live in a dedicated disposable database; the session-persistence database is never opened here.
 - **Live-preferred observation.** One serialized state machine compares persistence snapshot revisions, reads only new or changed logs through short-lived read handles, and reconciles in one transaction, so a search reflects the newest stable state.
 - **Generation-bound cursors.** Every corpus change bumps a generation; cursors carry the generation they were created under and fail stale rather than returning a shifted page.
-- **Literal phrases as data.** Caller query text is quoted into one FTS5 phrase so query syntax stays inert, and reserved highlight markers are stripped from documents before indexing.
+- **Query syntax as data.** Caller tokens (in `bm25` mode) or the complete query (in `phrase` mode) are quoted into FTS5 data terms so query syntax stays inert, and reserved highlight markers are stripped from documents before indexing.
 
 The design history lives in the [SQLite FTS5 session search note](../../../.agents/notes/archived/feature/2026-07-10-sqlite-session-query-provider.md) and the [unified service decision](../../../.agents/notes/archived/architecture/2026-07-23-unified-session-query-service.md).
 
@@ -144,7 +148,7 @@ These limits define when this package is a poor fit or needs special operational
 - **No caller authorization** — this is a trusted context-wide service; a model tool or UI must enforce its own access policy.
 - **Synchronous query execution** — `DatabaseSync` blocks the JavaScript thread during MATCH execution and cannot interrupt a statement already running.
 - **Token recall, not arbitrary substrings** — the `unicode61` tokenizer does not match substrings inside a larger token; use `filterEvents()` for literal scans.
-- **Single-owner derived index** — one service in one process must own each index path; external writers and multi-process sharing are unsupported.
+- **Single-owner derived index** — one service in one process must own each index path; a second instance with `onBusy: memory` uses its own in-memory database until it closes. Unrecognized files and other open errors still fail.
 
 <a id="dev-note"></a>
 ### Dev Note

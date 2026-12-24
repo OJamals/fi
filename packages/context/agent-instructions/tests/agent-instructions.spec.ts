@@ -4800,6 +4800,118 @@ describe('workspace context inbox synchronization', () => {
     }
   })
 
+  it('reuses the project root within a turn and checks markers again on the next turn', async () => {
+    const root = join(await tempRepo(), 'repo')
+    const cwd = join(root, 'pkg')
+    const home = join(await tempRepo(), 'home')
+    const ctx = new Context()
+    try {
+      await ctx.plugin(RecordingFileSystem)
+      const fs = ctx.fs as RecordingFileSystem
+      fs.entries.set(join(root, '.git'), { type: 'directory' })
+      fs.entries.set(join(root, 'AGENTS.md'), { type: 'file', content: 'root rule' })
+      fs.throwOnStat.add(join(cwd, '.git'))
+      let gitStats = 0
+      const originalStat = fs.stat.bind(fs)
+      fs.stat = async (target, signal) => {
+        if (target.displayPath.endsWith('/.git')) gitStats += 1
+        return originalStat(target, signal)
+      }
+      await mountAgentInstructionsPlugin(ctx, { dshHome: home, maxBytes: 65536 })
+      const agent = await stubAgent(cwd)
+
+      // First call throws and must not cache the failure.
+      await expect(agentEvents(ctx, agent).waterfall(
+        'agent/pre-step', { messages: [], turn: 1, step: 1, signal: testToolSignal },
+        async () => ({ kind: 'enter' as const, messages: [] }),
+      )).rejects.toThrow(`stat failed: ${join(cwd, '.git')}`)
+
+      // Clearing the failure allows the next call to resolve and cache the root.
+      fs.throwOnStat.delete(join(cwd, '.git'))
+      const firstOk = await agentEvents(ctx, agent).waterfall(
+        'agent/pre-step', { messages: [], turn: 1, step: 1, signal: testToolSignal },
+        async () => ({ kind: 'enter' as const, messages: [] }),
+      )
+      if (firstOk.kind !== 'enter') throw new Error('expected enter')
+      for (const message of firstOk.messages) {
+        agent.session.append('user/message', message, { surfaceOp: 'append' })
+      }
+      const statsAfterCache = gitStats
+
+      await agentEvents(ctx, agent).waterfall(
+        'agent/pre-step', { messages: [], turn: 1, step: 2, signal: testToolSignal },
+        async () => ({ kind: 'enter' as const, messages: [] }),
+      )
+      expect(gitStats).toBe(statsAfterCache)
+      fs.throwOnStat.add(join(cwd, '.git'))
+      await expect(agentEvents(ctx, agent).waterfall(
+        'agent/pre-step', { messages: [], turn: 2, step: 1, signal: testToolSignal },
+        async () => ({ kind: 'enter' as const, messages: [] }),
+      )).rejects.toThrow(`stat failed: ${join(cwd, '.git')}`)
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(dirname(root), { recursive: true, force: true })
+      await rm(dirname(home), { recursive: true, force: true })
+    }
+  })
+
+  it('probes independent scopes in parallel while keeping deterministic change order', async () => {
+    const root = join(await tempRepo(), 'repo')
+    const home = join(await tempRepo(), 'home')
+    const ctx = new Context()
+    try {
+      await ctx.plugin(RecordingFileSystem)
+      const fs = ctx.fs as RecordingFileSystem
+      fs.entries.set(join(root, '.git'), { type: 'directory' })
+      fs.entries.set(join(root, 'a/AGENTS.md'), { type: 'file', content: 'rule a' })
+      fs.entries.set(join(root, 'b/AGENTS.md'), { type: 'file', content: 'rule b' })
+      const inFlight = new Set<string>()
+      let maxInFlight = 0
+      const releaseWaiters: Array<() => void> = []
+      const targetA = join(root, 'a/AGENTS.md')
+      const targetB = join(root, 'b/AGENTS.md')
+      const originalStat = fs.stat.bind(fs)
+      fs.stat = async (target, signal) => {
+        if (target.displayPath === targetA || target.displayPath === targetB) {
+          inFlight.add(target.displayPath)
+          maxInFlight = Math.max(maxInFlight, inFlight.size)
+          if (inFlight.size < 2) {
+            await new Promise<void>((resolve) => {
+              releaseWaiters.push(resolve)
+            })
+          } else {
+            for (const release of releaseWaiters.splice(0)) release()
+          }
+          inFlight.delete(target.displayPath)
+        }
+        return originalStat(target, signal)
+      }
+      const agent = await stubAgent(root)
+      const resolved = resolveConfig({
+        dshHome: home,
+        maxBytes: 65536,
+        instructionFileCandidates: ['AGENTS.md'],
+        localInstructionFileCandidates: [],
+      })
+      const result = await reconcileInstructionContext(agent, resolved, new WeakMap(), fs, {
+        authorityMessages: [],
+        scopeMessages: [],
+        touchedPaths: [targetA, targetB],
+        includeBaselineScopes: false,
+        projectRoot: root,
+        signal: testToolSignal,
+      })
+      expect(maxInFlight).toBe(2)
+      expect(result?.context.source.kind === 'agent-instructions'
+        ? result.context.source.changes.map(c => c.path)
+        : []).toEqual(['a/AGENTS.md', 'b/AGENTS.md'])
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(dirname(root), { recursive: true, force: true })
+      await rm(dirname(home), { recursive: true, force: true })
+    }
+  })
+
 })
 
 describe('workspace context plugin export shape', () => {

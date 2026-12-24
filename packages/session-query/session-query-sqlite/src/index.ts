@@ -6,7 +6,7 @@
 
 import { createHash, randomUUID } from 'node:crypto'
 import { SESSION_FORMAT_VERSION, SessionSeq } from '@deepseek-ai/dsh-session'
-import type { DatabaseSync } from 'node:sqlite'
+import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import { Context, Service, type Fiber } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Session, SessionEvent, SessionHeader, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
@@ -35,6 +35,7 @@ import type {
   SessionSearchHit,
   SessionSearchCursor as SessionSearchCursorValue,
   SessionSearchPage,
+  SessionSearchQueryMode,
   SessionSearchRequest,
 } from '@deepseek-ai/dsh-session-query'
 import {
@@ -49,11 +50,11 @@ import {
   assertFts5OuterPredicateCount,
   assertPortableBindingCount,
   buildEventWhere,
+  buildFtsMatchExpression,
   buildSessionWhere,
   makeSnippet,
   normalizeEventRequest,
   normalizeSessionRequest,
-  quoteFtsData,
   requestFingerprint,
   sanitizeFtsText,
   SQLITE_MAX_PAGE_LIMIT,
@@ -104,8 +105,12 @@ export interface Config extends SessionQueryConfig {
    * never imported or opened. Defaults to `startup`.
    */
   openAt?: OpenAt
+  /** Use a private in-memory index when another process owns the file. Defaults to an error. */
+  onBusy?: 'error' | 'memory'
   /** SQLite journal mode. Defaults to `wal`. */
   journalMode?: JournalMode
+  /** Full-text matching and ranking mode. Defaults to `bm25`. */
+  queryMode?: SessionSearchQueryMode
   /** Page size when a request omits `limit`. At most `Number.MAX_SAFE_INTEGER - 1`; defaults to 20. */
   defaultLimit?: number
   /** Largest accepted page size. At most `Number.MAX_SAFE_INTEGER - 1`; defaults to 100. */
@@ -121,7 +126,9 @@ export interface Config extends SessionQueryConfig {
 interface ResolvedConfig {
   path: string
   openAt: OpenAt
+  onBusy: 'error' | 'memory'
   journalMode: JournalMode
+  queryMode: SessionSearchQueryMode
   defaultLimit: number
   maxLimit: number
   snippetChars: number
@@ -206,7 +213,9 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
   static Config: z<Config> = z.object({
     path: z.string().required(),
     openAt: z.union(['startup', 'first-search', 'never'] as const).default('startup'),
+    onBusy: z.union(['error', 'memory'] as const).default('error'),
     journalMode: z.union(['wal', 'delete', 'truncate', 'persist'] as const).default('wal'),
+    queryMode: z.union(['bm25', 'phrase'] as const).default('bm25'),
     defaultLimit: z.number().step(1).min(1).max(SQLITE_MAX_PAGE_LIMIT).default(SESSION_QUERY_SQLITE_DEFAULT_LIMIT),
     maxLimit: z.number().step(1).min(1).max(SQLITE_MAX_PAGE_LIMIT).default(SESSION_QUERY_SQLITE_MAX_LIMIT),
     snippetChars: z.number().step(1).min(1).default(SESSION_QUERY_SQLITE_SNIPPET_CHARS),
@@ -270,12 +279,8 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     exec?: SessionSearchExecContext,
   ): Promise<SessionSearchPage<SessionSearchHit>> {
     this._assertSearchEnabled()
-    const normalized = normalizeSessionRequest(request, this.config)
-    const signal = exec?.signal
-    return this._serialized(signal, async () => {
-      await this._ensureReady(signal)
-      const persistenceBinding = await this._reconcile(signal)
-      assertNotAborted(signal)
+    const normalized = normalizeSessionRequest(request, this._queryLimits())
+    return this._runReconciled(exec?.signal, (persistenceBinding) => {
       const generation = String(this._globalGeneration)
       const fingerprint = requestFingerprint(normalized)
       const offset = normalized.cursor === undefined
@@ -298,12 +303,8 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     exec?: SessionSearchExecContext,
   ): Promise<SessionEventSearchPage> {
     this._assertSearchEnabled()
-    const normalized = normalizeEventRequest(request, this.config)
-    const signal = exec?.signal
-    return this._serialized(signal, async () => {
-      await this._ensureReady(signal)
-      const persistenceBinding = await this._reconcile(signal)
-      assertNotAborted(signal)
+    const normalized = normalizeEventRequest(request, this._queryLimits())
+    return this._runReconciled(exec?.signal, (persistenceBinding) => {
       const target = this._targetObservation(normalized.sessionId, persistenceBinding)
       const fingerprint = requestFingerprint(normalized)
       const offset = normalized.cursor === undefined
@@ -321,6 +322,26 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
           offset: cursorOffset,
         }), offset),
       }
+    })
+  }
+
+  private _queryLimits() {
+    return {
+      defaultLimit: this.config.defaultLimit,
+      maxLimit: this.config.maxLimit,
+      defaultQueryMode: this.config.queryMode,
+    }
+  }
+
+  private _runReconciled<T>(
+    signal: AbortSignal | undefined,
+    run: (persistenceBinding: PersistenceBinding) => T,
+  ): Promise<T> {
+    return this._serialized(signal, async () => {
+      await this._ensureReady(signal)
+      const persistenceBinding = await this._reconcile(signal)
+      assertNotAborted(signal)
+      return run(persistenceBinding)
     })
   }
 
@@ -358,7 +379,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
   }
 
   private async _open(): Promise<void> {
-    this._db = await openSearchDatabase(this.config.path, this.config.journalMode)
+    this._db = await openSearchDatabase(this.config.path, this.config.journalMode, this.config.onBusy)
     const state = this._db.prepare(
       'SELECT global_generation FROM search_state WHERE singleton = 1',
     ).get() as { global_generation: number }
@@ -651,20 +672,26 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     offset: number,
     persistenceBinding: PersistenceBinding,
   ): SearchRow[] {
-    const selected = selectedDocumentsSql()
+    const selected = selectedDocuments(request, persistenceBinding.service !== undefined)
     const sessionWhere = buildSessionWhere(request.sessionFilters)
     const eventWhere = buildEventWhere(request.eventFilters)
     assertFts5OuterPredicateCount(sessionWhere.predicateCount + eventWhere.predicateCount)
     const where = [sessionWhere.sql, eventWhere.sql].filter(Boolean).join(' AND ')
     const bindings = [
-      ...selectedDocumentsParams(request.query, persistenceBinding.service !== undefined),
+      ...selected.params,
       ...sessionWhere.params,
       ...eventWhere.params,
       request.limit + 1,
       offset,
     ]
+    const partitionOrder = request.queryMode === 'bm25'
+      ? 'bm25_score DESC, match_count DESC, document_length ASC, time DESC, seq DESC'
+      : 'match_count DESC, document_length ASC, time DESC, seq DESC'
+    const outerOrder = request.queryMode === 'bm25'
+      ? 'bm25_score DESC, match_count DESC, document_length ASC, time DESC, session_id ASC, seq DESC'
+      : 'match_count DESC, document_length ASC, time DESC, session_id ASC, seq DESC'
     assertPortableBindingCount(bindings.length)
-    return this._requireDb().prepare(`
+    return toSearchRows(this._requireDb().prepare(`
       ${selected.sql},
       filtered AS (
         SELECT * FROM matched ${where.length === 0 ? '' : `WHERE ${where}`}
@@ -672,15 +699,15 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
       ranked AS (
         SELECT *, ROW_NUMBER() OVER (
           PARTITION BY session_id
-          ORDER BY match_count DESC, document_length ASC, time DESC, seq DESC
+          ORDER BY ${partitionOrder}
         ) AS event_rank
         FROM filtered
       )
       SELECT * FROM ranked
       WHERE event_rank = 1
-      ORDER BY match_count DESC, document_length ASC, time DESC, session_id ASC, seq DESC
+      ORDER BY ${outerOrder}
       LIMIT ? OFFSET ?
-    `).all(...bindings) as unknown as SearchRow[]
+    `).all(...bindings))
   }
 
   private _queryEvents(
@@ -688,25 +715,28 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     offset: number,
     persistenceBinding: PersistenceBinding,
   ): SearchRow[] {
-    const selected = selectedDocumentsSql()
+    const selected = selectedDocuments(request, persistenceBinding.service !== undefined)
     const eventWhere = buildEventWhere(request.filters)
     assertFts5OuterPredicateCount(1 + eventWhere.predicateCount)
     const where = ['session_id = ?', eventWhere.sql].filter(Boolean).join(' AND ')
     const bindings = [
-      ...selectedDocumentsParams(request.query, persistenceBinding.service !== undefined),
+      ...selected.params,
       request.sessionId,
       ...eventWhere.params,
       request.limit + 1,
       offset,
     ]
+    const orderBy = request.queryMode === 'bm25'
+      ? 'bm25_score DESC, match_count DESC, document_length ASC, time DESC, seq DESC'
+      : 'match_count DESC, document_length ASC, time DESC, seq DESC'
     assertPortableBindingCount(bindings.length)
-    return this._requireDb().prepare(`
+    return toSearchRows(this._requireDb().prepare(`
       ${selected.sql}
       SELECT * FROM matched
       WHERE ${where}
-      ORDER BY match_count DESC, document_length ASC, time DESC, seq DESC
+      ORDER BY ${orderBy}
       LIMIT ? OFFSET ?
-    `).all(...bindings) as unknown as SearchRow[]
+    `).all(...bindings))
   }
 
   private _targetObservation(
@@ -796,9 +826,58 @@ function headerBindings(
   ]
 }
 
-function selectedDocumentsSql(): { sql: string } {
+/** Within-session pages depend only on the target generation, including the length used for scoring. */
+function selectedDocuments(
+  request: NormalizedSessionRequest | NormalizedEventRequest,
+  persistenceVisible: boolean,
+): { sql: string; params: Array<string | number> } {
+  const { query, queryMode } = request
+  const target = 'sessionId' in request
+  const visible = persistenceVisible ? 1 : 0
+  const bm25 = queryMode === 'bm25'
+  const expression = buildFtsMatchExpression(query, queryMode)
+  const match = [FTS_HIGHLIGHT_START, FTS_HIGHLIGHT_END, ...bm25 ? [query] : [], expression]
+  const params = [
+    ...bm25 ? target ? [visible, request.sessionId, request.sessionId] : [visible] : [],
+    ...match,
+    visible,
+    visible,
+    ...match,
+    FTS_HIGHLIGHT_START,
+    Buffer.byteLength(FTS_HIGHLIGHT_START, 'utf8'),
+  ]
+  const stats = bm25 ? `corpus_stats AS (
+      SELECT COALESCE(AVG(doc_len), 1.0) AS avg_doc_length
+      FROM (
+        SELECT CAST(pd.codepoint_length AS REAL) AS doc_len
+        FROM persisted_docs AS pd
+        WHERE ? = 1 ${target ? 'AND pd.session_id = ?' : ''}
+          AND NOT EXISTS (SELECT 1 FROM temp.live_sessions AS ls WHERE ls.id = pd.session_id)
+        UNION ALL
+        SELECT CAST(ld.codepoint_length AS REAL) AS doc_len
+        FROM temp.live_docs AS ld
+        ${target ? 'WHERE ld.session_id = ?' : ''}
+      )
+    ), ` : ''
+  const scoring = bm25 ? `, matched AS (
+      SELECT
+        counted.*,
+        (
+          (
+            (CAST(counted.match_count AS REAL) * 2.2)
+            / (
+              CAST(counted.match_count AS REAL)
+              + 1.2 * (0.25 + 0.75 * (CAST(counted.document_length AS REAL) / cs.avg_doc_length))
+            )
+          )
+          + (CASE WHEN counted.phrase_match > 0 THEN 0.5 ELSE 0.0 END)
+        ) AS bm25_score
+      FROM counted
+      CROSS JOIN corpus_stats AS cs
+    )` : ', matched AS (SELECT * FROM counted)'
   return {
-    sql: `WITH candidates AS (
+    params,
+    sql: `WITH ${stats}candidates AS (
       SELECT
         pd.session_id AS session_id,
         ps.version AS version,
@@ -815,7 +894,8 @@ function selectedDocumentsSql(): { sql: string } {
         CAST(pd.time AS INTEGER) AS time,
         pd.surface AS surface,
         highlight(persisted_docs, 0, ?, ?) AS marked_text,
-        CAST(pd.codepoint_length AS INTEGER) AS document_length
+        CAST(pd.codepoint_length AS INTEGER) AS document_length,
+        ${bm25 ? 'instr(lower(pd.text), lower(?))' : '0'} AS phrase_match
       FROM persisted_docs AS pd
       JOIN persisted_sessions AS ps ON ps.id = pd.session_id
       WHERE persisted_docs MATCH ?
@@ -838,36 +918,20 @@ function selectedDocumentsSql(): { sql: string } {
         CAST(ld.time AS INTEGER) AS time,
         ld.surface AS surface,
         highlight(live_docs, 0, ?, ?) AS marked_text,
-        CAST(ld.codepoint_length AS INTEGER) AS document_length
+        CAST(ld.codepoint_length AS INTEGER) AS document_length,
+        ${bm25 ? 'instr(lower(ld.text), lower(?))' : '0'} AS phrase_match
       FROM temp.live_docs AS ld
       JOIN temp.live_sessions AS ls ON ls.id = ld.session_id
       WHERE live_docs MATCH ?
-    ), matched AS (
+    ), counted AS (
       SELECT *,
         (
           length(CAST(marked_text AS BLOB))
           - length(CAST(replace(marked_text, ?, '') AS BLOB))
         ) / ? AS match_count
       FROM candidates
-    )`,
+    )${scoring}`,
   }
-}
-
-function selectedDocumentsParams(query: string, persistenceVisible: boolean): Array<string | number> {
-  const expression = quoteFtsData(query)
-  const visible = persistenceVisible ? 1 : 0
-  return [
-    FTS_HIGHLIGHT_START,
-    FTS_HIGHLIGHT_END,
-    expression,
-    visible,
-    visible,
-    FTS_HIGHLIGHT_START,
-    FTS_HIGHLIGHT_END,
-    expression,
-    FTS_HIGHLIGHT_START,
-    Buffer.byteLength(FTS_HIGHLIGHT_START, 'utf8'),
-  ]
 }
 
 function observeLive(session: Session): ObservedSession {
@@ -948,6 +1012,28 @@ function sameHeader(a: SessionHeader, b: SessionHeader): boolean {
     && a.agentPreset === b.agentPreset
 }
 
+function toSearchRows(rows: Record<string, SQLOutputValue>[]): SearchRow[] {
+  return rows.map(row => ({
+    session_id: row['session_id'] as string,
+    version: row['version'] as number,
+    created_at: row['created_at'] as number,
+    cwd: row['cwd'] as string | null,
+    parent_session: row['parent_session'] as string | null,
+    seed_length: row['seed_length'] as number | null,
+    delegation_depth: row['delegation_depth'] as number | null,
+    agent_preset: row['agent_preset'] as string | null,
+    live: row['live'] as number,
+    persisted: row['persisted'] as number,
+    seq: row['seq'] as number,
+    type: row['type'] as string,
+    time: row['time'] as number,
+    surface: row['surface'] as string,
+    marked_text: row['marked_text'] as string,
+    match_count: row['match_count'] as number,
+    document_length: row['document_length'] as number,
+  }))
+}
+
 function rowHeader(row: SessionHeaderRow): SessionHeader {
   return {
     version: SESSION_FORMAT_VERSION,
@@ -1024,7 +1110,9 @@ function resolveConfig(config: Config): ResolvedConfig {
   const resolved: ResolvedConfig = {
     path: config.path,
     openAt: config.openAt ?? 'startup',
+    onBusy: config.onBusy ?? 'error',
     journalMode: config.journalMode ?? 'wal',
+    queryMode: config.queryMode ?? 'bm25',
     defaultLimit: config.defaultLimit ?? SESSION_QUERY_SQLITE_DEFAULT_LIMIT,
     maxLimit: config.maxLimit ?? SESSION_QUERY_SQLITE_MAX_LIMIT,
     snippetChars: config.snippetChars ?? SESSION_QUERY_SQLITE_SNIPPET_CHARS,
@@ -1060,8 +1148,12 @@ function resolveConfig(config: Config): ResolvedConfig {
   if (resolved.defaultLimit > resolved.maxLimit) {
     throw invalidConfig('defaultLimit must be less than or equal to maxLimit')
   }
+  const busyModes: readonly string[] = ['error', 'memory']
+  if (!busyModes.includes(resolved.onBusy)) throw invalidConfig('onBusy is not supported')
   const journalModes: readonly string[] = ['wal', 'delete', 'truncate', 'persist']
   if (!journalModes.includes(resolved.journalMode)) throw invalidConfig('journalMode is not supported')
+  const queryModes: readonly string[] = ['bm25', 'phrase']
+  if (!queryModes.includes(resolved.queryMode)) throw invalidConfig('queryMode is not supported')
   return resolved
 }
 

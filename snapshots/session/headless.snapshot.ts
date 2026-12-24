@@ -9,6 +9,7 @@ import { basename, delimiter, dirname, isAbsolute, join, relative, sep } from 'n
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import ts from 'typescript'
+import { initProfile, PROFILE_TEMPLATES } from '@deepseek-ai/dsh-app-boot'
 import { SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
 import { releasedV0SessionFormatCodec } from '@deepseek-ai/dsh-session-format-v0-to-v1'
 import type { SessionFormatEvent, SessionFormatMigrationContext } from '@deepseek-ai/dsh-session-format'
@@ -1172,8 +1173,15 @@ describe('headless recorded-session snapshots', () => {
             })
             if (scenario.name === 'plugin-manager-mcp') {
               const profileDir = join(cwd, '.dsh/profiles/headless')
-              await mkdir(profileDir, { recursive: true })
-              await copyFile(join(scenario.dir, 'profile.patch.yml'), join(profileDir, 'cordis.patch.yml'))
+              const name = '@test/demo-mcp'
+              const bundle = join(profileDir, 'node_modules', name)
+              initProfile(profileDir, [...PROFILE_TEMPLATES.headless!.bundles, name])
+              await mkdir(bundle, { recursive: true })
+              await writeFile(join(bundle, 'package.json'), JSON.stringify({
+                name, version: '1.0.0', peerDependencies: { '@deepseek-ai/dsh-mcp-client': '>=0.2.0-0 <0.3.0-0' },
+                dsh: { bundle: { patch: './cordis.patch.yml' } },
+              }))
+              await copyFile(join(scenario.dir, 'profile.patch.yml'), join(bundle, 'cordis.patch.yml'))
             }
             await seedWorkspace(scenario, cwd)
             initialWorkspace = await captureWorkspaceSnapshot(cwd, {

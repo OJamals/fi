@@ -374,9 +374,31 @@ function profileDependencyNames(manifest: ProfileManifest): string[] {
   return [...Object.keys(manifest.dependencies ?? {}), ...Object.keys(manifest.peerDependencies ?? {})]
 }
 
+function visitResolvableDependencies(
+  queue: { anchor: string; manifest: ProfileManifest }[],
+  seen: (dep: string) => boolean,
+  onResolved: (dep: string, dir: string, declarer: string) => { anchor: string; manifest: ProfileManifest } | undefined,
+): void {
+  for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+    const deps = profileDependencyNames(next.manifest)
+    if (deps.length === 0) continue
+    const req = createRequire(next.anchor)
+    // Service Provider packages commonly expose Service Definitions as peers.
+    for (const dep of deps) {
+      if (seen(dep)) continue
+      const dir = packageDirFromRequire(req, dep)
+      // A declared-but-uninstalled dependency cannot be loader-visible.
+      if (dir === undefined) continue
+      const child = onResolved(dep, dir, next.anchor)
+      if (child !== undefined) queue.push(child)
+    }
+  }
+}
+
 /** Resolve the installation packages that the runtime resolver supplies to every profile. */
 function collectInstallationScopePackages(
   installAnchor: string, skippedBundles: ReadonlySet<string>,
+  resolveRealDir: (dir: string) => string,
 ): {
   packageNames: ReadonlySet<string>
   packageDirs: ReadonlyMap<string, string>
@@ -384,7 +406,7 @@ function collectInstallationScopePackages(
   versions: ReadonlyMap<string, string | undefined>
 } {
   // Real declaring paths keep workspace symlinks under node_modules from disabling tsx path mappings.
-  const canonicalAnchor = join(realModuleDirectory(dirname(installAnchor)), basename(installAnchor))
+  const canonicalAnchor = join(resolveRealDir(dirname(installAnchor)), basename(installAnchor))
   const appManifest = readPackageManifest(canonicalAnchor)
   const links = new Map<string, string>()
   const declarers = new Map<string, string>()
@@ -399,32 +421,24 @@ function collectInstallationScopePackages(
   }
   // BFS over the resolvable dependency graph; the visited set is the link
   // map itself (first resolution wins, matching Node's own nearest-wins).
-  const queue: { anchor: string; manifest: ProfileManifest }[] = [{ anchor: canonicalAnchor, manifest: appManifest }]
-  for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
-    // Peer dependencies participate: Service Definition packages (dsh-subprocess,
-    // dsh-compaction, ...) are peers of their implementations, never plain
-    // dependencies, yet out-of-tree plugins import them directly.
-    /* v8 ignore next -- a real app manifest always declares dependencies */
-    for (const dep of profileDependencyNames(next.manifest)) {
-      if (links.has(dep)) continue
-      const dir = packageDirFromAnchor(next.anchor, dep)
-      // A declared-but-uninstalled dependency cannot be a loader-visible
-      // plugin; skip it rather than fail the whole boot.
-      if (dir === undefined) continue
-      const manifestPath = join(realModuleDirectory(dir), 'package.json')
+  visitResolvableDependencies(
+    [{ anchor: canonicalAnchor, manifest: appManifest }],
+    dep => links.has(dep),
+    (dep, dir, declarer) => {
+      const manifestPath = join(resolveRealDir(dir), 'package.json')
       let manifest: ProfileManifest
       try {
         manifest = skippedBundles.has(dep) ? readProfileManifest('dsh', dir) : readPackageManifest(manifestPath)
       } catch (error) {
         if (!skippedBundles.has(dep)) throw error
-        continue
+        return undefined
       }
       links.set(dep, dir)
-      declarers.set(dep, next.anchor)
+      declarers.set(dep, declarer)
       versions.set(dep, manifest.version)
-      queue.push({ anchor: manifestPath, manifest })
-    }
-  }
+      return { anchor: manifestPath, manifest }
+    },
+  )
   return { packageNames: new Set(links.keys()), packageDirs: links, declarers, versions }
 }
 
@@ -449,15 +463,23 @@ export async function createRuntimeResolution(
   const { installAnchor, profile, home = resolveDshHome() } = options
   const profilesDir = join(home, PROFILES_DIR)
   const manifest = readOptionalProfileManifest(profile)
+  const realDirs = new Map<string, string>()
+  const resolveRealDir = (dir: string): string => {
+    const cached = realDirs.get(dir)
+    if (cached !== undefined) return cached
+    const real = realModuleDirectory(dir)
+    realDirs.set(dir, real)
+    return real
+  }
   const { packageNames, packageDirs, declarers, versions } = collectInstallationScopePackages(
-    installAnchor, new Set(profile?.skippedBundles.map(skipped => skipped.packageName)),
+    installAnchor, new Set(profile?.skippedBundles.map(skipped => skipped.packageName)), resolveRealDir,
   )
   const profileDeclarers = new Map<string, string>()
   const profileVersions = new Map<string, string | undefined>()
   const localPackageNames = profile === undefined ? [] : installedProfilePackageNames(profile, manifest)
   const profilePackages: ReadonlyMap<string, string> = profile === undefined
     ? new Map<string, string>()
-    : collectProfileScopePackages(profile, packageNames, profileDeclarers, profileVersions)
+    : collectProfileScopePackages(profile, packageNames, resolveRealDir, profileDeclarers, profileVersions)
   const linkedRoots = profile === undefined ? [] : linkedProfileRoots(profile, profilesDir)
   // The Promise return type is the pre-stable API; construction has no asynchronous step.
   return await Promise.resolve(Object.freeze({
@@ -499,13 +521,14 @@ function installedProfilePackageNames(profile: Profile, manifest: ProfileManifes
 /** Collect the first resolvable package directory for each dependency name. */
 function dependencyClosure(
   anchors: readonly string[], reserved: ReadonlySet<string>,
+  resolveRealDir: (dir: string) => string,
   declarers?: Map<string, string>,
   versions?: Map<string, string | undefined>,
 ): Map<string, string> {
   const links = new Map<string, string>()
   const visited = new Set(reserved)
   for (const anchor of anchors) {
-    const canonicalAnchor = join(realModuleDirectory(dirname(anchor)), basename(anchor))
+    const canonicalAnchor = join(resolveRealDir(dirname(anchor)), basename(anchor))
     const manifest = readPackageManifest(canonicalAnchor)
     /* v8 ignore next -- an installable package manifest always declares its name */
     if (manifest.name === undefined) continue
@@ -515,24 +538,19 @@ function dependencyClosure(
       declarers?.set(manifest.name, canonicalAnchor)
       versions?.set(manifest.name, manifest.version)
     }
-    const queue: { anchor: string; manifest: ProfileManifest }[] = [{ anchor: canonicalAnchor, manifest }]
-    for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
-      // Service Provider packages commonly expose Service Definitions as peers.
-      /* v8 ignore next -- an installable package manifest always declares dependencies or peers */
-      for (const dep of profileDependencyNames(next.manifest)) {
-        if (visited.has(dep)) continue
-        const dir = packageDirFromAnchor(next.anchor, dep)
-        // A declared-but-uninstalled dependency cannot be loader-visible.
-        if (dir === undefined) continue
+    visitResolvableDependencies(
+      [{ anchor: canonicalAnchor, manifest }],
+      dep => visited.has(dep),
+      (dep, dir, declarer) => {
         visited.add(dep)
         links.set(dep, dir)
-        declarers?.set(dep, next.anchor)
-        const manifestPath = join(realModuleDirectory(dir), 'package.json')
+        declarers?.set(dep, declarer)
+        const manifestPath = join(resolveRealDir(dir), 'package.json')
         const dependencyManifest = readPackageManifest(manifestPath)
         versions?.set(dep, dependencyManifest.version)
-        queue.push({ anchor: manifestPath, manifest: dependencyManifest })
-      }
-    }
+        return { anchor: manifestPath, manifest: dependencyManifest }
+      },
+    )
   }
   return links
 }
@@ -540,13 +558,14 @@ function dependencyClosure(
 /** Collect packages carried by the profile's selected bundles that the installation does not supply. */
 function collectProfileScopePackages(
   profile: Profile, installationPackageNames: ReadonlySet<string>,
+  resolveRealDir: (dir: string) => string,
   declarers?: Map<string, string>,
   versions?: Map<string, string | undefined>,
 ): Map<string, string> {
   const bundleAnchors = profile.layers
     .filter(layer => !installationPackageNames.has(layer.packageName))
     .map(layer => join(layer.packageDir, 'package.json'))
-  const bundleLinks = dependencyClosure(bundleAnchors, installationPackageNames, declarers, versions)
+  const bundleLinks = dependencyClosure(bundleAnchors, installationPackageNames, resolveRealDir, declarers, versions)
   for (const layer of profile.layers) bundleLinks.delete(layer.packageName)
   return bundleLinks
 }
@@ -620,14 +639,18 @@ function normalizeShippedProfile(name: string, dir: string, manifest: ProfileMan
  * matches what the Loader would import from the same anchor, and
  * `existsSync` follows the symlinks pnpm's isolated layout uses.
  */
-function packageDirFromAnchor(anchor: string, packageName: string): string | undefined {
+function packageDirFromRequire(req: NodeJS.Require, packageName: string): string | undefined {
   // resolve.paths returns null only for builtins, which no bundle name is.
   /* v8 ignore next */
-  for (const searchPath of createRequire(anchor).resolve.paths(packageName) ?? []) {
+  for (const searchPath of req.resolve.paths(packageName) ?? []) {
     const candidate = join(searchPath, packageName)
     if (existsSync(join(candidate, 'package.json'))) return candidate
   }
   return undefined
+}
+
+function packageDirFromAnchor(anchor: string, packageName: string): string | undefined {
+  return packageDirFromRequire(createRequire(anchor), packageName)
 }
 
 /**

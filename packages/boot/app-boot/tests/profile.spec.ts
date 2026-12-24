@@ -205,6 +205,9 @@ it('composes current files from profile data and retains launch overlay and tele
   expect(composeEntries([readProfilePatches('test', { ...enabled, overlays: [] })])[0]?.disabled).toBe(true)
   writeFileSync(patchPath, '- id: session-telemetry-otel\n  disabled: false\n')
   expect(composeEntries([readProfilePatches('test', { ...enabled, overlays: [] })])[0]?.disabled).toBe(false)
+  rmSync(patchPath)
+  rmSync(join(home, PROFILE_PATCH_FILENAME))
+  expect(composeEntries([readProfilePatches('test', { ...enabled, overlays: [], telemetryDisabledEnv: '' })])[0]?.disabled).toBeUndefined()
 })
 
 describe('initProfile', () => {
@@ -625,6 +628,41 @@ describe('createRuntimeResolution', () => {
 
     expect(resolution.entries.find(entry => entry.name === 'nested-only')?.packageDir).toBe(realpathSync.native(nestedOnly))
     expect(resolution.entries.find(entry => entry.name === 'explicit-only')?.packageDir).toBe(realpathSync.native(explicitOnly))
+  })
+
+  it('reuses canonicalized directories, throws on non-skipped broken manifests, and ignores missing bundle deps', async () => {
+    const installationAnchor = stageInstallation({
+      'dep-a': { patch: '[]\n', deps: { 'bad-skip': '0.0.0' } },
+      'dep-b': { patch: '[]\n', deps: { 'bad-skip': '0.0.0' } },
+    })
+    const installModules = join(dirname(installationAnchor), 'node_modules')
+    const badSkipDir = join(installModules, 'bad-skip')
+    mkdirSync(badSkipDir, { recursive: true })
+    writeFileSync(join(badSkipDir, 'package.json'), '{not json')
+    const home = tmp()
+    const profileDir = resolveProfileDir('edge-cases', home)
+    const bundleDir = join(tmp(), 'profile-bundle')
+    mkdirSync(bundleDir, { recursive: true })
+    writeFileSync(join(bundleDir, 'package.json'), JSON.stringify({
+      name: 'profile-bundle',
+      dependencies: { 'missing-bundle-dep': '0.0.0' },
+    }))
+    const profile: Profile = {
+      skippedBundles: [{ packageName: 'bad-skip', reason: 'unreadable' }],
+      name: 'edge-cases',
+      dir: profileDir,
+      layers: [{ packageName: 'profile-bundle', packageDir: bundleDir, patchPaths: [], patches: [] }],
+      patchPath: join(profileDir, PROFILE_PATCH_FILENAME),
+      patches: [],
+    }
+
+    const resolution = await createRuntimeResolution({ installAnchor: installationAnchor, profile, home })
+    expect(resolution.entries.find(entry => entry.name === 'bad-skip')).toBeUndefined()
+    expect(resolution.entries.find(entry => entry.name === 'missing-bundle-dep')).toBeUndefined()
+
+    const brokenAnchor = stageInstallation({ broken: { patch: '[]\n' } })
+    writeFileSync(join(dirname(brokenAnchor), 'node_modules', 'broken', 'package.json'), '{not json')
+    await expect(createRuntimeResolution({ installAnchor: brokenAnchor, home })).rejects.toThrow()
   })
 
   it('resolves import-only exports from each package installation', async () => {
