@@ -17,7 +17,7 @@ function subdirectories(dir: string): string[] {
  */
 const EXCLUDED: ReadonlyArray<{ reason: string; names: readonly string[] }> = [
   { reason: 'exported by the app to child shells and terminals; never user input', names: ['DSH_SHELL', 'DSH_SESSION_ID', 'DSH_PROFILE', 'DSH_PROFILE_DIR', 'DSH_WEB_URL', 'DSH_WEB_MODE', 'DSH_SUBPROCESS_CONTROL'] },
-  { reason: 'parent-to-child process handoff set by the launching harness process', names: ['DSH_SUBPROCESS_RUNNER', 'DSH_SPEECH_TOKEN', 'DSH_PTC_RUNTIME_NODE', 'DSH_PTY_SESSION_ID', 'DSH_DIALOG_TITLE', 'DSH_DESKTOP_NODE_EXECUTABLE'] },
+  { reason: 'parent-to-child process handoff set by the launching harness process', names: ['DSH_SUBPROCESS_RUNNER', 'DSH_SPEECH_TOKEN', 'DSH_PTC_RUNTIME_NODE', 'DSH_PTY_SESSION_ID', 'DSH_DIALOG_TITLE', 'DSH_DESKTOP_NODE_EXECUTABLE', 'DSH_DESKTOP_CHROME_PROFILE'] },
   { reason: 'client build metadata injected by the build or the desktop shell', names: ['DSH_CLIENT_BUILD_PROFILE', 'DSH_CLIENT_COMMIT_HASH', 'DSH_CLIENT_GIT_DIRTY', 'DSH_CLIENT_TITLE', 'DSH_CLIENT_VERSION'] },
   { reason: 'contributor development and test launch tooling', names: ['DSH_DESKTOP_DEV_APP', 'DSH_DESKTOP_DIAGNOSTIC_FILE', 'DSH_DESKTOP_PNPM_ENTRY', 'DSH_SNAPSHOT'] },
   { reason: 'Win32 structure type names, not environment variables', names: ['DSH_PROCESS_INFORMATION', 'DSH_STARTUPINFOW'] },

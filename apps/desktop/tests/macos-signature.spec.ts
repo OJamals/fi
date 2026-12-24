@@ -136,7 +136,7 @@ describe('desktop macOS release signature', () => {
     const root = mkdtempSync(join(tmpdir(), 'desktop-app-update-'))
     const resources = join(root, 'resources')
     try {
-      runtimeFixture(join(resources, 'dsh'), version)
+      runtimeFixture(join(resources, 'dsh'), version, undefined, { platform: 'darwin', arch: 'arm64' })
       const config = createElectronBuilderConfig({
         ...RELEASE_ENVIRONMENT,
         DSH_DESKTOP_MANDATORY_UPDATE_CONFIG: '{}',

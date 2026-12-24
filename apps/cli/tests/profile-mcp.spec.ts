@@ -9,9 +9,11 @@ import { composeEntries, loadProfile, PROFILE_TEMPLATES } from '@deepseek-ai/dsh
 
 const installAnchor = fileURLToPath(new URL('../package.json', import.meta.url))
 const resourcePackage = '@deepseek-ai/dsh-mcp-resources'
+// The local MCP client supplies the model for this profile, so no Agent request consumes MCP resources.
+const SERVER_ONLY_PROFILE = 'cua-mcp'
 
 describe('shipped MCP resource composition', () => {
-  it.each(Object.keys(PROFILE_TEMPLATES))('%s carries one shared resource consumer without a server', (name) => {
+  it.each(Object.keys(PROFILE_TEMPLATES).filter(name => name !== SERVER_ONLY_PROFILE))('%s carries one shared resource consumer without a server', (name) => {
     const home = mkdtempSync(join(tmpdir(), 'dsh-profile-mcp-'))
     try {
       const profile = loadProfile('dsh', name, installAnchor, home)
@@ -36,6 +38,24 @@ describe('shipped MCP resource composition', () => {
       expect(owners.map(owner => owner.packageName)).toEqual([
         name === 'sdk-minimal' ? '@deepseek-ai/dsh-sdk-minimal' : '@deepseek-ai/dsh-base',
       ])
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+  it('the MCP server profile carries neither a resource consumer nor an MCP client', () => {
+    const home = mkdtempSync(join(tmpdir(), 'dsh-profile-mcp-'))
+    try {
+      const profile = loadProfile('dsh', SERVER_ONLY_PROFILE, installAnchor, home)
+      const warnings: string[] = []
+      const rows = composeEntries([
+        ...profile.layers.map(layer => layer.patches),
+        profile.patches,
+      ], message => warnings.push(message))
+
+      expect(rows.map(row => row.name)).toContain('@deepseek-ai/dsh-cua-mcp')
+      expect(rows.map(row => row.name)).not.toContain(resourcePackage)
+      expect(rows.map(row => row.name)).not.toContain('@deepseek-ai/dsh-mcp-client')
+      expect(warnings).toEqual([])
     } finally {
       rmSync(home, { recursive: true, force: true })
     }
