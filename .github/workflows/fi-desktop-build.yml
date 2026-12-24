@@ -40,7 +40,7 @@ jobs:
       - name: Check interrupted input release
         if: runner.os == 'Windows'
         run: dotnet run -c Release --project packages/computer-use/cua/windows/tests/HeldInputChecks.csproj
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
@@ -95,14 +95,14 @@ jobs:
         run: pnpm run ${{ matrix.script }}
       - name: Preserve packaging diagnostics
         if: always() && inputs.tests_only != true
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: diagnostics-${{ matrix.target }}
           path: apps/desktop/.desktop-build/packaging-runs/
           retention-days: 7
       - name: Upload installers and update metadata
         if: inputs.tests_only != true
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fi-${{ matrix.target }}
           if-no-files-found: error
