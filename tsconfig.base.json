@@ -1,7 +1,7 @@
 {
-  // Doubles as the resolution facade for vite-tsconfig-paths (vitest configs
-  // point here). NEVER add include/files to this file: it would leak into
-  // every extending package project and narrow the facade's match-all scope.
+  // Doubles as the resolution facade inherited by every package solution and
+  // aggregate for Vite's native resolve.tsconfigPaths option. NEVER add
+  // include/files to this file: it would leak into every extending project.
   "compilerOptions": {
     "target": "es2024",
     "module": "esnext",
@@ -360,6 +360,7 @@
       "@deepseek-ai/dsh-native-command/types": ["./packages/util/native-command/src/types.ts"],
       "@deepseek-ai/dsh-plugin-compat/types": ["./packages/extensions/plugin-compat/src/types.ts"],
       "@deepseek-ai/dsh-plugin-compat/command": ["./packages/extensions/plugin-compat/src/command.ts"],
+      "@deepseek-ai/dsh-plugin-compat/tools": ["./packages/extensions/plugin-compat/src/tools.ts"],
       // BEGIN generated package aliases — pnpm run gen-tsconfig-paths
       "@deepseek-ai/dsh-acp": ["./packages/acp/acp/src"],
       "@deepseek-ai/dsh-acp-app": ["./packages/bundle/acp-app/src"],
