@@ -189,6 +189,30 @@ Every switch, its accepted values, and the protocols that take it are listed und
 
 ## Troubleshooting
 
+### Find the stage that failed
+
+A provider works in three stages: sign-in, model discovery, and generation. A later stage can fail after an earlier one succeeds. In particular, a model in the list shows only that the provider advertises it. Your plan, quota, or region can still prevent the model from replying, so send a short message to confirm access.
+
+| Stage | What you see | Next action |
+|---|---|---|
+| Sign-in | The provider under **Sign in with your subscription** still shows **Not signed in**, with an error below it | Start the sign-in again and finish it in the browser before the code expires. If the error is `fetch failed`, check your connection and [proxy](./network-proxy.md) first. |
+| Discovery | **Fetch available models** or **Fetch models** shows an error or an empty list. For example, a custom endpoint shows `<url> answered 401; check the API key` or `could not reach <url>` | For 401 or 403, replace the key or sign in again. For an unreachable address, check the base URL. For any other status on a custom endpoint, add the model IDs by hand. |
+| Generation | The model is in the list, but the chat shows **This turn failed** with a code | Use the code in the next table. |
+
+| Code in the chat | Meaning | Next action |
+|---|---|---|
+| `AUTH` | The provider answered 401 or 403. The chat shows **API key is invalid** for both, although a 403 can mean that a valid key has no access to this model | Try another model from the same provider. If that model replies, check your plan's access to the first one. If none reply, replace the key or sign in again. |
+| `CREDENTIAL_REVOKED`, `MISSING_CREDENTIAL` | The sign-in expired or was revoked, or no credential is stored | Select **Sign in again**, or add the key in **Settings → Models**. |
+| `QUOTA` | The plan's allowance or balance is used up | Wait for the reset, add credit with the provider, or choose another model. |
+| `RATE_LIMIT` | The provider is refusing requests for now | Wait, then select **Continue generating**. |
+| `MODEL_NOT_FOUND`, `UNKNOWN_MODEL`, or a message that starts with `404` | The account, configuration, or endpoint does not offer the model | Fetch the models again and select one from the list. |
+
+Providers add their own codes and limits. See [GitHub Copilot, Cursor, Kiro, and Cline](../../../packages/fi/llm-subscriptions/README.md#known-limitations-and-deferred-work), [OpenCode Console](../../../packages/fi/llm-opencode/README.md#known-limitations-and-deferred-work), [Antigravity](../../../packages/fi/llm-antigravity/README.md#known-limitations-and-deferred-work), [Ollama Cloud](../../../packages/fi/llm-ollama/README.md#known-limitations-and-deferred-work), and [API-key and custom providers](../../../packages/llm/llm-pi-ai/README.md#failures-and-recovery).
+
+To [report a bug](https://github.com/OJamals/fi/issues/new?template=bug.md), include the stage, the exact error and code, the provider, the exact model ID, your app version, and whether another model from the same provider replies. Remove API keys, tokens, sign-in codes, account identifiers, and private project content from text and screenshots.
+
+### Fix a specific error
+
 - **`MISSING_CREDENTIAL`** — Store the provider key through the Models page or supply the referenced environment variable.
 - **`UNKNOWN_MODEL`** — Select a configured model or add the missing model to the custom provider.
 - **Fetching available models returns 401** — Check the key. Model discovery calls the OpenAI-compatible `GET /models` endpoint; enter models manually for endpoints that do not provide it.

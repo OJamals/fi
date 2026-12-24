@@ -113,6 +113,8 @@ Turn on **Agent Teams** or **Automation tasks** under **Plugins → Experimental
 2. In **Settings → Models**, sign in with a subscription or add an [API key or custom endpoint](docs/user/guide/providers.md).
 3. Choose a model beside the message box. Ask “How do I run this project’s tests?” Then switch models and ask “Run them and explain any failures.”
 
+To practice on a disposable project first, [complete your first task](docs/user/guide/first-task.md).
+
 Review [tool permissions](docs/SAFETY.md) before granting access to files, commands, or apps.
 
 <details>
@@ -208,7 +210,7 @@ For the web app, run `pnpm run start:web` after the build. See the [CLI guide](a
 
 ## Contributing
 
-[Report a bug](https://github.com/OJamals/fi/issues/new?template=bug.md) or read the [contribution guide](.github/CONTRIBUTING.md). For implementation details, see the [architecture overview](docs/architecture.md) and [desktop packaging guide](apps/desktop/README.md).
+[Report a bug](https://github.com/OJamals/fi/issues/new?template=bug.md), [share installation feedback](https://github.com/OJamals/fi/issues/new?template=installation.md), or read the [contribution guide](.github/CONTRIBUTING.md). For implementation details, see the [architecture overview](docs/architecture.md) and [desktop packaging guide](apps/desktop/README.md).
 
 ## License
 

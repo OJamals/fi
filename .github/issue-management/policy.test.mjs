@@ -156,11 +156,11 @@ const reviewedPull = (labels) => ({
   issues: new Map([[2, { priority: null }]]),
 })
 
-test('keeps only Bug, Feature, and Task Issue templates with used frontmatter', () => {
+test('keeps only Bug, Feature, Installation, and Task Issue templates with used frontmatter', () => {
   const directory = new URL('../ISSUE_TEMPLATE/', import.meta.url)
-  assert.deepEqual(readdirSync(directory).sort(), ['bug.md', 'config.yml', 'feature.md', 'task.md'])
+  assert.deepEqual(readdirSync(directory).sort(), ['bug.md', 'config.yml', 'feature.md', 'installation.md', 'task.md'])
 
-  for (const file of ['bug.md', 'feature.md', 'task.md']) {
+  for (const file of ['bug.md', 'feature.md', 'installation.md', 'task.md']) {
     const source = readFileSync(new URL(file, directory), 'utf8')
     const frontmatter = source.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? ''
     const keys = frontmatter
@@ -203,6 +203,17 @@ test('keeps Task Issues limited to summary and deliverables', () => {
   assert.deepEqual(
     [...source.matchAll(/^## .+$/gm)].map(([heading]) => heading),
     ['## Summary', '## Deliverables'],
+  )
+})
+
+test('keeps Installation Issues limited to the platform, result, and details', () => {
+  const source = readFileSync(
+    new URL('../ISSUE_TEMPLATE/installation.md', import.meta.url),
+    'utf8',
+  )
+  assert.deepEqual(
+    [...source.matchAll(/^## .+$/gm)].map(([heading]) => heading),
+    ['## Environment', '## Result', '## Details'],
   )
 })
 
