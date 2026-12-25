@@ -15,7 +15,7 @@
     "./src/*": "./src/*",
     "./package.json": "./package.json"
   },
-  "files": ["lib/index.js", "lib/catalog-*.js", "lib/contents-*.js", "lib/directory-*.js", "lib/manifest-*.js", "lib/document-*.js", "lib/repositories-*.js", "lib/runtime-*.js", "lib/oauth-*.js", "lib/command.js", "lib/tools.js", "lib/server-manifest-*.js", "lib/servers-*.js", "lib/types/types.js", "lib/types/**/*.d.ts"],
+  "files": ["lib/index.js", "lib/catalog-*.js", "lib/contents-*.js", "lib/directory-*.js", "lib/manifest-*.js", "lib/document-*.js", "lib/repositories-*.js", "lib/runtime-*.js", "lib/oauth-*.js", "lib/command.js", "lib/tools.js", "lib/servers-*.js", "lib/server-manifest-*.js", "lib/types/types.js", "lib/types/**/*.d.ts"],
   "license": "MIT",
   "peerDependencies": {
     "@deepseek-ai/dsh-atomic-write": "workspace:*",
