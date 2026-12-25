@@ -84,7 +84,7 @@ The [generator](scripts/build-relations.py) combines Potion Base, [Potion Retrie
 
 The selector adapts [Hindsight’s reciprocal rank fusion](https://github.com/hindsightai/hindsight/blob/main/hindsight-api-slim/hindsight_api/engine/search/fusion.py) to local sessions. It ranks related tasks by topic overlap and recency, then adds the reciprocal ranks. Each completed task contributes one outcome per binding. A later failure suppresses older successes. Only visible read-only bindings can earn additional declarations.
 
-The selector checks claimed human input first. Only short continuations reuse the latest substantive task within the window. A new task replaces the earlier guidance.
+The selector checks claimed human input first. Only short continuations reuse the latest substantive task within the window. When every request in the window is a continuation, the project markers alone select the inspection tools. A new task replaces the earlier guidance.
 
 Project checks read entry metadata only. A single recognized lockfile identifies the package manager unless the user names one. Automatic reuses the selection across steps of one request while Chrome activity and the visible tool names stay the same. A new message refreshes the selection even when the user repeats the same words. Tool permissions and approvals remain unchanged.
 
