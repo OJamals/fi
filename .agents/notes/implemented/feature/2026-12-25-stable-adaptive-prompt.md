@@ -48,4 +48,6 @@ Twelve live 10-message chats per version on six models through the Web profile c
 
 Longer tool guidance made GLM 5.3 Flash call program bindings as direct tools: 19 of 48 first requests failed, against 7 before. The closing rule reduces this to 2 of 48. It does not help Qwen 3.8 Flash, which failed 27 of 32 first requests before and 25 of 32 after. The OpenCode adapter ends the turn on such a call, so the agent loop cannot return its correction.
 
+These failure counts come from a test setup that declared only `run_code`. On its OpenCode routes, the shipped app also declares the disabled compatibility tools `read` and `shell`. Both versions ran in the same setup, so the counts compare them, but they do not give the failure rate in the shipped app. The effect of the closing rule with those declarations present is not measured. The live chats above used the same setup.
+
 In 30 live chats per version on three models, the quoted fact reaches the answer in 30 chats, against 16 before. The models obey a quoted instruction in 5 chats, against 8 before. Quoted text can therefore still influence a reply.
