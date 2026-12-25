@@ -44,6 +44,17 @@ interface PiAiReplayState {
   blocks: PiAiReplayBlock[]
 }
 
+/** Longest tool name OpenCode's GPT models accept in request history. */
+const MAX_TOOL_NAME_LENGTH = 128
+
+/**
+ * Convert a logged tool name to the characters and length OpenCode's GPT models accept in request history. The log
+ * keeps the model's exact name; a malformed one such as `tools/glob` would otherwise fail every later GPT request.
+ */
+function requestToolName(name: string): string {
+  return name.replace(/[^A-Za-z0-9_.-]/gu, '_').slice(0, MAX_TOOL_NAME_LENGTH) || 'unknown'
+}
+
 /** Parse tool-call argument JSON; tolerate model malformations with {}. */
 function parseArguments(raw: string): ToolCall['arguments'] {
   try {
@@ -185,7 +196,7 @@ function foreignAssistant(message: HarnessAssistantMessage, resolveImageAccess?:
       case 'tool-call': content.push({
         type: 'toolCall',
         id: block.id,
-        name: block.name,
+        name: requestToolName(block.name),
         arguments: parseArguments(block.arguments),
       }); break
       case 'image': content.push({
@@ -247,7 +258,7 @@ function replayedAssistant(
       case 'tool-call': return {
         type: 'toolCall',
         id: block.id,
-        name: block.name,
+        name: requestToolName(block.name),
         arguments: parseArguments(block.arguments),
         ...replay.type === 'tool-call' && replay.thoughtSignature !== undefined ? { thoughtSignature: replay.thoughtSignature } : {},
       }

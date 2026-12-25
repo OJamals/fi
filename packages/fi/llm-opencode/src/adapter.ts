@@ -418,7 +418,8 @@ export class OpenCodeAdapter extends LlmAdapter {
           const chunk = next.value
           const name = chunk.type === 'tool-call-delta' ? chunk.name
             : chunk.type === 'block-end' && chunk.block.type === 'tool-call' ? chunk.block.name : undefined
-          if (name !== undefined && !allowed.has(name)) throw new LlmError('OpenCode returned an undeclared or disabled tool', 'INVALID_RESPONSE')
+          // With a Session, the tool registry answers a wrong name with an error the model can correct.
+          if (options.sessionId === undefined && name !== undefined && !allowed.has(name)) throw new LlmError('OpenCode returned an undeclared or disabled tool', 'INVALID_RESPONSE')
           yield failure !== undefined && next.value.type === 'finish' && next.value.reason.kind === 'error'
             ? { ...next.value, reason: { kind: 'error', failure: { ...next.value.reason.failure, ...failure } } } : next.value
         }

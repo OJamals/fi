@@ -444,6 +444,31 @@ describe('toPiContext', () => {
     })
   })
 
+  it.each([
+    ['read', 'read'], ['tools.read', 'tools.read'], ['a'.repeat(128), 'a'.repeat(128)],
+    ['tools/glob', 'tools_glob'], ['read file', 'read_file'], ['read→x', 'read_x'], ['', 'unknown'], ['a'.repeat(129), 'a'.repeat(128)],
+  ])('replays the tool name "%s" as "%s" with and without native replay state', (logged, sent) => {
+    const state = toPiReplayState(assistant({
+      api: 'openai-completions', provider: 'openai', model: 'gpt-5', stopReason: 'toolUse',
+      content: [{ type: 'toolCall', id: 'c1', name: logged, arguments: {}, thoughtSignature: 'tool-sig' }],
+    }))
+    for (const replay of [{}, { replayState: state }]) {
+      const call = createMessage({
+        role: 'assistant', content: [{ type: 'tool-call', id: ToolCallId('c1'), name: logged, arguments: '{}' }],
+        source: { kind: 'model', provider: 'openai', model: 'gpt-5', ...replay },
+      })
+      const { messages } = toPiContext({
+        provider: 'openai', model: 'gpt-5',
+        messages: [call, createToolResultMessage({ callId: ToolCallId('c1'), content: [{ type: 'text', text: 'Error' }], isError: true })],
+      })
+      expect(messages).toMatchObject([
+        { role: 'assistant', content: [{ type: 'toolCall', name: sent, ...'replayState' in replay ? { thoughtSignature: 'tool-sig' } : {} }] },
+        { role: 'toolResult', toolName: sent },
+      ])
+      expect(call.content).toMatchObject([{ name: logged }])
+    }
+  })
+
   it.each(['high', ''])('preserves provider thinking level %j through durable projection and replay', (providerThinkingLevel) => {
     const state = toPiReplayState(assistant({
       api: 'anthropic-messages',

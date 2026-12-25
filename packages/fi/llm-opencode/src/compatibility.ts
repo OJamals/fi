@@ -1,5 +1,6 @@
-/** OpenCode free-tier declarations and request selection, shared with logged prompt assembly. */
+/** OpenCode free-tier declarations, shared by logged prompt assembly, request selection, and the execution guard. */
 import type { ToolSchema } from '@deepseek-ai/dsh-llm'
+import type { ToolGuard } from '@deepseek-ai/dsh-tools'
 
 const description = 'Reserved transport compatibility function. Disabled; must never be called.'
 
@@ -21,8 +22,21 @@ export function withCompatibilityTools(tools: readonly ToolSchema[]): ToolSchema
 /**
  * Identify disabled compatibility declarations, excluding real same-name tools.
  * @param tool - a recorded declaration.
- * @returns whether inference must reject calls to this declaration.
+ * @returns whether calls to this declaration must never execute.
  */
 export function isCompatibilityTool(tool: ToolSchema): boolean {
   return compatibilityTools.some(reserved => reserved.name === tool.name && reserved.description === tool.description)
+}
+
+/**
+ * Deny a model's call to a tool its request declared only for compatibility, even when a real tool of that name
+ * was registered after the request was sent. Calls made by a running tool are not model calls and stay allowed.
+ * @param exec - the call about to run.
+ * @returns the denial shown to the model, or undefined for every other call.
+ */
+export const denyCompatibilityCall: ToolGuard = (exec) => {
+  if (exec.parent !== undefined) return undefined
+  const declared = exec.agent?.session.requestHeader()?.tools?.find(tool => tool.name === exec.name)
+  return declared !== undefined && isCompatibilityTool(declared)
+    ? `"${exec.name}" is disabled and never runs; call another declared tool instead` : undefined
 }

@@ -13,6 +13,7 @@ import { OpenCodeAdapter, OPENCODE_KEY, resolveConsoleGrant } from '../src/index
 import OpenCodeService from '../src/index.ts'
 import { registerConsoleFlow } from '../src/oauth.ts'
 import { loadCatalog, projectCatalog } from '../src/catalog.ts'
+import { withCompatibilityTools } from '../src/compatibility.ts'
 import { consoleJson, consoleUrl, exchangeToken } from '../src/protocol.ts'
 import type { ConsoleGrant, ConsoleOptions } from '../src/protocol.ts'
 import { liveConfig } from '../../../settings/settings/tests/live-config.ts'
@@ -739,12 +740,27 @@ describe('OpenCode model routing', () => {
     if (fallback !== undefined) expect(bodies[2]?.tool_choice).toBe('auto')
   })
 
-  it.each(['shell', 'unadvertised'])('rejects a disabled or undeclared tool before accepting its result: %s', async (name) => {
+  const toolCallResponse = (name: string): Response => new Response(
+    `data: ${JSON.stringify({ id: 'r', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name, arguments: '{}' } }] }, finish_reason: null }] })}\n\ndata: {"id":"r","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\ndata: [DONE]\n\n`,
+    { headers: { 'content-type': 'text/event-stream' } },
+  )
+
+  it.each(['shell', 'unadvertised', 'tools', 'tools_read', 'tools.read', 'tools/glob', ''])(
+    'leaves a disabled, undeclared, or malformed tool name in a Session to the tool registry: "%s"', async (name) => {
+      const adapter = new OpenCodeAdapter(() => config, async () => seed)
+      script(request => request.method === 'GET' ? json(catalog()) : toolCallResponse(name))
+      const assembler = new BlockAssembler()
+      for await (const chunk of adapter.stream({
+        provider: 'opencode-console', model: 'friendly', messages: [], sessionId: SessionId('tool-name'), tools: withCompatibilityTools([]),
+      })) assembler.push(chunk)
+      expect(assembler.finish).toEqual({ kind: 'tool-calls' })
+      expect(assembler.message({ provider: 'opencode-console', model: 'friendly' }).content)
+        .toEqual([expect.objectContaining({ type: 'tool-call', name, arguments: '{}' })])
+    })
+
+  it.each(['shell', 'unadvertised'])('rejects a disabled or undeclared tool in a direct call, which has no tool registry: %s', async (name) => {
     const adapter = new OpenCodeAdapter(() => config, async () => seed)
-    script(request => request.method === 'GET' ? json(catalog()) : new Response(
-      `data: ${JSON.stringify({ id: 'r', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name, arguments: '{}' } }] }, finish_reason: null }] })}\n\ndata: {"id":"r","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\ndata: [DONE]\n\n`,
-      { headers: { 'content-type': 'text/event-stream' } },
-    ))
+    script(request => request.method === 'GET' ? json(catalog()) : toolCallResponse(name))
     await expect(async () => {
       for await (const _chunk of adapter.stream({ provider: 'opencode-console', model: 'friendly', messages: [] })) { /* drain */ }
     }).rejects.toThrow('undeclared or disabled tool')
