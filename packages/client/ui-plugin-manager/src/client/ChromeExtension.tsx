@@ -25,12 +25,11 @@ export function ChromeExtension({ t }: Pick<ComputerUseProps, 't'>): ReactNode {
     })
     return () => { active = false }
   }, [chrome])
-  const run = async (action: Action): Promise<void> => {
-    if (!chrome || busy) return
+  const run = async (bridge: NonNullable<ChromeBridge['chromeExtension']>, action: Action): Promise<void> => {
     setBusy(true)
     setStatus(undefined)
     try {
-      const opened = await chrome(action)
+      const opened = await bridge(action)
       if (action === 'setup') setStatus('setup')
       else if (!opened) setStatus('error')
       else setStatus('launch')
@@ -49,11 +48,11 @@ export function ChromeExtension({ t }: Pick<ComputerUseProps, 't'>): ReactNode {
     {chrome ? <>
       <div className={css.item}>
         <div className={css.grow}>{t('chromeRegular')}</div>
-        <Button size="sm" variant="outline" disabled={busy} onClick={() => { void run('setup') }}>{t('chromeInstall')}</Button>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => { void run(chrome, 'setup') }}>{t('chromeInstall')}</Button>
       </div>
       {automatic && <div className={css.item}>
         <div className={css.grow}>{t('chromeAutomatic')}</div>
-        <Button size="sm" variant="outline" disabled={busy} onClick={() => { void run('launch') }}>{t('chromeLaunch')}</Button>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => { void run(chrome, 'launch') }}>{t('chromeLaunch')}</Button>
       </div>}
       {status === 'error' && <div role="alert" className={css.error}>{t('chromeError')}</div>}
       {status === 'setup' && <div role="status" className={css.hint}>{t('chromeSetup')}</div>}

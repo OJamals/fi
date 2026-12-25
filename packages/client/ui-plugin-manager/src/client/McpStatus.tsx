@@ -1,4 +1,5 @@
 /** One compact server row owns its disclosure and last discovery. A probe never replaces a live session. */
+import clsx from 'clsx'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Button, IconChevronRightOutlineRegular, Input, StateDot, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { IntegrationRequest, IntegrationSettings, McpConnectionView, ServerChange } from '@deepseek-ai/dsh-plugin-compat/types'
@@ -155,7 +156,7 @@ export function ServerRow({ t, rows, entry, profile, request, revision, test, bu
             <a href={link} target="_blank" rel="noopener noreferrer">{t('openAuthorization')}</a>
             <Button size="sm" disabled={busy} onClick={() => { void run({ action: 'finish', serverName, revision }).then(() => { setLink(''); setCheck(undefined) }) }}>{t('finishSignIn')}</Button>
           </> : <>
-            <Input className={css.grow ?? ''} aria-label={t('clientId')} placeholder={t('clientId')} value={clientId}
+            <Input className={clsx(css.grow)} aria-label={t('clientId')} placeholder={t('clientId')} value={clientId}
               onChange={(event) => { setClientId(event.target.value) }} />
             <Button size="sm" disabled={busy} onClick={() => {
               void run({ action: 'authorize', serverName, revision, ...clientId.trim() && { clientId: clientId.trim() } })

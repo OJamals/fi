@@ -1,6 +1,7 @@
 export { ComputerUsePage } from './ComputerUsePage.tsx'
 
 /** Host-owned integrations. Each mutation replaces the displayed revision with the committed snapshot. */
+import clsx from 'clsx'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Button, Input, StateDot, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { IntegrationRequest, IntegrationSettings, ManualServer, McpConnectionView, ServerChange } from '@deepseek-ai/dsh-plugin-compat/types'
@@ -75,6 +76,7 @@ export function IntegrationPage({ t, request, kind, useMcpInventory, watchMcp, p
     }
   }
   useEffect(() => {
+    setChangingProfile(false)
     void run({ action: 'list' })
     return () => { serial.current++ }
   }, [request, kind, profileMcp])
@@ -308,9 +310,9 @@ function ServerEditor({ t, editor, cancel, save, busy }: {
         </div>
         : <>
           {entries.map((entry, i) => <div className={css.row} key={i}>
-            <Input className={css.grow ?? ''} aria-label={t('keyName')} placeholder={t('keyName')} required value={entry.key}
+            <Input className={clsx(css.grow)} aria-label={t('keyName')} placeholder={t('keyName')} required value={entry.key}
               onChange={(event) => { setEntries(entries.map((e, j) => i === j ? { ...e, key: event.target.value } : e)) }} />
-            <Input className={css.grow ?? ''} aria-label={t('keyValue')} placeholder={t('keyValue')}
+            <Input className={clsx(css.grow)} aria-label={t('keyValue')} placeholder={t('keyValue')}
               autoComplete="new-password" type="password" value={entry.value}
               onChange={(event) => { setEntries(entries.map((e, j) => i === j ? { ...e, value: event.target.value } : e)) }} />
             <Button type="button" size="sm" onClick={() => { setEntries(entries.filter((_, j) => j !== i)) }}>{t('remove')}</Button>
