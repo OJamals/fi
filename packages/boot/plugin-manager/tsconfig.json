@@ -67,6 +67,18 @@
     },
     {
       "path": "../../interaction/user-approval"
+    },
+    {
+      "path": "../../interaction/commands"
+    },
+    {
+      "path": "../config-editor"
+    },
+    {
+      "path": "../../core/scope"
+    },
+    {
+      "path": "../../skill/skill"
     }
   ]
 }

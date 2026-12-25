@@ -3,7 +3,7 @@
  * order-independent selection over normalized goToDefinition/findReferences/goToImplementation/
  * hover queries.
  *
- * A provider reserves a branded id and an exclusive set of file extensions atomically:
+ * A provider reserves a branded id and a set of file extensions, exclusive within its scope, atomically:
  * {@link Lsp.registerProvider} validates and conflict-checks everything before mutating, so an
  * invalid or conflicting registration publishes nothing, and its disposer releases every
  * reservation together. Selection routes a query by the file's final extension; it never depends on
@@ -13,6 +13,7 @@
 
 import { Context, Service } from '@deepseek-ai/cordis'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
+import { ScopedLayers, scopeOf, type ScopeLayer } from '@deepseek-ai/dsh-scope'
 import type { LspProviderId } from './brand.ts'
 import type {
   LspProvider,
@@ -75,13 +76,25 @@ interface Route {
   readonly languageId: string
 }
 
+/** Providers registered in one scope. Ids and routes change together, so a route always has a live provider. */
+class ProviderLayer implements ScopeLayer {
+  readonly providerIds = new Set<LspProviderId>()
+  readonly routes = new Map<string, Route>()
+
+  isEmpty(): boolean {
+    return this.providerIds.size === 0
+  }
+}
+
 /**
- * `ctx.lsp`. Holds the id reservations and the extension→route table; both are populated and cleared
- * together per provider so a route always has a live provider.
+ * `ctx.lsp`. A provider registered through an agent's context serves that agent only and takes
+ * precedence over one registered globally. Ids and extensions are unique within one scope.
  */
 export class Lsp extends Service implements LspService {
-  private readonly providerIds = new Set<LspProviderId>()
-  private readonly routes = new Map<string, Route>()
+  private readonly layers = new ScopedLayers<ProviderLayer>(
+    () => new ProviderLayer(),
+    () => { /* Every query reads the live layers, so no derived state needs invalidation. */ },
+  )
 
   constructor(ctx: Context) {
     super(ctx, 'lsp')
@@ -93,9 +106,6 @@ export class Lsp extends Service implements LspService {
     const id = provider.id
     if (id.trim() === '') {
       throw new LspError('an LSP provider id must be a non-empty string', 'LSP_INVALID_PROVIDER')
-    }
-    if (this.providerIds.has(id)) {
-      throw new LspError(`an LSP provider with id "${id}" is already registered`, 'LSP_CONFLICT')
     }
 
     const entries = Object.entries(provider.extensionToLanguage)
@@ -119,29 +129,30 @@ export class Lsp extends Service implements LspService {
       }
       pending.set(ext, { provider, languageId })
     }
-    for (const ext of pending.keys()) {
-      if (this.routes.has(ext)) {
-        throw new LspError(`extension "${ext}" is already handled by another LSP provider`, 'LSP_CONFLICT')
-      }
-    }
 
-    // All checks passed: reserve id and every extension in one lifecycle controller so disposal
-    // releases them together.
-    const dispose = this.ctx.effect(function* (this: Lsp) {
-      this.providerIds.add(id)
-      for (const [ext, route] of pending) this.routes.set(ext, route)
-      yield () => {
-        this.providerIds.delete(id)
-        for (const ext of pending.keys()) this.routes.delete(ext)
+    return this.layers.effect(this.ctx, (layer) => {
+      if (layer.providerIds.has(id)) {
+        throw new LspError(`an LSP provider with id "${id}" is already registered`, 'LSP_CONFLICT')
       }
-    }.bind(this), 'lsp.registerProvider()')
-    // ctx.effect's disposer returns Promise<void>; our disposer API is synchronous
-    // fire-and-forget — discard the (always-resolved) promise.
-    return () => void dispose()
+      for (const ext of pending.keys()) {
+        if (layer.routes.has(ext)) {
+          throw new LspError(`extension "${ext}" is already handled by another LSP provider`, 'LSP_CONFLICT')
+        }
+      }
+      // All checks passed: reserve the id and every extension together so disposal releases them together.
+      layer.providerIds.add(id)
+      for (const [ext, route] of pending) layer.routes.set(ext, route)
+      return () => {
+        layer.providerIds.delete(id)
+        for (const ext of pending.keys()) layer.routes.delete(ext)
+      }
+    }, { label: 'lsp.registerProvider()' })
   }
 
   async query(request: LspQueryRequest, signal?: AbortSignal): Promise<LspQueryResult> {
-    const route = this.routes.get(finalExtension(request.filePath))
+    const extension = finalExtension(request.filePath)
+    const layers = [this.layers.global, ...this.layers.chainLayers(scopeOf(this.ctx))]
+    const route = layers.findLast(layer => layer.routes.has(extension))?.routes.get(extension)
     if (route === undefined) {
       throw new LspError(`no LSP provider handles "${request.filePath}"`, 'LSP_UNAVAILABLE')
     }

@@ -446,7 +446,7 @@ export function registerScheduleTools(
         }
       },
       presentCall: args => present('Create reminder', 'other', args.prompt),
-    })))
+    }), rootCtx))
 
     disposers.push(toolCtx.tools.register(defineTool({
       name: 'schedule_list',
@@ -464,7 +464,7 @@ export function registerScheduleTools(
         }
       },
       presentCall: () => present('List reminders', 'read'),
-    })))
+    }), rootCtx))
 
     disposers.push(toolCtx.tools.register(defineTool({
       name: 'schedule_delete',
@@ -487,7 +487,7 @@ export function registerScheduleTools(
         }
       },
       presentCall: args => present('Delete reminder', 'other', args.id),
-    })))
+    }), rootCtx))
 
     disposers.push(toolCtx.tools.register(defineTool({
       name: 'schedule_update',
@@ -537,7 +537,7 @@ export function registerScheduleTools(
         }
       },
       presentCall: args => present('Update reminder', 'other', args.id),
-    })))
+    }), rootCtx))
   } catch (error) {
     for (const dispose of disposers.reverse()) dispose()
     throw error

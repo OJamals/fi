@@ -23,7 +23,7 @@ describe('web e2e: Cline Free / Pass subscription', () => {
       expect(request.headers.get('authorization')).toBe('Bearer browser-fixture-key')
       expect(request.headers.get('x-client-type')).toBe('fi')
       if (url.pathname === '/api/v1/ai/cline/recommended-models') {
-        return Promise.resolve(Response.json({ free: [{ id: 'cline-free/test-model' }], clinePass: [] }))
+        return Promise.resolve(Response.json({ free: [{ id: 'cline-free/test-model' }, { id: 'cline-free/other-model' }], clinePass: [] }))
       }
       throw new Error('Unexpected Cline browser fixture endpoint')
     }
@@ -60,6 +60,7 @@ describe('web e2e: Cline Free / Pass subscription', () => {
     await dialog.getByLabel('Display name', { exact: true }).fill('My Cline')
     await dialog.getByRole('button', { name: 'Fetch available models', exact: true }).click()
     const picker = page.getByRole('dialog', { name: 'Choose models to add', exact: true })
+    await picker.getByRole('button', { name: 'Deselect all', exact: true }).click()
     await picker.getByRole('checkbox').first().check()
     await picker.getByRole('button', { name: 'Add selected', exact: true }).click()
     expect(await dialog.getByLabel('API key', { exact: true }).count()).toBe(0)
@@ -69,8 +70,22 @@ describe('web e2e: Cline Free / Pass subscription', () => {
     expect(profile).toContain('fi-subscriptions')
     expect(profile).toContain('displayName: My Cline')
     expect(profile).toContain('cline-free/test-model')
+    expect(profile).not.toContain('cline-free/other-model')
+    expect((await scaffold.ctx.llm.listModels('cline')).map(model => model.id)).toEqual(['cline-free/test-model'])
     expect(profile).not.toContain('browser-fixture-key')
     expect(await page.content()).not.toContain('browser-fixture-key')
+    // Adding the model left out completes the list, which returns it to the live catalog.
+    await dialog.getByRole('button', { name: 'Edit my cline (cline)', exact: true }).click()
+    await dialog.getByRole('button', { name: 'Fetch available models', exact: true }).click()
+    await picker.getByText('Add them all to include new models automatically').waitFor()
+    await picker.getByRole('button', { name: 'Add selected', exact: true }).click()
+    await dialog.getByText('Models come from the provider catalog.').waitFor()
+    await dialog.getByRole('button', { name: 'Apply', exact: true }).click()
+    const saved = () => readFile(join(scaffold.harnessHome, 'profiles', 'scaffold', 'cordis.patch.yml'), 'utf8')
+    await expect.poll(saved, { timeout: 10_000 }).not.toContain('cline-free/')
+    expect(await saved()).toContain('displayName: My Cline')
+    await dialog.getByLabel('Display name', { exact: true }).waitFor({ state: 'detached' })
+    expect((await scaffold.ctx.llm.listModels('cline')).map(model => model.id)).toEqual(['cline-free/test-model', 'cline-free/other-model'])
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 960 })
       expect(await section.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)

@@ -9,7 +9,7 @@ Application-owned profiles supply their bundled package-manager invocation throu
 
 ## Summary
 
-Manage the current profile's plugins without editing configuration by hand. Enable or disable individual plugin entries, select installed bundles, and install or remove external bundles. With HMR enabled in YAML, configuration changes apply immediately; without HMR, the running composition remains until restart. Changes affect every session using the profile. Settings lists uniquely identified MCP entries even when disabled. Removing a direct profile entry clears its overrides. Bundle entries can only be switched on or off. The host rejects changes to entries that have changed since review.
+Manage the current profile's plugins without editing configuration by hand. Switch plugin entries, or single tools, skills and commands they register. Select installed bundles, and install or remove external ones. With HMR enabled in YAML, configuration changes apply immediately; without HMR, the running composition remains until restart. Changes affect every session using the profile. Settings lists uniquely identified MCP entries even when disabled. Removing a direct profile entry clears its overrides. Bundle entries can only be switched on or off. The host rejects changes to entries that have changed since review.
 
 ## Table of Contents
 
@@ -42,6 +42,8 @@ A plugin toggle updates only `disabled` in the last matching override in the pro
 A selected bundle that cannot load remains in `listBundles` with an `error`; `enabled` records the saved selection, not successful loading. The plugin page shows the error and allows deselection. A broken bundle cannot be enabled. Management bundles remain protected if their files become unreadable.
 
 `listBundles` includes optional display `meta` for each bundle and its declared plugin rows, including disabled bundles. The Client selects a language from these values. The separate `description` field is the bundle's raw `package.json.description`; a metadata diagnostic does not block management. The `plugin_manager` tool omits UI display metadata from list results.
+
+`listComponents(entries)` returns the tools, skills and commands that the named Loader entries registered, for every session or for a running one, and the saved switch-offs. `setComponentEnabled(component, enabled)` saves one choice in `disabledComponents` in the manager entry's profile override and applies it at once to every session, including running ones, without restarting a plugin. The registries themselves refuse a component that is switched off, so a model cannot call a hidden tool. A saved name that its entry no longer registers has no effect.
 
 `inspect(spec, options)` reads what a spec names before anything installs: a registry name is asked of the registry through `pnpm view`, run in the profile directory so the same proxy and authentication settings apply as to the install; an absolute path has its `package.json` read; a git address or tarball answers only its form and the `host` it is fetched from. The answer carries the name, version, description, whether the package declares a bundle, and the `registry` that answered, or a `problem`: `invalid-spec`, `already-installed`, `not-found`, `not-a-package`, `not-a-bundle`, `network`, or `unknown`, with the `registries` asked. A caller's `signal` or `inspectTimeoutMs` ends the lookup.
 
@@ -81,6 +83,7 @@ The CLI exposes `fi-cli plugin --profile <profile> version-exemptions`, `allow-v
 | `fallbackRegistries` | `['https://registry.npmmirror.com/']` | Registries asked in turn, as http(s) URLs, while the one before is unreachable or holds no copy of the package; pnpm's own registry joins the order only while it names npm's own registry or one of these. |
 | `outputBytes` | `16384` | Maximum pnpm diagnostic bytes returned per operation; the full output remains in the returned log path. |
 | `lockWaitMs` | `120000` | Maximum time in milliseconds to acquire the profile write lock. |
+| `disabledComponents` | `[]` | Tools, skills and commands switched off in every session, each as `entry` (Loader entry id), `kind` and `name`. The Plugins page writes this list. A change applies without a restart. |
 | `idleTimeoutMs` | `600000` | Maximum time in milliseconds a service package run may capture no output before the manager terminates it; a run with inherited descriptors (`fi-cli plugin`) is never bound. |
 
 -----
@@ -90,6 +93,8 @@ The CLI exposes `fi-cli plugin --profile <profile> version-exemptions`, `allow-v
 
 <details>
 <summary>Implementation internals — click to expand</summary>
+
+[components.ts](src/components.ts) gives each registry a rule that withholds the saved components. It matches a component by the Loader entry whose context registered it, so a plugin that takes over a name is not affected by a choice made for another. The [component switches Agent Note](../../../.agents/notes/implemented/feature/2026-12-24-plugin-component-switches.md) owns the rationale.
 
 The service and `fi-cli plugin` share the package operations in [operations.ts](src/operations.ts). The launcher supplies the current profile; [fi HMR](../hmr/README.md) serializes module reloads, file watching and management writes. Each refresh re-reads bundle selection and patch layers, updates the original root Include, and awaits removed plugin resources as well as the remaining Loader tree. CLI and service operations share the profile manifest writer lock to prevent concurrent package and manifest writes. HMR does not acquire that lock. Pnpm runs outside the HMR queue; installation selects the bundle after pnpm succeeds, while removal deselects and unloads the bundle before pnpm runs. A service run whose captured output stays silent for `idleTimeoutMs` is terminated, reports `timedOut` alongside its exit status, is classified `timeout` whatever status the signal left behind, and is not retried on the next registry, which bounds how long one operation can hold the profile lock; the CLI inherits the terminal, captures no output, and stays unbounded for its operator to interrupt. A run completes when its process exits, and the pipes then drain under a bounded grace period, so a descendant that inherited them cannot hold the operation open. A terminated run stops its whole process tree and waits for it, because a lifecycle script outlives the pnpm process that started it (issue #4981). Each operation records the pnpm run it starts in `.plugin-manager/run.json` and removes the record when the run ends. A lock whose holder process exited is taken over by the next writer, but that process's pnpm tree can still be running, so an operation that finds a record waits up to five seconds for the recorded run to stop and otherwise fails with a diagnostic that names the process and the record, without running pnpm. Dependency-only changes do not trigger configuration reloads.
 
@@ -122,12 +127,15 @@ The tool declaration is present when its consumer is mounted; each invocation ad
 
 #### KV Cache effect
 
-Tool results append to the transcript. Enabling or disabling other tools can change subsequent tool declarations and their cache reuse.
+Tool results append to the transcript. Enabling or disabling other tools, by entry or one at a time, can change subsequent tool declarations and their cache reuse.
 
 ## Known Limitations and Deferred Work
 
 <a id="known-limitations-and-deferred-work"></a>
 
+- Component switches show what is registered now. Tools that a plugin adds to each session, such as those of Agent Teams, are listed only while a session is running. A plugin that registers through an agent's context must name itself as the owner; otherwise its tools are not listed. Only `ctx.tools.register()` accepts an owner, so commands and skills registered that way are never listed. Components that an agent preset mounts are not listed either.
+- Switching off every tool of a plugin leaves its system prompt text in place. Turn off the plugin to remove both.
+- Saved component choices apply only in profiles that mount the plugin manager.
 - Web approves the entire displayed pending group; it has no per-package selection.
 - Package replacements require restarting the process to load a fresh JavaScript module generation.
 - Startup-only profiles cannot remove packages used to start the current process; stop it and use `fi-cli plugin`.

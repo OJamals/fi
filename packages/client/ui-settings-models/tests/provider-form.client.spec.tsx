@@ -637,6 +637,7 @@ describe('endpoint interrogation', () => {
       { id: 'kept', contextWindow: 111 },
       { id: 'fresh', contextWindow: 4096, maxTokens: 2048, name: 'Fresh', input: ['text', 'image'] },
     ])
+    expect(firstMutate(mutate).ops[1]).toEqual({ op: 'set', path: ['providers', 'openai', 'autoDiscover'], value: true })
   })
 
   it('keeps the rows editable when the provider cannot be interrogated', async () => {
@@ -729,7 +730,7 @@ describe('endpoint interrogation', () => {
 
   it('toggles a candidate off and back on before adopting', async () => {
     const discover = vi.fn(() => Promise.resolve(ok([
-      { id: 'a' }, { id: 'b', maxTokens: 2048 },
+      { id: 'a' }, { id: 'b', maxTokens: 2048 }, { id: 'left-out' },
     ])))
     const { mutate } = await mountSection({ discover })
     openEditor('openai')
@@ -740,12 +741,73 @@ describe('endpoint interrogation', () => {
     const first = boxes[0] as HTMLInputElement
     fireEvent.click(first)
     fireEvent.click(first)
+    fireEvent.click(screen.getByRole('checkbox', { name: 'left-out' }))
     fireEvent.click(screen.getByText(en.fetchAdopt))
     fireEvent.click(screen.getByText(en.apply))
 
     await waitFor(() => { expect(mutate).toHaveBeenCalled() })
     // A disclosed output cap rides along with the candidate that has one.
     expect(firstMutate(mutate).ops[0]?.value).toEqual([{ id: 'a' }, { id: 'b', maxTokens: 2048 }])
+  })
+
+  /** Mount one hand-declared route holding `a`, whose endpoint also lists `b`, and add everything. */
+  async function addAllToDeclared(profile: Record<string, JsonValue> = {}) {
+    const discover = vi.fn(() => Promise.resolve(ok([{ id: 'a' }, { id: 'b' }])))
+    const mounted = await mountSection({
+      discover, declaredRoutes: ['acme'],
+      providers: { acme: { api: 'openai-completions', baseURL: 'https://acme.test/v1', models: [{ id: 'a' }], ...profile } },
+    })
+    openEditor('acme')
+    fireEvent.click(screen.getByText(en.fetchModels))
+    await screen.findByText(en.fetchTitle)
+    return mounted
+  }
+
+  it('includes new models on a hand-declared route once every fetched model is added', async () => {
+    const { mutate } = await addAllToDeclared()
+    expect(screen.getByText(en.fetchDescriptionAutomatic)).toBeTruthy()
+    expect(screen.getByLabelText<HTMLInputElement>(en.autoDiscover).checked).toBe(false)
+    fireEvent.click(screen.getByText(en.fetchAdopt))
+    expect(screen.getByLabelText<HTMLInputElement>(en.autoDiscover).checked).toBe(true)
+    fireEvent.click(screen.getByText(en.apply))
+    await waitFor(() => { expect(mutate).toHaveBeenCalled() })
+    expect(firstMutate(mutate).ops).toEqual([
+      { op: 'set', path: ['providers', 'acme', 'models'], value: [{ id: 'a' }, { id: 'b' }] },
+      { op: 'set', path: ['providers', 'acme', 'autoDiscover'], value: true },
+    ])
+  })
+
+  it('stops including new models when an added row is deleted again', async () => {
+    const { mutate } = await addAllToDeclared()
+    fireEvent.click(screen.getByText(en.fetchAdopt))
+    fireEvent.click(screen.getByRole('button', { name: `${en.removeModel} 1` }))
+    expect(screen.getByLabelText<HTMLInputElement>(en.autoDiscover).checked).toBe(false)
+    fireEvent.click(screen.getByText(en.apply))
+    await waitFor(() => { expect(mutate).toHaveBeenCalled() })
+    expect(firstMutate(mutate).ops).toEqual([
+      { op: 'set', path: ['providers', 'acme', 'models'], value: [{ id: 'b' }] },
+    ])
+  })
+
+  it('leaves a complete saved list alone until a model is ticked', async () => {
+    const { mutate } = await addAllToDeclared({ models: [{ id: 'a' }, { id: 'b' }] })
+    fireEvent.click(screen.getByText(en.fetchAdopt))
+    expect(screen.getByLabelText<HTMLInputElement>(en.autoDiscover).checked).toBe(false)
+    fireEvent.click(screen.getByText(en.apply))
+    await waitFor(() => { expect(screen.queryByText(en.apply)).toBeNull() })
+    expect(mutate).not.toHaveBeenCalled()
+  })
+
+  it('leaves automatic additions off when the user turned them off', async () => {
+    const { mutate } = await addAllToDeclared({ autoDiscover: false })
+    expect(screen.getByText(en.fetchDescription)).toBeTruthy()
+    fireEvent.click(screen.getByText(en.fetchAdopt))
+    expect(screen.getByLabelText<HTMLInputElement>(en.autoDiscover).checked).toBe(false)
+    fireEvent.click(screen.getByText(en.apply))
+    await waitFor(() => { expect(mutate).toHaveBeenCalled() })
+    expect(firstMutate(mutate).ops).toEqual([
+      { op: 'set', path: ['providers', 'acme', 'models'], value: [{ id: 'a' }, { id: 'b' }] },
+    ])
   })
 
   it('filters by model id or name, selects visible candidates, and clears every selection', async () => {
@@ -1250,6 +1312,25 @@ describe('hand-declared providers', () => {
     fireEvent.click(screen.getByText(en.create))
     await waitFor(() => { expect(onClose).toHaveBeenCalledWith(true) })
     expect(firstMutate(mutate).ops[0]?.value).toMatchObject({ baseURL: 'https://gateway.acme.example/v1' })
+  })
+
+  it.each([
+    ['every fetched model', [], { autoDiscover: true, models: [{ id: 'm' }, { id: 'n' }] }],
+    ['a selection', ['n'], { models: [{ id: 'm' }] }],
+  ])('creates a route from %s', async (_label, unticked, expected) => {
+    const discover = vi.fn(() => Promise.resolve(ok([{ id: 'm' }, { id: 'n' }])))
+    const { mutate, onClose } = mountCard({}, { discover })
+    fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme' } })
+    fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://acme.test/v1' } })
+    fireEvent.click(screen.getByText(en.fetchModels))
+    await screen.findByText(en.fetchDescriptionAutomatic)
+    for (const name of unticked) fireEvent.click(screen.getByRole('checkbox', { name }))
+    fireEvent.click(screen.getByText(en.fetchAdopt))
+    fireEvent.click(screen.getByText(en.create))
+    await waitFor(() => { expect(onClose).toHaveBeenCalledWith(true) })
+    expect(firstMutate(mutate).ops[0]?.value).toEqual({
+      api: 'openai-completions', baseURL: 'https://acme.test/v1', ...expected,
+    })
   })
 
   it('keeps a network failure distinct from base URL syntax', async () => {

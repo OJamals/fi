@@ -85,11 +85,11 @@ See the [datasets, latency measurements and error breakdown](packages/core/agent
 - **[Agent Teams](packages/experimental/agent-team-profile/README.md).** Ask a lead agent to split work among named teammates. Track progress on a shared task board.
 - **[Automations](docs/user/guide/schedule.md).** Schedule one-time or recurring follow-ups in a chat. Try “Remind me to review open issues every Monday at 9 AM.”
 
-Turn on **Agent Teams** or **Automation tasks** under **Plugins → Experimental plugins**. Keep fi running for on-time reminders.
+Turn on **Agent Teams** or **Automation tasks** under **Plugins → Installed → Experimental plugins**. Keep fi running for on-time reminders.
 
 ### Plugins and app control
 
-- **[Claude Code and Codex plugins](packages/extensions/plugin-compat/README.md).** Download plugins directly from **Plugins → Plugin repositories**. Start a new chat to use skills from both catalogs together. Imported MCP servers and hooks stay off until you enable them.
+- **[Claude Code and Codex plugins](packages/extensions/plugin-compat/README.md).** Download plugins directly from **Plugins → Browse**. Start a new chat to use skills from both catalogs together. Imported MCP servers and hooks stay off until you enable them.
 - **[DeepSeek Harness plugins](packages/client/ui-plugin-manager/README.md#installing-a-bundle).** Choose **Plugins → Add plugin** to install a compatible bundle by package name, Git URL, or local path.
 - **[Native Computer Use](packages/computer-use/cua/README.md).** Inspect controls, read text from part of a window, and verify edits in approved macOS and Windows apps. Choose **Preview window** in chat to watch the work.
 - **[Browser Use](#fi-for-chrome).** Keep working in your current tab while fi compares other tabs, fills a draft, or waits for a confirmation. See the [live benchmark](#computer-and-browser-use-benchmark) for timings and completion rates.
@@ -145,7 +145,7 @@ Choose **Settings → Models → Sign in with your subscription** for each provi
 
 [Desktop 1.0.6][stable] includes **fi for Chrome 3.0**. The connector works while another tab is selected or Chrome is minimized. You can leave native Computer Use off.
 
-1. In the updated Desktop app, open **Plugins → Computer Use → fi for Chrome → Set up in Chrome**.
+1. In the updated Desktop app, open **Plugins → Installed → Computer Use → fi for Chrome → Set up in Chrome**.
 2. At `chrome://extensions`, remove any old side panel version, enable **Developer mode**, choose **Load unpacked** and select the entire `fi-tabs` folder. Use Chrome 116 or later.
 3. Keep Desktop running. Open **fi for Chrome** in the toolbar and check for **Connected**. Choose **Assign this tab**, or ask Desktop to find an existing tab by title or site.
 

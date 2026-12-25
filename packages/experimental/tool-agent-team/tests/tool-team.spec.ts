@@ -211,10 +211,12 @@ describe('dsh-tool-team', () => {
   })
 
   it('installs the complete scoped schema and shared-checkout policy for roots and teammates', async () => {
-    const { ctx, lead } = await setup(['hang'])
+    const { ctx, lead, fiber } = await setup(['hang'])
     const leadAssembly = await assembly(ctx, lead)
     expect(leadAssembly.tools.map(schema => schema.name).filter(name => TOOL_NAMES.includes(name)).sort())
       .toEqual(TOOL_NAMES)
+    // The Plugins page finds a tool's plugin through this owner, not through the agent it is registered for.
+    expect(ctx.tools.contributions().filter(({ owner }) => owner.fiber === fiber).map(({ name }) => name).sort()).toEqual(TOOL_NAMES)
     const leadPrompt = renderPrompt(leadAssembly)
     expect(leadPrompt).toContain('create teammates only when the user explicitly asks')
     expect(leadPrompt).toContain('FS_STALE_VERSION')

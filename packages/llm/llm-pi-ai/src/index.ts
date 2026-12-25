@@ -268,6 +268,12 @@ export function apply(ctx: Context, config: Config): void {
       request,
       () => Promise.resolve([]),
     ),
+    onSignInUnusable: ({ provider, code }) => {
+      ctx.logger.warn(
+        `llm-pi-ai: the stored sign-in for route "${provider}" could not be used (${code}), so only bundled models`
+        + ' are listed; if this persists, sign in again on the Models page',
+      )
+    },
     resolveAttachments: () => ctx.get('attachments'),
     resolveImageAccess: (attachments, ref) => resolveImageAttachmentAccess(
       attachments,

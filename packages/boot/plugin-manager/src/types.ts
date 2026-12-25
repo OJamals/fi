@@ -68,6 +68,30 @@ export interface BundleRowInfo {
   entryId?: PluginEntryId
 }
 
+/** Kinds of component a profile entry can register for every session. */
+export type ComponentKind = 'tool' | 'skill' | 'command'
+
+/** Saved switch-off for one component. It has no effect while the entry does not register that name. */
+export interface DisabledComponent {
+  /** Loader entry id. */
+  entry: string
+  /** Which registry holds the component. */
+  kind: ComponentKind
+  /** Unique within its kind. */
+  name: string
+}
+
+/** Identity of one component a running entry registered. */
+export interface ComponentRef extends DisabledComponent {
+  entry: PluginEntryId
+}
+
+/** One registered component, whether or not sessions can use it. */
+export interface ComponentInfo extends ComponentRef {
+  description: string
+  enabled: boolean
+}
+
 /** One installed or installation-provided bundle. */
 export interface BundleInfo {
   name: string

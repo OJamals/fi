@@ -6,7 +6,10 @@ import type {} from '@deepseek-ai/dsh-cua'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ComputerUseRequest, ComputerUseSettings, CuaActivity, CuaPreviewId } from '@deepseek-ai/dsh-cua/access-types'
 import type {} from '@deepseek-ai/dsh-plugin-compat'
-import type { IntegrationRequest, IntegrationSettings, McpConnectionView } from '@deepseek-ai/dsh-plugin-compat/types'
+import type {
+  DirectoryImage, DirectorySource, IntegrationRequest, IntegrationSettings, McpConnectionView, PluginContents, PluginContentsTarget,
+  PluginDirectory,
+} from '@deepseek-ai/dsh-plugin-compat/types'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
@@ -72,6 +75,41 @@ export default class PluginRegistryProbe extends TypertRemoteService {
   async integrations(request: IntegrationRequest): Promise<IntegrationSettings | null> {
     const registry = this.ctx.get('pluginCompat')
     return registry ? registry.integrations(request) : null
+  }
+
+  /**
+   * List the plugins one publisher offers.
+   * @param source - Claude, Codex or fi catalog.
+   * @returns ordered entries, or null when this profile disables the registry.
+   */
+  @Remote
+  async directory(source: DirectorySource): Promise<PluginDirectory | null> {
+    const registry = this.ctx.get('pluginCompat')
+    return registry ? registry.directory(source) : null
+  }
+
+  /**
+   * Stream images for the directory entries on screen, so the browser never contacts a publisher's host.
+   * @param source - catalog that lists the entries.
+   * @param names - entries on screen.
+   * @param signal - lifetime of the browser's list.
+   * @returns each image as the Host receives it.
+   */
+  @Remote({ mode: 'stream' })
+  async *directoryImages(source: DirectorySource, names: readonly string[], signal: AbortSignal): AsyncIterable<DirectoryImage> {
+    const registry = this.ctx.get('pluginCompat')
+    if (registry) yield* registry.directoryImages(source, names, AbortSignal.any([signal, this.lifetime.signal]))
+  }
+
+  /**
+   * Describe a plugin's skills, prompts, agents, MCP servers and hooks without running it.
+   * @param target - installed plugin or directory entry.
+   * @returns its contents, or null when this profile disables the registry.
+   */
+  @Remote
+  async pluginContents(target: PluginContentsTarget): Promise<PluginContents | null> {
+    const registry = this.ctx.get('pluginCompat')
+    return registry ? registry.contents(target) : null
   }
 
   /**

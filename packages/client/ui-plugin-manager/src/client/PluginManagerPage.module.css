@@ -21,6 +21,18 @@
   max-width: 960px;
 }
 
+/* The page's tabs over the selected section. */
+.sections, .sectionPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+}
+
+.sections[hidden] { display: none; }
+
+.sectionPanel { gap: 32px; }
+
 .pageHead {
   display: flex;
   align-items: flex-start;

@@ -178,7 +178,10 @@ const packageFileExtras: Readonly<Record<string, readonly string[]>> = {
   '@deepseek-ai/dsh-app-boot': ['lib/worker/profile-resolution-bootstrap.js'],
   // The settings pages load on demand. The entries of plugin-compat share parser and server chunks.
   '@deepseek-ai/dsh-client-ui-plugin-manager': ['lib/client.*.js'],
-  '@deepseek-ai/dsh-plugin-compat': ['lib/manifest-*.js', 'lib/document-*.js', 'lib/repositories-*.js', 'lib/oauth-*.js', 'lib/command.js', 'lib/tools.js', 'lib/servers-*.js'],
+  '@deepseek-ai/dsh-plugin-compat': [
+    'lib/catalog-*.js', 'lib/contents-*.js', 'lib/directory-*.js', 'lib/manifest-*.js', 'lib/document-*.js', 'lib/repositories-*.js',
+    'lib/runtime-*.js', 'lib/oauth-*.js', 'lib/command.js', 'lib/tools.js', 'lib/servers-*.js', 'lib/server-manifest-*.js',
+  ],
   // Statically linked client libraries keep their stylesheets next to the emitted
   // JavaScript, which imports them by relative path: the compile shell runs
   // them through its own CSS pipeline, so the sheets are published artifacts.

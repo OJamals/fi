@@ -596,7 +596,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-client-ui-plugin-manager`
 
-- `source`: [`packages/client/ui-plugin-manager/src/index.ts:22`](../packages/client/ui-plugin-manager/src/index.ts)
+- `source`: [`packages/client/ui-plugin-manager/src/index.ts:25`](../packages/client/ui-plugin-manager/src/index.ts)
 
 ```ts config-catalog
 /** Registry-probe deadline and process-local cache policy. */
@@ -2408,7 +2408,7 @@ export interface PlanModeConfig {
 
 ## `@deepseek-ai/dsh-plugin-compat`
 
-- `source`: [`packages/extensions/plugin-compat/src/index.ts:24`](../packages/extensions/plugin-compat/src/index.ts)
+- `source`: [`packages/extensions/plugin-compat/src/index.ts:55`](../packages/extensions/plugin-compat/src/index.ts)
 
 ```ts config-catalog
 /** Host configuration for the compatibility document and bounded scans. */
@@ -2429,6 +2429,32 @@ export interface Config {
   readonly maxTotalBytes?: number
   /** Maximum directory entries visited during one scan. */
   readonly maxEntries?: number
+  /** Catalogs offered in the plugin directory. */
+  readonly directory?: Partial<DirectoryConfig>
+}
+
+/** Catalog addresses and limits for the plugin directory. */
+export interface DirectoryConfig {
+  /** GitHub repository holding the Claude plugin marketplace. */
+  readonly claudeRepository: string
+  /** Address of the published install counts for the Claude marketplace. */
+  readonly claudeInstallsUrl: string
+  /** GitHub repository holding the Codex plugin marketplace. */
+  readonly codexRepository: string
+  /** npm registry searched for fi plugins. */
+  readonly npmRegistry: string
+  /** Address that serves single files of a published npm package, used for package icons. */
+  readonly npmFiles: string
+  /** Number of npm packages listed. The npm search API allows at most 250. */
+  readonly npmEntries: number
+  /** Milliseconds before a catalog is read again. */
+  readonly ttlMs: number
+  /** Simultaneous requests for plugin manifests and images. */
+  readonly requests: number
+  /** Largest accepted plugin image in bytes. */
+  readonly maxImageBytes: number
+  /** Largest total of Markdown characters in one plugin's contents. */
+  readonly maxTextChars: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-plugin-compat -->
@@ -2439,7 +2465,8 @@ export interface Config {
 ## `@deepseek-ai/dsh-plugin-manager`
 
 - `inject`: `loader` · `profileContext`
-- `source`: [`packages/boot/plugin-manager/src/index.ts:41`](../packages/boot/plugin-manager/src/index.ts)
+- `refs`: `Volatile` (`@deepseek-ai/cordis`)
+- `source`: [`packages/boot/plugin-manager/src/index.ts:43`](../packages/boot/plugin-manager/src/index.ts)
 
 ```ts config-catalog
 /** The pnpm executable, registries, and limits for diagnostics, lookups and connection checks. */
@@ -2464,7 +2491,22 @@ export interface Config {
    * unless that is npm's own registry or one of these.
    */
   fallbackRegistries?: string[]
+  /** Tools, skills and commands of profile entries that no session can use. Changes apply without a restart. */
+  disabledComponents: Volatile<DisabledComponent[]>
 }
+
+/** Saved switch-off for one component. It has no effect while the entry does not register that name. */
+export interface DisabledComponent {
+  /** Loader entry id. */
+  entry: string
+  /** Which registry holds the component. */
+  kind: ComponentKind
+  /** Unique within its kind. */
+  name: string
+}
+
+/** Kinds of component a profile entry can register for every session. */
+export type ComponentKind = 'tool' | 'skill' | 'command'
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-plugin-manager -->
 

@@ -80,7 +80,7 @@ The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-a
 
 ### Restrict tools per agent
 
-`ctx.tools.restrict(filter)` applies an allow or deny mask to the global tools one agent inherits; masks intersect, scoped registrations stay visible, and the restriction lifts when disposed. `ctx.tools.get(name, scope)` resolves a tool as one scope sees it. A Host-local presenter consumer passes the calling agent when it must match the definition that executed. `ctx.tools.schemas(scope)` returns the visible schemas without the `execute` functions.
+`ctx.tools.restrict(filter)` applies an allow or deny mask to the global tools one agent inherits; masks intersect, scoped registrations stay visible, and the restriction lifts when disposed. `ctx.tools.withhold(rule)` hides tools from every agent by name and owning context, and from execution too; a restriction may still name a withheld tool. `ctx.tools.contributions()` lists every registered tool with its owner, including the withheld ones. The owner is the registering context. A plugin that registers through an agent's context passes its own context as the second argument of `register()`, so that the Plugins page can attribute the tool. `ctx.tools.get(name, scope)` resolves a tool as one scope sees it. A Host-local presenter consumer passes the calling agent when it must match the definition that executed. `ctx.tools.schemas(scope)` returns the visible schemas without the `execute` functions.
 
 An inherited tool can list related names in `deniedWith`. An explicit denial of any listed name removes that tool from schemas, PTC bindings and execution. Allow lists match only the tool’s own name.
 

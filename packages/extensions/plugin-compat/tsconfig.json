@@ -19,7 +19,11 @@
     { "path": "../../core/agent" },
     { "path": "../../core/tools" },
     { "path": "../../skill/skill" },
+    { "path": "../../lsp/lsp" },
+    { "path": "../../lsp/lsp-stdio" },
+    { "path": "../../lsp/tool-lsp" },
     { "path": "../../mcp/mcp-client" },
+    { "path": "../../subprocess/subprocess" },
     { "path": "../../hooks/hooks-claude-code" },
     { "path": "../../hooks/hooks-codex" },
     { "path": "../../workspace/workspace" }

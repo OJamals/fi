@@ -18,7 +18,7 @@ export type ManagedPluginScope =
 export type ManagedPluginOrigin = 'claude' | 'codex'
 
 /** Component kinds the Harness can activate from an imported compatibility plugin. */
-export type ManagedPluginItemKind = 'skill' | 'mcp' | 'hook'
+export type ManagedPluginItemKind = 'skill' | 'prompt' | 'agent' | 'mcp' | 'lsp' | 'hook'
 
 /** Why a declared plugin component cannot activate in the Harness. */
 export interface ManagedPluginDiagnostic {
@@ -110,6 +110,15 @@ interface ServerSettings {
   readonly disabledTools?: readonly string[] | undefined
 }
 
+/** What a person needs to know before signing in to a server. */
+export interface ServerSignIn {
+  /** The publisher expects each person to register an OAuth client, and none is saved. */
+  readonly needsClient: boolean
+  /** Redirect address to register for that client, when the publisher fixes the port. */
+  readonly callback?: string
+  readonly scopes?: readonly string[]
+}
+
 /** Editable fields. Arguments and the endpoint are visible in the settings page. */
 export type ManualServer = ServerSettings & (
   | { readonly transport: 'stdio'; readonly command: string; readonly args: readonly string[]; readonly cwd: string }
@@ -120,6 +129,8 @@ export type ManualServer = ServerSettings & (
 export type ServerChange =
   | { readonly action: 'save'; readonly server: ManualServer; readonly replace: boolean; readonly values?: Readonly<Record<string, string>> }
   | { readonly action: 'tool'; readonly serverName: string; readonly tool: string; readonly enabled: boolean }
+  /** Fill in values the publisher leaves to the person. An empty value removes a saved one. */
+  | { readonly action: 'inputs'; readonly serverName: string; readonly inputs: Readonly<Record<string, string>> }
   | { readonly action: 'disconnect'; readonly serverName: string }
   | { readonly action: 'toggle'; readonly serverName: string; readonly enabled: boolean }
   | { readonly action: 'delete'; readonly serverName: string }
@@ -135,12 +146,108 @@ export interface PluginRepository {
   }[]
 }
 
+/** Publisher catalogs in the plugin directory. `dsh` lists npm packages that declare a fi bundle. */
+export type DirectorySource = ManagedPluginOrigin | 'dsh'
+
+/** One plugin advertised by its publisher's catalog. */
+export interface DirectoryEntry {
+  /** Unique within its source. An npm package name for `dsh`. */
+  readonly name: string
+  readonly title: string
+  readonly description?: string
+  readonly publisher?: string
+  readonly category?: string
+  readonly homepage?: string
+  /** Published popularity in the unit named by the directory's `ranking`. */
+  readonly count?: number
+  /** False when the catalog names no copy the Host may download. */
+  readonly available: boolean
+}
+
+/** One source's entries, most popular first when the publisher reports popularity. */
+export interface PluginDirectory {
+  readonly source: DirectorySource
+  /** All-time installs, downloads in the last month, or the publisher's own order. */
+  readonly ranking: 'installs' | 'downloads' | 'catalog'
+  /** `stale` entries come from an earlier read. `starter` entries ship with fi. Both mean the last read failed. */
+  readonly state: 'current' | 'stale' | 'starter'
+  readonly entries: readonly DirectoryEntry[]
+}
+
+/** Image for one directory entry, embedded so the browser never contacts the publisher's host. */
+export interface DirectoryImage {
+  readonly name: string
+  /** A `data:` URL holding a PNG, JPEG, WebP or SVG image. */
+  readonly image: string
+}
+
+/** Plugin whose declared contents are read: an installed one, or one the directory lists. */
+export type PluginContentsTarget =
+  | { readonly kind: 'installed'; readonly id: ManagedPluginId }
+  | { readonly kind: 'directory'; readonly source: ManagedPluginOrigin; readonly name: string }
+
+/** Kinds of component a plugin can declare, including kinds fi can only display. */
+export type PluginContentKind = ManagedPluginItemKind | 'other'
+
+/** One declared component. Only the names of environment variables and headers are included. */
+export interface PluginContentItem {
+  /** Equals the managed item id for components fi can activate. */
+  readonly id: string
+  readonly kind: PluginContentKind
+  readonly name: string
+  readonly description?: string
+  readonly supported: boolean
+  /** Why fi cannot activate the component. */
+  readonly reason?: string
+  /** Declared settings of a supported component that have no effect in fi. */
+  readonly ignored?: readonly string[]
+  /** Markdown body of a skill, prompt or agent. */
+  readonly text?: string
+  /** The body was cut to fit the response limit. */
+  readonly truncated?: boolean
+  readonly hook?: HookCommand
+  /** Launch details of an MCP server or a language server. */
+  readonly server?: {
+    readonly transport: ManualServer['transport']
+    /** Command line, or the endpoint without its query. */
+    readonly target: string
+    readonly keys: readonly string[]
+    /** Values the person enters before turning the server on. */
+    readonly variables?: readonly string[]
+    /** File extensions a language server handles. */
+    readonly extensions?: readonly string[]
+    /** Program a language server needs and the Host could not find when it read the contents. */
+    readonly missing?: string
+  }
+}
+
+/** Everything one plugin declares, read without running it. */
+export interface PluginContents {
+  readonly name: string
+  readonly title?: string
+  readonly description?: string
+  readonly version?: string
+  readonly publisher?: string
+  readonly homepage?: string
+  readonly license?: string
+  /** Example requests the publisher suggests. */
+  readonly starters: readonly string[]
+  readonly items: readonly PluginContentItem[]
+  /** Reasons the plugin cannot be installed. Empty when it can. */
+  readonly problems: readonly string[]
+  readonly fingerprint: string
+  /** The files of an installed plugin differ from the reviewed ones. */
+  readonly changed?: boolean
+}
+
 /** Integration requests operate on the global registry. Writes require the reviewed revision. */
 export type IntegrationRequest =
   | { readonly action: 'list' }
   | { readonly action: 'repository'; readonly revision: number; readonly repo: string; readonly operation: 'add' | 'refresh' | 'remove' }
   | { readonly action: 'install'; readonly revision: number; readonly repo: string; readonly name: string }
-  | { readonly action: 'authorize'; readonly revision: number; readonly serverName: string; readonly clientId?: string }
+  /** Install a directory entry. The fingerprint identifies the reviewed files that installation can activate. */
+  | { readonly action: 'add'; readonly revision: number; readonly source: ManagedPluginOrigin; readonly name: string; readonly fingerprint: string }
+  | { readonly action: 'authorize'; readonly revision: number; readonly serverName: string; readonly clientId?: string; readonly clientSecret?: string }
   | { readonly action: 'finish'; readonly revision: number; readonly serverName: string }
   | { readonly action: 'test'; readonly revision: number; readonly serverName: string }
   | { readonly action: 'rescan'; readonly revision: number; readonly id: ManagedPluginId }
@@ -178,6 +285,9 @@ export interface IntegrationSettings {
     readonly server: ManualServer
     readonly keys: readonly string[]
     readonly oauth?: 'available' | 'connected'
+    readonly signIn?: ServerSignIn
+    /** Values the publisher leaves to the person. `set` reports whether one is saved. */
+    readonly variables?: readonly { readonly name: string; readonly required: boolean; readonly set: boolean }[]
     readonly plugin?: { readonly id: ManagedPluginId; readonly name: string; readonly item: string; readonly enabled: boolean }
     readonly enabled: boolean
   }[]

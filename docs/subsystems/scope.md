@@ -54,4 +54,6 @@ interface ScopeLayer {
 
 `ScopedLayers<L>` owns the eager global layer and lazily created exact-scope layers. Reads do not create layers: `peek(undefined)` means no overlay, while `merge()` materializes insertion-ordered global named entries followed by scoped shadows. Registrations use one context for both visibility and Cordis effect ownership, collect one synchronous undo before optional notification, return Cordis's exact disposer, and reclaim a scoped layer only when its complete `ScopeLayer` is empty.
 
+A registry that also exposes `contributions()` returns each entry as an `OwnedContribution`: its name, description and the plugin context it belongs to. A `WithholdRule` receives that name and context and answers whether to hide the entry. `ScopedLayers.withhold()` keeps a rule until its owner is disposed, and the registry refuses hidden entries in views and execution. A rule covers every layer.
+
 `NamedEntries<V>` supplies insertion-ordered lookup and live iteration with caller-owned duplicate errors. `AnonymousEntries<V>` gives every append a unique identity so equal values remain independent. Iteration stays live within one nonempty table generation; draining the table detaches existing iterators from later insertions. Both return idempotent exact-entry undos; the shared `EntryValues` implementation interface is not public.

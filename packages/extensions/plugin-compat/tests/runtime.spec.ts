@@ -14,7 +14,8 @@ import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import { describe, expect, it, vi } from 'vitest'
 import { mountManagedPlugins } from '../src/runtime.ts'
 import { PluginCompatService } from '../src/index.ts'
-import type { PluginHook, PluginInventory } from '../src/manifest.ts'
+import type { PluginDocument, PluginHook, PluginInventory } from '../src/manifest.ts'
+import { readServer } from '../src/server-manifest.ts'
 import type { ResolvedManagedPlugin } from '../src/index.ts'
 import type { ManagedPluginId, ManagedPluginItemId } from '../src/types.ts'
 import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
@@ -47,10 +48,13 @@ function resolved(
   root: string,
   pluginId: string,
   enabledItemIds: readonly string[],
-  mcpConfig?: unknown,
+  mcpConfig?: Readonly<Record<string, unknown>>,
   hooks: readonly PluginHook[] = [],
   dialect: PluginInventory['dialect'] = 'codex',
+  documents: readonly PluginDocument[] = [],
 ): ResolvedManagedPlugin {
+  const declaration = mcpConfig && readServer(mcpConfig)
+  if (declaration && 'problem' in declaration) throw new Error(declaration.problem)
   const inventory: PluginInventory = {
     id: `codex:${pluginId}`,
     dialect,
@@ -63,16 +67,19 @@ function resolved(
       source: { path: join(root, 'SKILL.md'), sha256: 'fixture', text: '---\nname: workspace-rule\ndescription: A workspace-local rule.\n---\nUse this workspace only.' },
       resources: [],
     }],
-    mcpServers: mcpConfig === undefined ? [] : [{
+    mcpServers: declaration === undefined ? [] : [{
       id: 'mcp:disabled-server',
       name: 'disabled-server',
-      config: mcpConfig,
+      declaration,
     }],
+    languageServers: [],
     hooks,
+    documents,
     capabilities: [
       { id: 'skill:workspace-rule', kind: 'skill', status: 'supported' },
       ...mcpConfig === undefined ? [] : [{ id: 'mcp:disabled-server', kind: 'mcp' as const, status: 'supported' as const }],
       ...hooks.map(hook => ({ id: hook.id, kind: 'hook' as const, status: 'supported' as const })),
+      ...documents.map(({ id, kind }) => ({ id, kind, status: 'supported' as const })),
     ],
     diagnostics: [],
     sources: [],
@@ -336,51 +343,66 @@ describe('managed compatibility runtime', () => {
     }
   })
 
-  it('rejects a selected MCP server with a non-object configuration before publication', async () => {
-    const fixture = await mkdtemp(join(tmpdir(), 'dsh-plugin-compat-runtime-invalid-mcp-'))
+  it('offers a command only to the person and an agent definition to both, under names that can be typed', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-plugin-compat-runtime-documents-'))
+    const document = (id: string, name: string, body: string, extra: Partial<PluginDocument> = {}): PluginDocument =>
+      ({ id, kind: 'prompt', name, path: join(root, name + '.md'), body, ...extra })
     try {
-      const plugin = resolved(fixture, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', ['mcp:disabled-server'], null)
+      const base = resolved(root, '15151515-1515-4515-8515-151515151515', ['skill:workspace-rule', 'prompt:ship', 'prompt:taken', 'agent:reviewer'], undefined, [], 'claude', [
+        document('prompt:ship', 'ship', 'Run ${CLAUDE_PLUGIN_ROOT}/ship.sh for $ARGUMENTS.\n\n!`git status`'),
+        document('prompt:off', 'off', 'Never shown.'),
+        document('prompt:taken', 'taken', 'Plain.', { description: 'Second.' }),
+        document('agent:reviewer', 'reviewer', 'Review the diff.', { kind: 'agent', description: 'Reviews.', tools: 'Read, Grep' }),
+      ])
+      const plugin = { ...base, inventory: { ...base.inventory, manifest: { name: 'tools' } } }
       const ctx = await harness()
-      ctx.on('agent/created', async ({ agent }) => { await mountManagedPlugins(agent, [plugin]) })
+      ctx.skills.register({ name: 'tools-taken', description: 'Mine.', content: 'Mine.', source: 'runtime' })
+      mountOnCreate(ctx, () => [plugin])
+      const handle = await ctx.agents.create({ sessionId: SessionId('managed-runtime-documents') })
+      const { agent } = handle
+      const skills = await ctx.skills.list({ scope: agent })
+      expect(skills.map(({ name, invocation }) => [name.replace(/-[0-9a-f]{8}$/, '-#'), invocation.modelInvocable, invocation.userInvocable])).toEqual([
+        ['managed-tools-taken-#', false, true], ['managed-tools-workspace-rule-#', true, true],
+        ['tools-reviewer', true, true], ['tools-ship', false, true], ['tools-taken', true, true],
+      ])
+      const content = async (name: string) => (await ctx.skills.get(name, { scope: agent }))?.content
+      expect(await content('tools-ship')).toBe([
+        'In this command, `$ARGUMENTS` is the text after the command name in the user\'s message, and `$1`, `$2` and so on are its words.',
+        'Shell commands written as !`command` have not been run. Run them yourself when you need their output.',
+        `Run ${root}/ship.sh for $ARGUMENTS.`, '!`git status`',
+      ].join('\n\n'))
+      expect(await content('tools-taken')).toBe('Mine.')
+      expect(await content('tools-reviewer')).toMatchInlineSnapshot(`
+        "These are the instructions of a specialized agent. When you can start a subagent, give it the task together with the complete instructions below, because it cannot see this conversation. Otherwise, follow them yourself.
 
-      await expect(ctx.agents.create({ sessionId: SessionId('managed-runtime-invalid-mcp') }))
-        .rejects.toThrow('managed MCP configuration is invalid')
-      expect(ctx.agents.get(SessionId('managed-runtime-invalid-mcp'))).toBeUndefined()
+        The agent is meant to use only these tools: Read, Grep.
+
+        <agent_instructions>
+        Review the diff.
+        </agent_instructions>"
+      `)
+      await handle.dispose()
+      expect((await ctx.skills.list({ scope: agent })).map(skill => skill.name)).toEqual(['tools-taken'])
       await ctx.fiber.dispose()
     } finally {
-      await rm(fixture, { recursive: true, force: true })
+      await rm(root, { recursive: true, force: true })
     }
   })
 
-  it('rejects a selected MCP server that declares neither supported transport before publication', async () => {
-    const fixture = await mkdtemp(join(tmpdir(), 'dsh-plugin-compat-runtime-unsupported-mcp-'))
+  it('keeps the invocation limits a skill declares', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-plugin-compat-runtime-invocation-'))
     try {
-      const plugin = resolved(fixture, 'ffffffff-ffff-4fff-8fff-ffffffffffff', ['mcp:disabled-server'], {})
+      const base = resolved(root, '16161616-1616-4616-8616-161616161616', ['skill:workspace-rule'])
+      const invocation = { modelInvocable: false, userInvocable: true }
+      const plugin = { ...base, inventory: { ...base.inventory, skills: base.inventory.skills.map(skill => ({ ...skill, invocation })) } }
       const ctx = await harness()
-      ctx.on('agent/created', async ({ agent }) => { await mountManagedPlugins(agent, [plugin]) })
-
-      await expect(ctx.agents.create({ sessionId: SessionId('managed-runtime-unsupported-mcp') }))
-        .rejects.toThrow('has no supported transport')
+      mountOnCreate(ctx, () => [plugin])
+      const handle = await ctx.agents.create({ sessionId: SessionId('managed-runtime-invocation') })
+      expect((await ctx.skills.list({ scope: handle.agent }))[0]?.invocation).toEqual(invocation)
+      await handle.dispose()
       await ctx.fiber.dispose()
     } finally {
-      await rm(fixture, { recursive: true, force: true })
-    }
-  })
-
-  it('drops non-string stdio arguments before a selected MCP process fails startup', async () => {
-    const fixture = await mkdtemp(join(tmpdir(), 'dsh-plugin-compat-runtime-invalid-args-'))
-    try {
-      const plugin = resolved(fixture, '14141414-1414-4414-8414-141414141414', ['mcp:disabled-server'], {
-        command: 'false', args: [1], cwd: fixture,
-      })
-      const ctx = await harness()
-      ctx.on('agent/created', async ({ agent }) => { await mountManagedPlugins(agent, [plugin]) })
-
-      await expect(ctx.agents.create({ sessionId: SessionId('managed-runtime-invalid-args') }))
-        .rejects.toThrow(/initial connection or tool synchronization failed/)
-      await ctx.fiber.dispose()
-    } finally {
-      await rm(fixture, { recursive: true, force: true })
+      await rm(root, { recursive: true, force: true })
     }
   })
 
@@ -410,7 +432,7 @@ describe('managed compatibility runtime', () => {
     try {
       const plugin = resolved(fixture, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', ['mcp:disabled-server'], {
         url: 'http://127.0.0.1:1/mcp',
-        headers: { authorization: 'Bearer fixture', ignored: 1 },
+        headers: { authorization: 'Bearer fixture' },
       })
       const ctx = await harness()
       ctx.on('agent/created', async ({ agent }) => { await mountManagedPlugins(agent, [plugin]) })

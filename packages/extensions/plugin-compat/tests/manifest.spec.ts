@@ -127,7 +127,7 @@ describe('local plugin manifest compatibility scanner', () => {
     const result = inspectLocalPlugin(root, { pluginDataDir: join(root, 'data') })
     expect(result.valid).toBe(true)
     expect(result.skills[0]?.resources).toHaveLength(1)
-    expect(result.mcpServers[0]?.config).toEqual({ command: `${result.root}/bin/db`, args: [join(root, 'data')] })
+    expect(result.mcpServers[0]?.declaration.target).toEqual({ transport: 'stdio', command: `${result.root}/bin/db`, args: [join(root, 'data')] })
     expect(result.hooks[0]?.command).toBe(`${result.root}/scripts/start`)
     expect(result.capabilities.some(item => item.id === 'component:agents' && item.status === 'unsupported')).toBe(true)
     expect(isPluginUnchanged(result)).toBe(true)
@@ -229,7 +229,7 @@ describe('local plugin manifest compatibility scanner', () => {
     expect(result.diagnostics.some(item => item.code === 'ambiguous-dialect')).toBe(true)
   })
 
-  it('adds Claude custom skills to the default directory and rejects malformed MCP', () => {
+  it('adds Claude custom skills to the default directory and keeps them when an MCP server is malformed', () => {
     const root = fixture('claude', { name: 'components', skills: ['./extra'], mcpServers: './mcp.json' }, {
       'skills/default/SKILL.md': '---\nname: default\ndescription: Default\n---\n',
       'extra/custom/SKILL.md': '---\nname: custom\ndescription: Custom\n---\n',
@@ -239,9 +239,9 @@ describe('local plugin manifest compatibility scanner', () => {
     const result = inspectLocalPlugin(root)
     expect(result.skills.map(skill => skill.name)).toEqual(['default', 'custom'])
     expect(result.mcpServers).toHaveLength(0)
-    expect(result.valid).toBe(false)
-    expect(result.diagnostics.some(item => item.code === 'unsupported-mcp-transport')).toBe(true)
-    expect(result.diagnostics.some(item => item.code === 'unsupported-component')).toBe(true)
+    expect(result.valid).toBe(true)
+    expect(result.capabilities).toContainEqual({ id: 'mcp:broken', kind: 'mcp', status: 'unsupported', reason: 'it must define either a command or a URL' })
+    expect(result.capabilities).toContainEqual(expect.objectContaining({ id: 'component:apps', status: 'unsupported' }))
   })
 
   it('rejects MCP transports that contradict their declared fields', () => {
@@ -254,7 +254,7 @@ describe('local plugin manifest compatibility scanner', () => {
     })
     const result = inspectLocalPlugin(root)
     expect(result.mcpServers).toHaveLength(0)
-    expect(result.diagnostics.filter(item => item.code === 'unsupported-mcp-transport')).toHaveLength(3)
+    expect(result.capabilities.map(item => item.reason)).toEqual(Array(3).fill('its transport does not match its command or URL'))
   })
 
   it('reports malformed hook groups and command fields instead of dropping them', () => {
@@ -288,18 +288,21 @@ describe('local plugin manifest compatibility scanner', () => {
         args: { command: 'echo', args: [1] },
         env: { command: 'echo', env: { TOKEN: 1 } },
         cwd: { command: 'echo', cwd: '' },
-        auth: { url: 'https://example.test/mcp', bearer_token_env_var: 'TOKEN' },
         headers: { url: 'https://example.test/mcp', headers: { Authorization: 1 } },
       } }),
     })
     const result = inspectLocalPlugin(root)
     expect(result.valid).toBe(false)
     expect(result.diagnostics.map(item => item.code)).toEqual(expect.arrayContaining([
-      'invalid-hooks', 'invalid-mcp-args', 'invalid-mcp-fields', 'invalid-mcp-cwd', 'unsupported-mcp-field',
+      'invalid-hooks',
     ]))
+    expect(Object.fromEntries(result.capabilities.map(item => [item.id, item.reason]))).toEqual({
+      'mcp:args': 'its arguments must be a list of text', 'mcp:env': 'its environment must map names to text',
+      'mcp:cwd': 'its working directory must be text', 'mcp:headers': 'its headers must map names to text',
+    })
   })
 
-  it('rejects non-HTTP MCP URLs, invalid scan bounds, and duplicate capability IDs', () => {
+  it('leaves out non-HTTP MCP URLs and repeated skill names, and rejects invalid scan bounds', () => {
     const root = fixture('claude', { name: 'adversarial', skills: ['./one', './two'], mcpServers: './mcp.json' }, {
       'one/SKILL.md': '---\nname: same\ndescription: One\n---\n',
       'two/SKILL.md': '---\nname: same\ndescription: Two\n---\n',
@@ -310,8 +313,11 @@ describe('local plugin manifest compatibility scanner', () => {
     expect(result.diagnostics.map(item => item.code)).toEqual(expect.arrayContaining(['invalid-scan-bounds']))
 
     const bounded = inspectLocalPlugin(root)
-    expect(bounded.diagnostics.map(item => item.code)).toEqual(expect.arrayContaining(['invalid-mcp-url', 'duplicate-capability-id']))
-    expect(bounded.capabilities.filter(item => item.id === 'skill:same')).toHaveLength(2)
+    expect(bounded.valid).toBe(true)
+    expect(bounded.capabilities.map(({ id, status, reason }) => [id, status, reason])).toEqual([
+      ['skill:same', 'supported', undefined], ['skill:./two', 'unsupported', 'another skill in this plugin has the same name'],
+      ['mcp:file', 'unsupported', 'its address must use http or https'],
+    ])
   })
 
   it('accepts minimal Codex metadata and fingerprints referenced config files', () => {
@@ -360,16 +366,55 @@ describe('local plugin manifest compatibility scanner', () => {
     expect(isPluginUnchanged(result)).toBe(false)
   })
 
-  it('does not expose skills whose execution restrictions are not mapped', () => {
+  it('keeps invocation limits, names ignored skill settings and leaves out skills with their own hooks', () => {
     const root = fixture('claude', { name: 'restricted', skills: './skills' }, {
-      'skills/restricted/SKILL.md': '---\nname: restricted\ndescription: Restricted\ndisable-model-invocation: true\nallowed-tools: [Bash]\n---\n',
+      'skills/restricted/SKILL.md': '---\ndescription: Restricted\ndisable-model-invocation: true\nallowed-tools: [Bash]\n---\n',
+      'skills/guarded/SKILL.md': '---\nname: guarded\ndescription: Guarded\nhooks: {}\n---\n',
     })
     const result = inspectLocalPlugin(root)
     expect(result.valid).toBe(true)
-    expect(result.skills).toHaveLength(1)
-    expect(result.capabilities).toContainEqual(expect.objectContaining({
-      id: 'skill:restricted', status: 'unsupported',
-    }))
+    expect(result.skills.find(skill => skill.name === 'restricted')?.invocation).toEqual({ modelInvocable: false, userInvocable: true })
+    expect(result.capabilities).toEqual([
+      expect.objectContaining({ id: 'skill:guarded', status: 'unsupported', reason: expect.stringContaining('its own hooks') as string }),
+      expect.objectContaining({ id: 'skill:restricted', status: 'supported', ignored: ['allowed-tools'] }),
+    ])
+  })
+
+  it('chooses the skill nearest the root when a plugin ships another copy below it', () => {
+    const skill = (text: string): string => `---\nname: deploy\ndescription: ${text}\n---\n`
+    const root = fixture('claude', { name: 'copies' }, {
+      'skills/a/upstream/SKILL.md': skill('Upstream'), 'skills/deploy/SKILL.md': skill('Own'), 'skills/deploy/notes/SKILL.md': '# Notes only',
+    })
+    const { skills, capabilities, valid } = inspectLocalPlugin(root)
+    expect(valid).toBe(true)
+    expect(skills.find(item => item.id === 'skill:deploy')?.description).toBe('Own')
+    expect(capabilities.map(({ id, status }) => [id, status])).toEqual([
+      ['skill:./skills/a/upstream', 'unsupported'], ['skill:deploy', 'supported'], ['skill:notes', 'unsupported'],
+    ])
+  })
+
+  it('reads Claude commands and agents without changing the fingerprint of plugins installed before', () => {
+    const files = { 'skills/a/SKILL.md': '---\nname: a\ndescription: A\n---\n' }
+    const root = fixture('claude', { name: 'documents' }, files)
+    const before = inspectLocalPlugin(root)
+    expect(before.documentsFingerprint).toBeUndefined()
+    mkdirSync(join(root, 'commands/git'), { recursive: true })
+    mkdirSync(join(root, 'agents'))
+    writeFileSync(join(root, 'commands/git/ship.md'), '---\ndescription: Ship it\n---\nShip $1')
+    writeFileSync(join(root, 'commands/empty.md'), '---\ndescription: Empty\n---\n')
+    writeFileSync(join(root, 'agents/reviewer.md'), '---\nname: reviewer\ndescription: Reviews\ntools: [Read, Grep]\n---\nReview')
+    writeFileSync(join(root, 'agents/README.md'), 'About these agents')
+    const after = inspectLocalPlugin(root)
+    expect(after.fingerprint).toBe(before.fingerprint)
+    expect(after.capabilities.filter(item => item.kind !== 'skill').map(({ id, status, ignored }) => [id, status, ignored])).toEqual([
+      ['prompt:commands/empty.md', 'unsupported', undefined], ['prompt:commands/git/ship.md', 'supported', undefined],
+      ['agent:agents/README.md', 'unsupported', undefined], ['agent:agents/reviewer.md', 'supported', ['tools']],
+    ])
+    expect(after.documents.find(item => item.name === 'git:ship')).toMatchObject({ description: 'Ship it', body: 'Ship $1' })
+    writeFileSync(join(root, 'commands/git/ship.md'), 'Ship something else')
+    const changed = inspectLocalPlugin(root)
+    expect(changed.fingerprint).toBe(before.fingerprint)
+    expect(changed.documentsFingerprint).not.toBe(after.documentsFingerprint)
   })
 
   it('rejects a manifest parent symlink escape and keeps source order stable', () => {
@@ -403,8 +448,9 @@ describe('local plugin manifest compatibility scanner', () => {
     const result = inspectLocalPlugin(root, { pluginDataDir: join(root, 'data'), projectDir: join(root, 'project') })
     expect(result.valid).toBe(true)
     expect(result.mcpServers.map(server => server.name)).toEqual(['shell', 'remote'])
-    expect(result.mcpServers[0]?.config).toMatchObject({
-      command: `${result.root}/bin/server`, args: ['--data', join(root, 'data')], cwd: join(root, 'project'), env: { PLUGIN_DATA: join(root, 'data') },
+    expect(result.mcpServers[0]?.declaration).toMatchObject({
+      target: { command: `${result.root}/bin/server`, args: ['--data', join(root, 'data')], cwd: join(root, 'project') },
+      values: { PLUGIN_DATA: join(root, 'data') }, variables: [],
     })
     expect(result.hooks).toContainEqual(expect.objectContaining({ event: 'PreToolUse', command: `${result.root}/bin/hook`, timeoutSec: 0 }))
   })
@@ -420,9 +466,12 @@ describe('local plugin manifest compatibility scanner', () => {
     expect(result.valid).toBe(false)
     expect(result.diagnostics.map(item => item.code)).toEqual(expect.arrayContaining([
       'invalid-name', 'unknown-manifest-field', 'invalid-skill-path', 'path-not-relative', 'missing-path',
-      'invalid-mcp', 'invalid-mcp-server', 'unsupported-mcp-transport', 'unsupported-mcp-auth',
-      'invalid-hooks', 'invalid-hook-groups', 'invalid-hook-type',
+      'invalid-mcp', 'invalid-hooks', 'invalid-hook-groups', 'invalid-hook-type',
     ]))
+    expect(Object.fromEntries(result.capabilities.map(item => [item.id, item.reason]))).toMatchObject({
+      'mcp:bad': 'its settings must be an object', 'mcp:typed': 'fi does not support its transport "socket"',
+      'mcp:transported': 'fi does not support its transport "socket"', 'mcp:auth': 'fi does not support its authentication settings',
+    })
   })
 
   it('parses default hook and MCP files, then reports malformed fallback documents', () => {
@@ -451,10 +500,10 @@ describe('local plugin manifest compatibility scanner', () => {
     })
     const result = inspectLocalPlugin(root)
     expect(result.skills).toHaveLength(2)
-    expect(result.valid).toBe(false)
-    expect(result.diagnostics.map(item => item.code)).toEqual(expect.arrayContaining([
-      'missing-skill-name', 'missing-skill-description', 'invalid-skill-frontmatter',
-    ]))
+    expect(result.valid).toBe(true)
+    expect(result.capabilities.map(({ status, reason }) => [status, reason])).toEqual([
+      ['unsupported', 'its header is not valid YAML'], ['unsupported', 'it has no description'],
+    ])
 
     const fileRoot = join(tempRoot(), 'not-a-directory')
     writeFileSync(fileRoot, 'file')

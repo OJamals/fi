@@ -21,3 +21,13 @@ export function initialCatalog(): PluginRepository[] {
     },
   ]
 }
+
+/**
+ * GitHub owners of third-party plugins that Anthropic keeps in its own repository. The catalog names no owner
+ * for them, and Anthropic's image would misattribute them.
+ */
+export const VENDORED_OWNERS: ReadonlyMap<string, string> = new Map([
+  ['asana', 'Asana'], ['context7', 'upstash'], ['discord', 'discord'], ['firebase', 'firebase'], ['github', 'github'],
+  ['gitlab', 'gitlabhq'], ['laravel-boost', 'laravel'], ['linear', 'linear'], ['playwright', 'microsoft'],
+  ['serena', 'oraios'], ['telegram', 'telegramdesktop'], ['terraform', 'hashicorp'],
+])

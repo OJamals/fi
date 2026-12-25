@@ -1,7 +1,7 @@
 /** Validate manual MCP settings at both the disk and user-input boundaries. */
 import { isAbsolute } from 'node:path'
-import { validateHeaderName, validateHeaderValue } from 'node:http'
 import z from 'zod'
+import { missingInputs, references, resolveInputs, usableValues } from './server-manifest.ts'
 import type { ManualServer, ServerChange } from './types.ts'
 
 const text = z.string().refine(value => !value.includes('\0'))
@@ -18,8 +18,10 @@ const settings = z.discriminatedUnion('transport', [
   }),
   z.strictObject({
     ...common, transport: z.literal('streamable-http'),
-    url: z.url({ protocol: /^https?$/ }).refine((value) => {
-      if (!URL.canParse(value)) return false
+    url: z.string().trim().refine((value) => {
+      // The address is checked again once its values are entered.
+      if (references([value]).length > 0) return !value.includes('?')
+      if (!/^https?:/i.test(value) || !URL.canParse(value)) return false
       const url = new URL(value)
       return !url.username && !url.password && !url.hash && !url.search
     }),
@@ -31,25 +33,26 @@ export const storedServer = z.strictObject({
   query: z.string().regex(/^\?[^#\r\n]*$/).optional(),
   fromManifest: z.literal(true).optional(),
   oauth: z.enum(['available', 'connected']).optional(),
+  /** Names the publisher leaves to the person. */
+  variables: z.array(z.strictObject({ name: z.string().min(1), required: z.boolean() })).optional(),
+  /** Entered values by variable name. */
+  inputs: z.record(z.string(), text.refine(value => value !== '' && !/[\r\n]/.test(value))).optional(),
+  signIn: z.strictObject({
+    clientId: z.string().optional(), scopes: z.array(z.string()).optional(), callbackPort: z.int().optional(),
+    resource: z.string().optional(), ownClient: z.literal(true).optional(),
+  }).optional(),
+  login: z.strictObject({
+    client: z.strictObject({ client_id: z.string(), client_secret: z.string().optional(), issuer: z.string().optional() }),
+    /** The person registered this client, so a later sign-in can reuse it. */
+    own: z.literal(true).optional(),
+    refreshToken: z.string().optional(),
+    expiresAt: z.number().optional(),
+  }).optional(),
   server: settings,
   enabled: z.boolean(),
   values: z.record(z.string(), text),
-}).refine(({ server, values }) => {
-  for (const [key, value] of Object.entries(values)) {
-    if (server.transport === 'stdio') {
-      if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(key)) return false
-    } else {
-      if (/^(?:host|content-length|transfer-encoding|mcp-session-id|connection)$/i.test(key)) return false
-      try {
-        validateHeaderName(key)
-        validateHeaderValue(key, value)
-      } catch (_invalidHeader) {
-        return false
-      }
-    }
-  }
-  return true
-})
+}).refine(({ server, values, variables }) => usableValues(server.transport, values)
+  && (server.transport === 'stdio' || variables !== undefined || references([server.url]).length === 0))
 
 /** Standalone server names must be unique within the registry. */
 export const manualServers = z.array(storedServer).refine(entries =>
@@ -61,6 +64,15 @@ function sameTarget(a: ManualServer, b: ManualServer): boolean {
   return a.transport === 'stdio'
     ? b.transport === 'stdio' && a.command === b.command && a.cwd === b.cwd && JSON.stringify(a.args) === JSON.stringify(b.args)
     : b.transport === 'streamable-http' && a.url === b.url
+}
+
+/**
+ * Refuse to turn on a server that would start with an unfilled value.
+ * @param entry - saved server settings.
+ */
+export function requireInputs(entry: z.infer<typeof storedServer>): void {
+  const missing = missingInputs(entry)
+  if (missing.length > 0) throw new Error(`Enter ${missing.join(', ')} before turning this server on.`)
 }
 
 /**
@@ -78,9 +90,18 @@ export function updateServers(servers: Stored, change: ServerChange): Stored {
     if (!parsed.success) throw new Error('Invalid MCP server settings')
     const same = current && sameTarget(current.server, parsed.data)
     if (current && !same && Object.keys(current.values).length && !change.values) throw new Error('Replace credentials for the new MCP target')
+    const values = change.values ?? current?.values ?? {}
+    // Text the person replaced may have held the only use of a variable.
+    const used = new Set(references(parsed.data.transport === 'stdio'
+      ? [parsed.data.command, ...parsed.data.args, parsed.data.cwd, ...Object.values(values)]
+      : [parsed.data.url, current?.query ?? '', ...Object.values(values)]).map(item => item.name))
+    const variables = current?.variables?.filter(item => used.has(item.name))
     const next = {
       server: { ...parsed.data, ...current?.server.disabledTools && { disabledTools: current.server.disabledTools } },
-      enabled: false, values: change.values ?? current?.values ?? {},
+      enabled: false, values,
+      ...variables?.length && { variables, ...current?.inputs && { inputs: current.inputs } },
+      ...same && current.signIn && { signIn: current.signIn },
+      ...same && current.login && { login: current.login },
       ...same && current.query && { query: current.query },
       ...same && current.oauth && { oauth: change.values ? 'available' : current.oauth },
     }
@@ -90,6 +111,16 @@ export function updateServers(servers: Stored, change: ServerChange): Stored {
   }
   if (!current) throw new Error('Unknown MCP server')
   if (change.action === 'delete') return servers.filter(entry => entry !== current)
+  if (change.action === 'inputs') {
+    const known = new Set(current.variables?.map(item => item.name))
+    const inputs = { ...current.inputs, ...change.inputs }
+    if (Object.keys(change.inputs).some(name => !known.has(name))) throw new Error('Unknown MCP server value')
+    current.inputs = Object.fromEntries(Object.entries(inputs).filter(([, value]) => value !== ''))
+    current.enabled = false
+    if (!storedServer.safeParse(current).success) throw new Error('A value must be a single line of text')
+    if (missingInputs(current).length === 0) resolveInputs(current)
+    return servers
+  }
   if (change.action === 'tool') {
     if (!change.tool) throw new Error('Missing MCP tool name')
     const disabled = new Set(current.server.disabledTools)
@@ -99,8 +130,12 @@ export function updateServers(servers: Stored, change: ServerChange): Stored {
   } else if (change.action === 'disconnect') {
     if (current.oauth !== 'connected') throw new Error('MCP server has no OAuth sign-in')
     delete current.values.Authorization
+    delete current.login
     current.oauth = 'available'
     current.enabled = false
-  } else current.enabled = change.enabled
+  } else {
+    if (change.enabled) requireInputs(current)
+    current.enabled = change.enabled
+  }
   return servers
 }

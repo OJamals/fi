@@ -1269,4 +1269,41 @@ describe('SkillRegistry scoped layers', () => {
     expect(await ctx.skills.list({ scope })).toEqual([])
     await preset.dispose()
   })
+
+  it('withholds skills by owner in every layer and shows a skill of the same name from another owner instead', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SkillRegistry)
+    let owner!: Context
+    await ctx.plugin(Object.assign((inner: Context) => {
+      owner = inner
+      inner.skills.register({ name: 'review', description: 'Plugin review', content: 'Plugin.', source: 'runtime' })
+      registerProvider(inner, new MemoryProvider([memorySkill('deploy', 'Plugin deploy', 5)]))
+    }, { inject: ['skills'] }))
+    registerProvider(ctx, { name: 'user',
+      list: async () => [{ ...memorySkill('review', 'User review', 900), provider: 'user' }],
+      get: async candidate => ({ ...candidate, content: 'User.' }) })
+    const names = async () => (await ctx.skills.list()).map(({ name, description }) => [name, description])
+    expect(await names()).toEqual([['deploy', 'Plugin deploy'], ['review', 'Plugin review']])
+    const contributions = await ctx.skills.contributions()
+    expect(contributions.map(({ name, description, owner: by }) => [name, description, by.fiber === owner.fiber])).toEqual([
+      ['review', 'Plugin review', true], ['deploy', 'Plugin deploy', true], ['review', 'User review', false],
+    ])
+    const show = ctx.skills.withhold((_name, by) => by.fiber === owner.fiber)
+    expect(await names()).toEqual([['review', 'User review']])
+    expect((await ctx.skills.get('review'))?.content).toBe('User.')
+    expect(await ctx.skills.get('deploy')).toBeUndefined()
+    const scope = {}
+    const preset = createScope(ctx, scope)
+    scopedSkills(preset.ctx).register({ name: 'deploy', description: 'Own deploy', content: 'Own.', source: 'runtime' })
+    expect((await ctx.skills.list({ scope })).map(({ description }) => description)).toEqual(['Own deploy', 'User review'])
+    expect((await ctx.skills.contributions()).map(({ description }) => description)).toEqual([
+      'Plugin review', 'Plugin deploy', 'User review', 'Own deploy',
+    ])
+    const showOwn = ctx.skills.withhold(name => name === 'deploy')
+    expect((await ctx.skills.list({ scope })).map(({ description }) => description)).toEqual(['User review'])
+    showOwn()
+    await preset.dispose()
+    show()
+    expect((await ctx.skills.get('review'))?.content).toBe('Plugin.')
+  })
 })

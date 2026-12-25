@@ -33,6 +33,7 @@ import type {
   FetchFunction,
   Model,
   Models,
+  ModelsError,
   ModelThinkingLevel,
   MutableModels,
   ProviderHeaders,
@@ -182,6 +183,15 @@ export interface PiAiAdapterOptions {
    * outside a saved selection. Missing or failed listeners add no models.
    */
   resolveLiveModels?: (request: PiAiLiveModelsContext) => Promise<readonly PiAiLiveModel[]>
+  /**
+   * Observe a stored subscription sign-in that could not be read or renewed
+   * while listing models. The route then lists its installed catalog only.
+   * Called once per route until its sign-in resolves again. `code` is pi-ai's
+   * error code: `oauth` for a failed renewal, `auth` for a failed credential
+   * read. The error message is withheld because it can quote a token
+   * endpoint's reply.
+   */
+  onSignInUnusable?: (detail: { provider: string; code: string }) => void
   /** Resolve the optional durable attachment service at request time. */
   resolveAttachments?: () => AttachmentStore | undefined
   /** Bridge one attachment reference into the current model-tool execution world. */
@@ -335,6 +345,8 @@ function imagePolicy(model: Model<Api>, profile: ResolvedPiAiProviderProfile): P
  */
 export class PiAiAdapter extends LlmAdapter {
   private snapshot: PiAiSnapshot | undefined
+  /** Routes whose unusable sign-in is already reported. */
+  private readonly unusableSignIns = new Set<string>()
 
   constructor(private readonly config: PiAiAdapterOptions) {
     super()
@@ -445,8 +457,18 @@ export class PiAiAdapter extends LlmAdapter {
     const templates = snapshot.models.getModels(provider)
     if (templates.length === 0) return []
     if (snapshot.models.getProvider(provider)?.auth.oauth?.isSubscription !== true) return []
-    const resolution = await snapshot.models.getAuth(provider, signal === undefined ? {} : { signal })
-      .catch(() => undefined)
+    let resolution: Awaited<ReturnType<typeof snapshot.models.getAuth>>
+    try {
+      resolution = await snapshot.models.getAuth(provider, signal === undefined ? {} : { signal })
+    } catch (error) {
+      if (!signal?.aborted && !this.unusableSignIns.has(provider)) {
+        this.unusableSignIns.add(provider)
+        // Except for caller cancellation, `getAuth` rejects only with `ModelsError`.
+        this.config.onSignInUnusable?.({ provider, code: (error as ModelsError).code })
+      }
+      return []
+    }
+    this.unusableSignIns.delete(provider)
     if (resolution?.source !== 'OAuth' || typeof resolution.auth.apiKey !== 'string') return []
     return this.config.resolveLiveModels({
       provider,

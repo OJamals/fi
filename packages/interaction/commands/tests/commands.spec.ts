@@ -673,4 +673,27 @@ describe('command attachments', () => {
       data: { kind: 'error', text: 'disk gone' },
     })
   })
+
+  it('withholds commands by owner from discovery and lookup, and keeps shadows from other owners', async () => {
+    const ctx = await mount()
+    const { scope, agent } = await mintAgentScope(ctx, 'withheld')
+    let owner!: Context
+    await ctx.plugin(Object.assign((inner: Context) => {
+      owner = inner
+      inner.commands.register(command('ship'))
+      inner.commands.register(command('plan'))
+    }, { inject: ['commands'] }))
+    ctx.commands.register(command('ship2'))
+    expect(ctx.commands.contributions().map(({ name, description, owner: by }) => [name, description, by.fiber === owner.fiber])).toEqual([
+      ['ship', 'command ship', true], ['plan', 'command plan', true], ['ship2', 'command ship2', false],
+    ])
+    const show = ctx.commands.withhold((name, by) => name.startsWith('ship') && by.fiber === owner.fiber)
+    expect(ctx.commands.list(agent).map(({ name }) => name)).toEqual(['plan', 'ship2'])
+    expect(ctx.commands.find(agent, 'ship')).toBeUndefined()
+    const undo = scope.ctx.commands.register(command('ship', 'scoped'))
+    expect(ctx.commands.list(agent).map(({ name }) => name)).toEqual(['plan', 'ship', 'ship2'])
+    undo()
+    show()
+    expect(ctx.commands.find(agent, 'ship')?.name).toBe('ship')
+  })
 })

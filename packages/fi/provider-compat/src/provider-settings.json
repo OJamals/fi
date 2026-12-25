@@ -13,7 +13,7 @@
     "transportSourceUrl": "https://github.com/anomalyco/opencode/blob/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/core/src/model-resolver.ts"
   },
   "grokCode": {
-    "version": "1.0.112",
+    "version": "1.0.116",
     "releaseUrl": "https://x.ai/cli/stable",
     "oauthClientId": "b1a00492-073a-47ea-816f-4c329264a828",
     "oauthScopes": [
@@ -34,10 +34,10 @@
     "clientIdentifier": "grok-shell",
     "clientMode": "headless",
     "releaseEvidence": {
-      "version": "1.0.112",
+      "version": "1.0.116",
       "sourceUrl": "https://x.ai/cli/stable",
-      "retrievedAt": "2026-12-15T06:09:52.948Z",
-      "responseSha256": "eb832b691fe8dd83bc782dfb3123bea046dc10527bab0ae8bf5f00fa785c0c9b"
+      "retrievedAt": "2026-12-25T06:35:39.635Z",
+      "responseSha256": "3fe8e4f950003ca6ec4ff958e2305144c39f48b0c0b40cfb4a055fa6866ca2a1"
     }
   },
   "antigravityCli": {
@@ -73,78 +73,68 @@
     },
     "releaseUrl": "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/darwin_arm64.json",
     "corroborationUrl": "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/latest",
-    "latestReleaseVersion": "1.5.31",
+    "latestReleaseVersion": "1.6.4",
     "releaseEvidence": {
-      "version": "1.5.31",
+      "version": "1.6.4",
       "sourceUrl": "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/darwin_arm64.json",
-      "retrievedAt": "2026-12-15T06:09:52.948Z",
-      "responseSha256": "38d037d44a0a3d13766a23a7b7bb5a8f8316c0f1314c3c3334409b0db3637e0f",
+      "retrievedAt": "2026-12-25T06:35:39.635Z",
+      "responseSha256": "a22d1882b8babd45d92eb547dec72982540225455afadea332d68501c8d5c617",
       "artifact": {
         "name": "cli_mac_arm64.tar.gz",
-        "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.31-6688508300099584/darwin-arm/cli_mac_arm64.tar.gz",
-        "sha512": "2020075cd98915b64e9dbeb2344ad774e6b1119b568473b492e94c7943f2524d80d2f9b31f685b1c1a84e55d89c8648d9ef8dc6b25221bd3e3968b7b01fce76b"
+        "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.4-4620199824064512/darwin-arm/cli_mac_arm64.tar.gz",
+        "sha512": "e250fdfbb7203499e66f1516668378a42695ce4500808cfc2bed571579c0f567d66fd7918c60782021685642cf4ac1ccb371f8785e5b3c69b6ea97b6b43c31e9"
       },
       "corroboration": {
         "sourceUrl": "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/latest",
-        "responseSha256": "8c27831bf4c2efaa7c01f72dbaed75458f2a7c7cba8051a09d72d5bee8d3b4ec",
-        "releasePageUrl": "https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.31",
-        "publishedAt": "2026-12-15T01:51:04Z",
+        "responseSha256": "a3dfe6fc460106184ebf330e395f56b30b02e07db7594b12462299106c7204bc",
+        "releasePageUrl": "https://github.com/google-antigravity/antigravity-cli/releases/tag/1.6.4",
+        "publishedAt": "2026-12-24T04:25:48Z",
         "artifacts": [
           {
             "name": "agy_cli_linux_arm64.tar.gz",
-            "url": "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.31/agy_cli_linux_arm64.tar.gz",
-            "sha256": "821aa8ed33fc494b53f178b1a77b6fb9e9bbb4fd3f9e41ea32fb6ded19be4d08"
-          },
-          {
-            "name": "agy_cli_linux_arm64_musl.tar.gz",
-            "url": "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.31/agy_cli_linux_arm64_musl.tar.gz",
-            "sha256": "b9c2bb007d25f4939efa4556607c44fd56e4fe255f7806d43eab6ca84e5bdc1b"
+            "url": "https://github.com/google-antigravity/antigravity-cli/releases/download/1.6.4/agy_cli_linux_arm64.tar.gz",
+            "sha256": "eeade1b2b4f13bb950c1eceea202ba3ed3476ddc09a356ee442c711293361564"
           },
           {
             "name": "agy_cli_linux_x64.tar.gz",
-            "url": "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.31/agy_cli_linux_x64.tar.gz",
-            "sha256": "5aa8b7ef5fe9c5d008bfceeb9db6ad9519f5a4be4b32d15711e5991e9138d076"
-          },
-          {
-            "name": "agy_cli_linux_x64_musl.tar.gz",
-            "url": "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.31/agy_cli_linux_x64_musl.tar.gz",
-            "sha256": "5e9d60d67799b09bfbd223a847f87a6ba268f5d5dda16126ab83fce240909e4b"
+            "url": "https://github.com/google-antigravity/antigravity-cli/releases/download/1.6.4/agy_cli_linux_x64.tar.gz",
+            "sha256": "67034c90fbd89a50bf474a1031c2aef8a4af9233ee9bab085a103636cd417ff0"
           },
           {
             "name": "agy_cli_mac_arm64.tar.gz",
-            "url": "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.31/agy_cli_mac_arm64.tar.gz",
-            "sha256": "34752db78cee0e846f225385ed9d8d5db021a06c106758638b778fdccdd65d51"
+            "url": "https://github.com/google-antigravity/antigravity-cli/releases/download/1.6.4/agy_cli_mac_arm64.tar.gz",
+            "sha256": "3efb2d78bd8f0d22fa8114b04c915b242511fe7c857ebba16ab70a7126fa5ad8"
           },
           {
             "name": "agy_cli_mac_x64.tar.gz",
-            "url": "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.31/agy_cli_mac_x64.tar.gz",
-            "sha256": "a94d2c4f0c5938c9ff7dc729ff0dc19cb6fb29af49c0534f5c99f340a75f69b6"
+            "url": "https://github.com/google-antigravity/antigravity-cli/releases/download/1.6.4/agy_cli_mac_x64.tar.gz",
+            "sha256": "9429e0cc40d6c7cca1318101afb1896cfd5ac841b27ae7100b5293fa034ef5d7"
           },
           {
             "name": "agy_cli_windows_arm64.zip",
-            "url": "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.31/agy_cli_windows_arm64.zip",
-            "sha256": "c2e5377c26119569d78adcd99df5ee6da9eb7657014dec7e27366d5e263c5472"
+            "url": "https://github.com/google-antigravity/antigravity-cli/releases/download/1.6.4/agy_cli_windows_arm64.zip",
+            "sha256": "6be256cb9d37cab785113119020a53035896c51cea8f431652ca4518f5c77df1"
           },
           {
             "name": "agy_cli_windows_x64.zip",
-            "url": "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.31/agy_cli_windows_x64.zip",
-            "sha256": "974bc5f3ec31b2680b51ac274e8d7bbcfdfb8b89646569b47ff388c92fb04461"
+            "url": "https://github.com/google-antigravity/antigravity-cli/releases/download/1.6.4/agy_cli_windows_x64.zip",
+            "sha256": "a8b1416142140342d262122c5047fc48a34d7dd8f9f0eb13f7454a5f528b1883"
           }
         ]
       },
       "verifiedArtifact": {
         "name": "cli_mac_arm64.tar.gz",
-        "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.31-6688508300099584/darwin-arm/cli_mac_arm64.tar.gz",
-        "sha512": "2020075cd98915b64e9dbeb2344ad774e6b1119b568473b492e94c7943f2524d80d2f9b31f685b1c1a84e55d89c8648d9ef8dc6b25221bd3e3968b7b01fce76b",
-        "sha256": "34752db78cee0e846f225385ed9d8d5db021a06c106758638b778fdccdd65d51",
-        "size": 102184103
+        "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.4-4620199824064512/darwin-arm/cli_mac_arm64.tar.gz",
+        "sha512": "e250fdfbb7203499e66f1516668378a42695ce4500808cfc2bed571579c0f567d66fd7918c60782021685642cf4ac1ccb371f8785e5b3c69b6ea97b6b43c31e9",
+        "sha256": "3efb2d78bd8f0d22fa8114b04c915b242511fe7c857ebba16ab70a7126fa5ad8",
+        "size": 113847356
       }
     }
   },
   "claudeCode": {
     "version": "2.1.347",
     "entrypoint": "sdk-cli",
-    "latestReleaseVersion": "2.1.347",
+    "latestReleaseVersion": "2.1.358",
     "fingerprintCapturedVersion": "2.1.347",
     "fingerprintEvidence": {
       "version": "2.1.347",
@@ -241,10 +231,10 @@
       "token-counting-2024-11-01"
     ],
     "releaseEvidence": {
-      "version": "2.1.347",
+      "version": "2.1.358",
       "sourceUrl": "https://registry.npmjs.org/@anthropic-ai/claude-code/latest",
-      "retrievedAt": "2026-12-15T06:09:52.948Z",
-      "responseSha256": "b4c4ccfaa2ddaed0dcaaa3c310d40cca4b529b919ec2f5a6400543738f34635e"
+      "retrievedAt": "2026-12-25T06:35:39.635Z",
+      "responseSha256": "afa2b810c95c4290bc87cad8471c30a39e19f939f5fe63d3242ba9c1abb1a7a8"
     },
     "modelMessageBetas": {
       "claude-sonnet-5-5": [
@@ -311,7 +301,7 @@
     }
   },
   "codexCli": {
-    "version": "0.177.4",
+    "version": "0.180.0",
     "releaseUrl": "https://registry.npmjs.org/@openai/codex/latest",
     "baseUrl": "https://chatgpt.com/backend-api",
     "responsesPath": "/codex/responses",
@@ -333,10 +323,10 @@
       ]
     },
     "releaseEvidence": {
-      "version": "0.177.4",
+      "version": "0.180.0",
       "sourceUrl": "https://registry.npmjs.org/@openai/codex/latest",
-      "retrievedAt": "2026-12-15T06:09:52.948Z",
-      "responseSha256": "103edb07b90c2e5c06f97c26f786d5d34a9dd8164d44b1b5ae91f831df01b579"
+      "retrievedAt": "2026-12-25T06:35:39.635Z",
+      "responseSha256": "b0940d3c64fcdf21e0840a23314021f1e03801a79c373bf0d178b1fb96a95be6"
     }
   }
 }

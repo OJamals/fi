@@ -16,7 +16,7 @@ import {
   SCAFFOLD_DEFAULTS_BUNDLE, assertFixtureInventory, captureStableAria, compareOrRefreshGolden,
   launchWebScaffold, watchConsole, webSnapshotMode, type WebScaffold,
 } from './scaffold.ts'
-import { ZH_BROWSER_LOCALE, connectFreshWorkspaceZh, openSettings, saveFailureShot } from './support.ts'
+import { ZH_BROWSER_LOCALE, connectFreshWorkspaceZh, openSettings, saveFailureShot, showInstalledPlugins } from './support.ts'
 
 const SNAPSHOT_DIR = fileURLToPath(new URL('./expected/plugin-manager', import.meta.url))
 const MANAGER_EXPECTED = join(SNAPSHOT_DIR, 'manager.expected.md')
@@ -86,6 +86,7 @@ describe('web e2e: plugin manager', () => {
       await panel.getByRole('button', { name: /^返回/ }).first().click()
     }
     await panel.getByRole('heading', { name: '插件', exact: true }).waitFor({ timeout: 10_000 })
+    await showInstalledPlugins(page)
     return panel
   }
 
@@ -114,6 +115,7 @@ describe('web e2e: plugin manager', () => {
         await probe.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
         await probe.waitForSelector('[class*="frame"]', { timeout: 30_000 })
         await probe.getByRole('navigation', { name: '全局面板' }).getByRole('button', { name: '插件', exact: true }).click()
+        await showInstalledPlugins(probe)
         await expect.poll(() => spy.mock.calls.length, { timeout: 10_000 }).toBeGreaterThan(0)
         const panel = probe.locator('[data-plugin-panel]')
         const skeleton = panel.locator('[data-plugin-loading]')
@@ -124,9 +126,8 @@ describe('web e2e: plugin manager', () => {
         expect(await skeleton.getAttribute('aria-label')).toBe('正在读取插件…')
         expect(await panel.getAttribute('aria-busy')).toBe('true')
         const actions = panel.locator(':scope > header > div:last-child button')
-        expect(await actions.count()).toBe(3)
+        expect(await actions.count()).toBe(2)
         expect(await panel.getByRole('button', { name: '刷新', exact: true }).isDisabled()).toBe(true)
-        expect(await panel.getByRole('button', { name: '插件仓库', exact: true }).isEnabled()).toBe(true)
         expect(await panel.getByRole('button', { name: '添加插件', exact: true }).isDisabled()).toBe(true)
         expect(await panel.getByRole('button', { name: '插件说明' }).isEnabled()).toBe(true)
         const loadingAria = await captureStableAria(probe, '[data-plugin-panel]', scaffold.workspaceCwd)
@@ -232,6 +233,7 @@ describe('web e2e: plugin manager', () => {
       await probe.clock.install()
       await probe.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
       await probe.getByRole('navigation', { name: '全局面板' }).getByRole('button', { name: '插件', exact: true }).click()
+      await showInstalledPlugins(probe)
       const panel = probe.locator('[data-plugin-panel]')
       const refresh = panel.getByRole('button', { name: '刷新', exact: true })
       const add = panel.getByRole('button', { name: '添加插件', exact: true })
@@ -269,8 +271,6 @@ describe('web e2e: plugin manager', () => {
         await tooltip.waitFor({ state: 'detached' })
 
         await add.focus()
-        await probe.keyboard.press('Shift+Tab')
-        expect(await panel.getByRole('button', { name: '插件仓库' }).evaluate(element => element === document.activeElement)).toBe(true)
         await probe.keyboard.press('Shift+Tab')
         expect(await refresh.evaluate(element => element === document.activeElement)).toBe(true)
         await probe.clock.runFor(499)
@@ -726,6 +726,7 @@ describe('web e2e: plugin manager', () => {
       await probe.clock.install()
       await probe.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
       await probe.getByRole('navigation', { name: '全局面板' }).getByRole('button', { name: '插件', exact: true }).click()
+      await showInstalledPlugins(probe)
       const panel = probe.locator('[data-plugin-panel]')
       await panel.getByRole('button', { name: '查看 @fixture/bundle', exact: true }).waitFor({ timeout: 20_000 })
       const trace: string[] = ['Synthetic browser KeyboardEvents, not an OS input-method test.']
@@ -919,6 +920,24 @@ describe('web e2e: plugin manager', () => {
     await expect.poll(() => mounted()?.fiber?.state, { timeout: 20_000 }).not.toBe(2)
     await rowSwitch.click()
     await expect.poll(() => mounted()?.fiber?.state, { timeout: 20_000 }).toBe(2)
+
+    // Each tool and command the pack registered has its own switch, and the Host refuses what is switched off.
+    const offered = () => scaffold.ctx.tools.schemas().some(tool => tool.name === 'fixture_search')
+    const provided = panel.locator('[data-plugin-components]')
+    const toolSwitch = provided.getByRole('switch', { name: '启用 fixture_search' })
+    await toolSwitch.waitFor({ timeout: 10_000 })
+    await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'components.expected.md'),
+      await captureStableAria(page, '[data-plugin-components]', scaffold.workspaceCwd), MODE)
+    expect(offered()).toBe(true)
+    await toolSwitch.click()
+    await expect.poll(() => toolSwitch.getAttribute('aria-checked'), { timeout: 10_000 }).toBe('false')
+    expect(offered()).toBe(false)
+    expect(await provided.getByRole('switch', { name: '启用 fixture-index' }).getAttribute('aria-checked')).toBe('true')
+    await panel.getByRole('button', { name: '返回插件' }).click()
+    await panel.getByRole('button', { name: '查看 @fixture/bundle' }).click()
+    await expect.poll(() => toolSwitch.getAttribute('aria-checked'), { timeout: 10_000 }).toBe('false')
+    await toolSwitch.click()
+    await expect.poll(offered, { timeout: 10_000 }).toBe(true)
     await panel.getByRole('button', { name: '返回插件' }).click()
 
     await toggle.click()
@@ -930,7 +949,7 @@ describe('web e2e: plugin manager', () => {
   it.skipIf(MODE === 'record')('keeps the fixture inventory closed', async () => {
     expect(tripwire.warnings).toEqual([])
     await assertFixtureInventory(SNAPSHOT_DIR, [
-      'manager.expected.md', 'live-enabled.expected.md', 'missing-bundle.expected.md', 'exports.expected.md', 'exports-en.expected.md', 'icons.expected.md', 'loading.expected.md', 'refresh.expected.md',
+      'manager.expected.md', 'live-enabled.expected.md', 'components.expected.md', 'missing-bundle.expected.md', 'exports.expected.md', 'exports-en.expected.md', 'icons.expected.md', 'loading.expected.md', 'refresh.expected.md',
       'ime-enter.expected.md',
     ])
   })
@@ -951,6 +970,7 @@ describe('web e2e: startup-applied plugin management', () => {
       onTestFailed(() => saveFailureShot(page, 'web-e2e-plugin-manager-live'))
       await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
       await page.getByRole('navigation', { name: '全局面板' }).getByRole('button', { name: '插件', exact: true }).click()
+      await showInstalledPlugins(page)
       const panel = page.locator('[data-plugin-panel]')
       const toggle = panel.getByRole('switch', { name: '启用 @fixture/bundle' })
       await toggle.waitFor({ timeout: 20_000 })

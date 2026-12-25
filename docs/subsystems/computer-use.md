@@ -8,7 +8,7 @@ Mount [`dsh-computer-use`](../../packages/computer-use/computer-use/README.md) a
 
 | Provider | Runtime |
 |---|---|
-| [Native Computer Use](../../packages/computer-use/cua/README.md) | The Web and Desktop profiles prepare a macOS or Windows helper after you enable **Plugins → Connections → Computer Use** |
+| [Native Computer Use](../../packages/computer-use/cua/README.md) | The Web and Desktop profiles prepare a macOS or Windows helper after you enable **Plugins → Installed → Computer Use** |
 | [Cua Driver MCP](../../packages/experimental/computer-use-cua-driver-mcp/README.md) | An already installed `cua-driver` executable connected through MCP |
 | [Cua Driver native](../../packages/experimental/computer-use-cua-driver-native/README.md) | The platform-native runtime installed with the npm dependency |
 

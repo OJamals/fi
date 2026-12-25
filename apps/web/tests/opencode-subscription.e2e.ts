@@ -40,7 +40,10 @@ describe('web e2e: OpenCode Console subscription', () => {
       catalogCalls++
       return Promise.resolve(Response.json({ providers: { opencode: {
         package: '@ai-sdk/openai-compatible', settings: { baseURL: 'https://opencode.ai/zen/v1' },
-        models: { friendly: { modelID: 'wire-model', name: 'Friendly', capabilities: { input: ['text'], output: ['text'] } } },
+        models: {
+          friendly: { modelID: 'wire-model', name: 'Friendly', capabilities: { input: ['text'], output: ['text'] } },
+          other: { modelID: 'other-wire-model', name: 'Other', capabilities: { input: ['text'], output: ['text'] } },
+        },
       } } }))
     }
     const extraOverlayPath = fileURLToPath(new URL('./pin-browse-picker.overlay.yml', import.meta.url))

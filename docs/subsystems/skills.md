@@ -293,6 +293,21 @@ registerProvider(create: (control: SkillProviderControl) => SkillProvider): () =
 register(skill: SkillRegistration): () => void
 
 /**
+ * List the skills that registrations and providers offer, including withheld and shadowed ones.
+ * @param options - lookup options passed to each provider.
+ * @returns names, descriptions and registering contexts by provider, global ones first, then by agent.
+ */
+async contributions(options: SkillLookupOptions = {}): Promise<OwnedContribution[]>
+
+/**
+ * Hide selected skills from every catalog and load until the calling context is disposed.
+ * A lower-ranked skill of the same name from another owner becomes visible instead.
+ * @param rule - selects skills by name and the context that registered the skill or its provider.
+ * @returns the exact disposer that shows them again.
+ */
+withhold(rule: WithholdRule): () => void
+
+/**
  * List invocation-neutral skill summaries for a workspace. Consumers apply
  * model or user invocation policy at their operational boundary. Lookup
  * options and provider candidates are readonly same-process values borrowed
@@ -322,6 +337,8 @@ async snapshot(options: SkillViewOptions = {}): Promise<SkillCatalogSnapshot>
  */
 async get(name: string, options: SkillViewOptions = {}): Promise<SkillDefinition | undefined>
 ```
+
+Types: [OwnedContribution](scope.md) · [WithholdRule](scope.md)
 
 Source: [`packages/skill/skill/src/index.ts`](../../packages/skill/skill/src/index.ts)
 

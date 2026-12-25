@@ -141,6 +141,20 @@ Human-command registry. Plain-context definitions are global; definitions regist
 register(definition: CommandDefinition): () => void
 
 /**
+ * List every registered command, including withheld ones. A command registered for several agents appears once for each.
+ * @returns names, descriptions and registering contexts, global commands first, then by agent.
+ */
+contributions(): OwnedContribution[]
+
+/**
+ * Hide selected commands from discovery and execution for every agent until the calling context is disposed.
+ * An inherited command of the same name becomes visible instead.
+ * @param rule - selects commands by name and registering context.
+ * @returns the exact disposer that shows them again.
+ */
+withhold(rule: WithholdRule): () => void
+
+/**
  * Register the sole authority that resolves staged file receipts for command submissions.
  * @param resolver - Session-aware receipt resolver.
  * @returns disposer that removes this exact resolver.
@@ -193,7 +207,7 @@ find(agent: Agent, name: string): CommandDefinition | undefined
 @Remote async execute( agent: Agent, line: string, submittedAttachments: readonly CommandSubmitAttachment[], signal: AbortSignal, ): Promise<CommandExecution | undefined>
 ```
 
-Types: [Agent](core.md)
+Types: [Agent](core.md) · [OwnedContribution](scope.md) · [WithholdRule](scope.md)
 
 Source: [`packages/interaction/commands/src/index.ts`](../../packages/interaction/commands/src/index.ts)
 

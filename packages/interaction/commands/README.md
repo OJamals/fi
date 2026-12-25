@@ -51,6 +51,8 @@ A command line starts with a slash at byte zero, a lowercase name containing let
 
 A plain registration is global. A command-producing plugin mounted beneath an agent's own context declares its `commands` injection and registers an exact agent-scoped command, which shadows the global definition of the same name for that agent only.
 
+`ctx.commands.withhold(rule)` hides commands from every agent by name and registering context until it is disposed. A withheld command is neither listed nor executed. `ctx.commands.contributions()` lists every registered command with its owner, including the withheld ones.
+
 ### Attachments
 
 A command may declare `input.attachments` to accept composer images and generic files. The executor enforces the declaration: attachments sent to a non-declaring command, an absent attachment store, an unknown Session-scoped file-upload receipt, or an over-limit image batch each settle as an error before the handler runs. Images cross the command wire as base64 input; generic files cite receipts from their completed background uploads, so command submission never reads their bytes again. Admitted `ImageBlock`s and `FileBlock`s reach the handler as one frozen `invocation.attachments` array in the user's selection order, and the handler owns their model-visible use.

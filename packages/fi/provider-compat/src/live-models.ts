@@ -10,8 +10,9 @@
  * body — resolves to the last cached list, or an empty list when none is
  * cached yet; the caller merges an empty list into the installed catalog
  * unchanged, so a listing outage never breaks model listing or requests.
- * Nothing here logs the resolved token or the request/response headers that
- * carry it.
+ * Each request reports its outcome to a {@link LiveListingObserver} as an HTTP
+ * status or an error name. Error messages are withheld because an invalid
+ * header error quotes the bearer token.
  *
  * @module @fi/provider-compat/live-models
  */
@@ -90,6 +91,32 @@ export function createAsyncCache<T>(ttlMs: number): AsyncCache<T> {
   }
 }
 
+/** Reported when a 2xx reply is not the provider's model-listing format. */
+const UNRECOGNIZED_REPLY = 'unrecognized reply'
+
+/**
+ * Observe the outcome of one listing request; cached answers and requests the
+ * caller cancelled are not reported.
+ * @param provider - the route that was interrogated.
+ * @param failure - a token-free reason, or `undefined` after a usable listing.
+ */
+export type LiveListingObserver = (provider: SubscriptionProvider, failure: string | undefined) => void
+
+/** Report one route's listing outcome. */
+type ReportOutcome = (failure: string | undefined) => void
+
+/** Report a thrown listing failure by error name, unless the caller cancelled the request. */
+function reportThrown(error: unknown, signal: AbortSignal | undefined, report: ReportOutcome): null {
+  if (!signal?.aborted) report((error as Error).name)
+  return null
+}
+
+/** Report a reply that carries no usable listing. */
+function reportReply(response: Response, report: ReportOutcome): null {
+  report(response.ok ? UNRECOGNIZED_REPLY : `HTTP ${String(response.status)}`)
+  return null
+}
+
 /** Combine the caller's cancellation with a fixed upstream timeout. */
 function boundedSignal(signal: AbortSignal | undefined, timeoutMs: number): AbortSignal {
   const timeout = AbortSignal.timeout(timeoutMs)
@@ -135,11 +162,12 @@ async function readBoundedJson(response: Response): Promise<unknown> {
  * message request sends, filtered to `claude-*` ids the way the fork's own
  * reference implementation does — the endpoint also lists non-Claude ids that
  * are not selectable through this route.
- * @returns the live `claude-*` ids, or `null` on any failure (kept out of the cache).
+ * @returns the live `claude-*` ids and listed names, or `null` on any failure (kept out of the cache).
  */
 async function fetchAnthropicLiveModels(
   apiKey: string,
   signal: AbortSignal | undefined,
+  report: ReportOutcome,
 ): Promise<readonly PiAiLiveModel[] | null> {
   try {
     const headers = subscriptionHeaders('anthropic', ANTHROPIC_HEADER_MODEL, randomUUID(), 10_000, {
@@ -148,25 +176,30 @@ async function fetchAnthropicLiveModels(
     const deadline = boundedSignal(signal, 10_000)
     const url = new URL('https://api.anthropic.com/v1/models?limit=1000')
     const cursors = new Set<string>()
-    const ids = new Set<string>()
+    const models = new Map<string, PiAiLiveModel>()
     for (;;) {
       deadline.throwIfAborted()
       const response = await fetch(url.href, { method: 'GET', headers, signal: deadline })
-      if (!response.ok) return null
+      if (!response.ok) return reportReply(response, report)
       const body = await readBoundedJson(response) as { data?: unknown; has_more?: unknown; last_id?: unknown }
-      if (!Array.isArray(body.data)) return null
-      for (const entry of body.data) {
-        const id = (entry as { id?: unknown } | null)?.id
-        if (typeof id === 'string' && id.startsWith('claude-')) ids.add(id)
+      if (!Array.isArray(body.data)) return reportReply(response, report)
+      for (const entry of body.data as readonly ({ id?: unknown; display_name?: unknown } | null)[]) {
+        const id = entry?.id
+        if (typeof id !== 'string' || !id.startsWith('claude-')) continue
+        const name = entry?.display_name
+        models.set(id, { id, ...typeof name === 'string' && name.length > 0 ? { name } : {} })
       }
       if (body.has_more !== true) break
-      if (typeof body.last_id !== 'string' || !body.last_id || cursors.has(body.last_id)) return null
+      if (typeof body.last_id !== 'string' || !body.last_id || cursors.has(body.last_id)) {
+        return reportReply(response, report)
+      }
       cursors.add(body.last_id)
       url.searchParams.set('after_id', body.last_id)
     }
-    return [...ids].map(id => ({ id }))
-  } catch {
-    return null
+    report(undefined)
+    return [...models.values()]
+  } catch (error) {
+    return reportThrown(error, signal, report)
   }
 }
 
@@ -220,6 +253,7 @@ async function fetchCodexLiveModels(
   apiKey: string,
   cache: AsyncCache<CodexModelCatalog>,
   signal: AbortSignal | undefined,
+  report: ReportOutcome,
 ): Promise<readonly PiAiLiveModel[]> {
   const settings = PROVIDER_SETTINGS.codexCli
   const url = `${settings.baseUrl.replace(/\/+$/, '')}${settings.modelsPath}?client_version=${encodeURIComponent(settings.version)}`
@@ -233,13 +267,17 @@ async function fetchCodexLiveModels(
         ...stale?.etag == null ? {} : { 'If-None-Match': stale.etag },
       }
       const response = await fetch(url, { method: 'GET', headers, signal: boundedSignal(signal, 10_000) })
-      if (response.status === 304) return stale ?? null
-      if (!response.ok) return null
+      if (response.status === 304 && stale !== undefined) {
+        report(undefined)
+        return stale
+      }
+      if (!response.ok) return reportReply(response, report)
       const body = await readBoundedJson(response) as { models?: unknown }
-      if (!Array.isArray(body.models)) return null
+      if (!Array.isArray(body.models)) return reportReply(response, report)
+      report(undefined)
       return { models: (body.models as CodexModelEntry[]).flatMap(codexLiveModel), etag: response.headers.get('etag') }
-    } catch {
-      return null
+    } catch (error) {
+      return reportThrown(error, signal, report)
     }
   })
   return result?.models ?? []
@@ -259,6 +297,7 @@ function grokLiveModel(entry: unknown): PiAiLiveModel[] {
 async function fetchGrokLiveModels(
   apiKey: string,
   signal: AbortSignal | undefined,
+  report: ReportOutcome,
 ): Promise<readonly PiAiLiveModel[] | null> {
   try {
     const settings = PROVIDER_SETTINGS.grokCode
@@ -270,12 +309,13 @@ async function fetchGrokLiveModels(
       headers,
       signal: boundedSignal(signal, 10_000),
     })
-    if (!response.ok) return null
+    if (!response.ok) return reportReply(response, report)
     const body = await readBoundedJson(response) as { data?: unknown }
-    if (!Array.isArray(body.data)) return null
+    if (!Array.isArray(body.data)) return reportReply(response, report)
+    report(undefined)
     return body.data.flatMap(grokLiveModel)
-  } catch {
-    return null
+  } catch (error) {
+    return reportThrown(error, signal, report)
   }
 }
 
@@ -312,18 +352,22 @@ function credentialCacheKey(apiKey: string): string {
  * or grant lookup of its own.
  * @param request - the resolved route, its OAuth token, and cancellation.
  * @param caches - this plugin instance's per-provider caches.
+ * @param observe - receives each listing request's outcome.
  * @returns live model ids/names beyond the installed catalog; empty on any failure.
  */
 export async function fetchLiveModels(
   request: PiAiLiveModelsContext & { provider: SubscriptionProvider },
   caches: LiveModelCaches,
+  observe?: LiveListingObserver,
 ): Promise<readonly PiAiLiveModel[]> {
+  const report: ReportOutcome = failure => observe?.(request.provider, failure)
   if (request.provider === 'anthropic') {
     const models = await caches.anthropic.get(credentialCacheKey(request.apiKey),
-      () => fetchAnthropicLiveModels(request.apiKey, request.signal))
+      () => fetchAnthropicLiveModels(request.apiKey, request.signal, report))
     return models ?? []
   }
-  if (request.provider === 'openai-codex') return fetchCodexLiveModels(request.apiKey, caches.codex, request.signal)
-  const models = await caches.grok.get(credentialCacheKey(request.apiKey), () => fetchGrokLiveModels(request.apiKey, request.signal))
+  if (request.provider === 'openai-codex') return fetchCodexLiveModels(request.apiKey, caches.codex, request.signal, report)
+  const models = await caches.grok.get(credentialCacheKey(request.apiKey),
+    () => fetchGrokLiveModels(request.apiKey, request.signal, report))
   return models ?? []
 }

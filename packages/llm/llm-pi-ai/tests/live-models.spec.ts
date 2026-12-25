@@ -66,6 +66,39 @@ describe('live model discovery', () => {
     expect(resolveLiveModels).not.toHaveBeenCalled()
   })
 
+  it('reports a sign-in that cannot be renewed once, and again only after it has worked in between', async () => {
+    const auth = memoryAuth({ xai: { ...OAUTH_GRANT, expires: 0 } })
+    vi.stubGlobal('fetch', () => Promise.resolve(new Response('{"error":"invalid_grant"}', { status: 400 })))
+    const onSignInUnusable = vi.fn()
+    const adapter = new PiAiAdapter({
+      profiles: () => resolveProfiles({ xai: {} }), resolveApiKey: () => Promise.resolve(undefined),
+      auth, resolveLiveModels: () => Promise.resolve([{ id: 'grok-live' }]), onSignInUnusable,
+    })
+    const ids = async () => (await adapter.listModels('xai')).map(model => model.id)
+    try {
+      expect(await ids()).toEqual(getBuiltinModels('xai').map(model => model.id))
+      await ids()
+      expect(onSignInUnusable.mock.calls).toEqual([[{ provider: 'xai', code: 'oauth' }]])
+
+      auth.stored.set('xai', OAUTH_GRANT)
+      expect(await ids()).toContain('grok-live')
+      auth.stored.set('xai', { ...OAUTH_GRANT, expires: 0 })
+      await ids()
+      expect(onSignInUnusable).toHaveBeenCalledTimes(2)
+    } finally { vi.unstubAllGlobals() }
+  })
+
+  it('does not report a sign-in when nobody is signed in or the caller cancelled the lookup', async () => {
+    const onSignInUnusable = vi.fn()
+    const adapterFor = (auth: ReturnType<typeof memoryAuth>) => new PiAiAdapter({
+      profiles: () => resolveProfiles({ xai: {} }), resolveApiKey: () => Promise.resolve(undefined),
+      auth, resolveLiveModels: () => Promise.resolve([]), onSignInUnusable,
+    })
+    await adapterFor(memoryAuth()).listModels('xai')
+    await adapterFor(memoryAuth({ xai: OAUTH_GRANT })).liveModelIds('xai', AbortSignal.abort())
+    expect(onSignInUnusable).not.toHaveBeenCalled()
+  })
+
   it('leaves the installed catalog untouched and never calls the hook for a curated models list', async () => {
     const resolveLiveModels = vi.fn(() => Promise.resolve([{ id: 'grok-9-preview' }]))
     const adapter = new PiAiAdapter({

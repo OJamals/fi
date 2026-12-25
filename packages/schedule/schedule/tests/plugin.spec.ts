@@ -491,6 +491,10 @@ describe('Schedule activation and shutdown', () => {
     const parent = test.ctx.agents.get(SessionId('existing-root'))!
     expect(test.ctx.tools.get('schedule_create', parent)).toBeDefined()
     await agentEvents(test.ctx, parent).serial('agent/created', { source: 'startup' })
+    // The Plugins page finds a tool's plugin through this owner, not through the agent it is registered for.
+    expect(test.ctx.tools.contributions().map(({ name, owner }) => [name, owner.fiber === test.fiber])).toEqual([
+      ['schedule_create', true], ['schedule_list', true], ['schedule_delete', true], ['schedule_update', true],
+    ])
     const child = agentFor(test.ctx, 'owned-child')
     test.ctx.effect(() => test.ctx.agents.enter(child, parent))
     await agentEvents(test.ctx, child).serial('agent/created', { source: 'startup' })

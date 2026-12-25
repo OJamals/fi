@@ -311,6 +311,9 @@ const BEDROCK_COMPAT_GATE = {
 
 const GOOGLE_COMPAT_GATE = {
   supportsStrictMode: 'offer',
+  // The installed catalog sets both per Gemini model; pi-ai derives them from the id otherwise.
+  thinkingConfig: 'withhold',
+  requiresToolCallId: 'withhold',
 } as const satisfies Record<keyof GoogleCompat, CompatDisposition>
 
 const MISTRAL_COMPAT_GATE = {

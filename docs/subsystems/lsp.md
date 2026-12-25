@@ -111,7 +111,7 @@ type LspQueryResult =
 
 ## Provider and service
 
-A provider owns a stable branded `id` and an exclusive lowercase leading-dot extension map. `registerProvider` reserves the id and every extension atomically — an invalid or conflicting registration publishes nothing — and its disposer releases all reservations. Selection is per query and order-independent; no match throws `LspError` `LSP_UNAVAILABLE`. The seam exposes no protocol types, process/document controls, or generic JSON-RPC escape hatch.
+A provider owns a stable branded `id` and a lowercase leading-dot extension map. `registerProvider` reserves the id and every extension atomically within the calling context's scope — an invalid or conflicting registration publishes nothing — and its disposer releases all reservations. An agent's own providers take precedence over global ones and are invisible to other agents. Selection is per query and order-independent; no match throws `LspError` `LSP_UNAVAILABLE`. The seam exposes no protocol types, process/document controls, or generic JSON-RPC escape hatch.
 
 ```ts type-equiv
 /**
@@ -142,15 +142,16 @@ interface LspProvider {
  */
 interface LspService {
   /**
-   * Register a provider, atomically reserving its id and every normalized extension. Any conflict
-   * or invalid input publishes nothing and throws `LspError`; the returned disposer releases all
-   * reservations. Disposed with the calling fiber.
+   * Register a provider in the calling context's scope, atomically reserving its id and every
+   * normalized extension there. Any conflict within that scope or invalid input publishes nothing and
+   * throws `LspError`; the returned disposer releases all reservations. Disposed with the calling fiber.
    * @param provider - the backend to register.
    * @returns a synchronous disposer releasing the id and all extension reservations.
    */
   registerProvider(provider: LspProvider): () => void
   /**
-   * Select a provider by the file's extension and run one query. Selection is per-query and
+   * Select a provider by the file's extension and run one query. The calling context's own scope wins
+   * over its enclosing scopes, and those over global providers. Selection is per-query and
    * order-independent; no match throws `LspError` `LSP_UNAVAILABLE`.
    * @param request - the normalized query.
    * @param signal - optional cancellation forwarded to the selected provider.
@@ -178,16 +179,17 @@ The LSP capability seam (`ctx.lsp`). Owns provider registration/selection and no
 
 ```ts cordis-catalog
 /**
- * Register a provider, atomically reserving its id and every normalized extension. Any conflict
- * or invalid input publishes nothing and throws `LspError`; the returned disposer releases all
- * reservations. Disposed with the calling fiber.
+ * Register a provider in the calling context's scope, atomically reserving its id and every
+ * normalized extension there. Any conflict within that scope or invalid input publishes nothing and
+ * throws `LspError`; the returned disposer releases all reservations. Disposed with the calling fiber.
  * @param provider - the backend to register.
  * @returns a synchronous disposer releasing the id and all extension reservations.
  */
 registerProvider(provider: LspProvider): () => void
 
 /**
- * Select a provider by the file's extension and run one query. Selection is per-query and
+ * Select a provider by the file's extension and run one query. The calling context's own scope wins
+ * over its enclosing scopes, and those over global providers. Selection is per-query and
  * order-independent; no match throws `LspError` `LSP_UNAVAILABLE`.
  * @param request - the normalized query.
  * @param signal - optional cancellation forwarded to the selected provider.

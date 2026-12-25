@@ -5,10 +5,14 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve as resolvePath } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, SessionStartSource } from '@deepseek-ai/dsh-agent'
+import type {} from '@deepseek-ai/dsh-lsp'
 import type {} from '@deepseek-ai/dsh-skill'
+import { SubprocessExecutableNotFoundError } from '@deepseek-ai/dsh-subprocess'
 import type { Config as McpClientConfigValue } from '@deepseek-ai/dsh-mcp-client'
 import type { HookCommand, ManualHook, ManualServer, ManagedPluginItemId, ManagedPluginOrigin } from './types.ts'
-import type { PluginHook, PluginInventory, PluginMcpServer, PluginSkill } from './manifest.ts'
+import type { LanguageServerDeclaration } from './language-server-manifest.ts'
+import type { PluginDocument, PluginHook, PluginInventory, PluginMcpServer, PluginSkill } from './manifest.ts'
+import { MAX_TIMEOUT_MS, resolveInputs, splitQuery } from './server-manifest.ts'
 import type { StoredPlugin } from './document.ts'
 import type { ResolvedManagedPlugin } from './index.ts'
 
@@ -46,10 +50,81 @@ export async function mountManagedPlugins(
       await mountCancelable(agent.ctx.plugin({
         name: `managed-mcp-${token(plugin, server.id)}`,
         Config, inject: mcpClientInject, apply,
-      }, mcpConfig(plugin, server, Config, settings?.get(plugin.pluginId)?.find(item => item.id === server.id)?.mcp)), signal)
+      }, pluginConfig(plugin.inventory, server, Config, settings?.get(plugin.pluginId)?.find(item => item.id === server.id)?.mcp)), signal)
     }
     const hooks = plugin.inventory.hooks.filter(hook => selected(plugin, hook.id) && supported(plugin.inventory, hook.id))
     if (hooks.length > 0) await mountHooks(agent, plugin.inventory.dialect, hooks, source, signal, plugin)
+  }
+  await mountLanguageServers(agent, resolved, signal)
+}
+
+/**
+ * Give the agent the `lsp` tool with the selected language servers behind it. A server starts with its first query.
+ * One without its program is left out, because these plugins do not ship it and its absence must not stop the session.
+ */
+async function mountLanguageServers(
+  agent: Agent, resolved: readonly ResolvedManagedPlugin[], signal: AbortSignal | undefined,
+): Promise<void> {
+  const chosen = resolved.flatMap(plugin => !plugin.enabled ? [] : plugin.inventory.languageServers
+    .filter(server => selected(plugin, server.id) && supported(plugin.inventory, server.id)).map(server => ({ plugin, server })))
+  if (chosen.length === 0) return
+  const [{ default: Lsp }, provider, tool] = await Promise.all([
+    import('@deepseek-ai/dsh-lsp'), import('@deepseek-ai/dsh-lsp-stdio'), import('@deepseek-ai/dsh-tool-lsp'),
+  ])
+  const inject = [...provider.inject, ...tool.inject].filter(service => service !== 'lsp')
+  for (const { plugin, server } of chosen) requireServices(agent, plugin, 'language server', server.id, server.name, inject)
+  const servers: Record<string, LanguageServerDeclaration> = {}
+  const taken = new Set<string>()
+  for (const { plugin, server: { name, declaration } } of chosen) {
+    const problem = await findProgram(agent.ctx, declaration, signal)
+      .then(path => path === undefined ? `${declaration.command} is not installed` : undefined, (error: unknown) => String(error))
+    signal?.throwIfAborted()
+    if (problem !== undefined) {
+      agent.ctx.logger.warn(`language server "${name}" is not available in this session: ${problem}`)
+      continue
+    }
+    const extensions = Object.entries(declaration.extensionToLanguage)
+    const free = extensions.filter(([extension]) => !taken.has(extension))
+    if (free.length < extensions.length) {
+      const shared = extensions.flatMap(([extension]) => taken.has(extension) ? [extension] : []).join(', ')
+      agent.ctx.logger.warn(`language server "${name}" does not handle ${shared} in this session because another one already does`)
+    }
+    if (free.length === 0) continue
+    for (const [extension] of free) taken.add(extension)
+    servers[`${plugin.pluginId}/${name}`] = { ...declaration, extensionToLanguage: Object.fromEntries(free) }
+  }
+  if (taken.size === 0) return
+  // Servers join the profile's own ones when it has any. Otherwise the service exists for this agent alone.
+  const shared = agent.ctx.get('lsp') !== undefined
+  const ctx = shared ? agent.ctx : agent.ctx.isolate('lsp')
+  if (!shared) await mountCancelable(ctx.plugin(Lsp), signal)
+  await mountCancelable(ctx.plugin(provider, {
+    servers: Object.fromEntries(Object.entries(servers).map(([id, { command, args, env, extensionToLanguage, ...server }]) => [id, {
+      command, args: [...args], env: { ...env }, extensionToLanguage: { ...extensionToLanguage },
+      ...server.initializationOptions !== undefined && { initializationOptions: server.initializationOptions },
+      ...server.shutdownTimeoutMs !== undefined && { shutdownTimeoutMs: server.shutdownTimeoutMs },
+    }])),
+  }), signal)
+  // A timed-out first query stops the server, so a slow one would never finish starting within the usual limit.
+  const startup = Math.max(0, ...Object.values(servers).map(server => server.startupTimeoutMs ?? 0))
+  await mountCancelable(ctx.plugin(tool, { timeoutMs: Math.min(tool.DEFAULT_LSP_TOOL_TIMEOUT_MS + startup, MAX_TIMEOUT_MS) }), signal)
+}
+
+/**
+ * Find the program a language server runs, without starting it.
+ * @param ctx - context of the session or the Host whose process service runs programs.
+ * @param declaration - program and the variables its server receives.
+ * @param signal - ends the lookup.
+ * @returns the program's path, or undefined when it is not installed. Rejects when that cannot be determined.
+ */
+export async function findProgram(
+  ctx: Context, declaration: LanguageServerDeclaration, signal?: AbortSignal,
+): Promise<string | undefined> {
+  const subprocess = ctx.get('subprocess')
+  if (subprocess === undefined) throw new Error('no process service is loaded')
+  try { return await subprocess.resolveExecutable(declaration.command, declaration.env, signal) } catch (error) {
+    if (error instanceof SubprocessExecutableNotFoundError) return undefined
+    throw error
   }
 }
 
@@ -132,15 +207,19 @@ async function mountCancelable(fiber: CancelableFiber, signal: AbortSignal | und
 
 async function mountSkills(agent: Agent, plugin: ResolvedManagedPlugin): Promise<void> {
   const skills = plugin.inventory.skills.filter(skill => selected(plugin, skill.id) && supported(plugin.inventory, skill.id))
-  if (skills.length === 0) return
-  for (const skill of skills) {
-    requireServices(agent, plugin, 'skill', skill.id, skill.name ?? skill.id, skillInject)
+  const documents = plugin.inventory.documents.filter(item => selected(plugin, item.id) && supported(plugin.inventory, item.id))
+  if (skills.length + documents.length === 0) return
+  for (const item of [...skills, ...documents]) {
+    requireServices(agent, plugin, 'skill', item.id, item.name ?? item.id, skillInject)
   }
   await agent.ctx.plugin({
     name: `managed-skills-${token(plugin, 'skills')}`,
     inject: skillInject,
-    apply(ctx: Context) {
+    async apply(ctx: Context) {
       for (const skill of skills) registerSkill(ctx, plugin, skill)
+      if (documents.length === 0) return
+      const taken = new Set((await ctx.skills.list({ cwd: agent.session.header.cwd, scope: agent })).map(skill => skill.name))
+      for (const item of documents) registerDocument(ctx, plugin, item, taken)
     },
   }).await()
 }
@@ -150,7 +229,8 @@ function registerSkill(ctx: Context, plugin: ResolvedManagedPlugin, skill: Plugi
     name: skillAlias(plugin, skill),
     description: skill.description ?? 'Imported compatibility plugin skill',
     source: plugin.inventory.dialect === 'claude' ? 'claude-plugin' : 'codex-plugin',
-    content: skillBody(skill),
+    content: expandDirectories(plugin, skillBody(skill)),
+    ...skill.invocation && { invocation: skill.invocation },
     path: skill.path,
     resourceBase: { kind: 'directory', path: dirname(skill.path) },
     metadata: {
@@ -159,6 +239,52 @@ function registerSkill(ctx: Context, plugin: ResolvedManagedPlugin, skill: Plugi
       originalName: skill.name ?? skill.id,
     },
   })
+}
+
+/**
+ * Offer a command or an agent definition as a skill. Only a person can run a command. The name is
+ * `<plugin>-<command>` unless another skill already has it, because the person types it.
+ */
+function registerDocument(ctx: Context, plugin: ResolvedManagedPlugin, item: PluginDocument, taken: Set<string>): void {
+  const short = shortName(plugin, item.name)
+  const name = taken.has(short) ? skillAlias(plugin, item) : short
+  taken.add(name)
+  const body = expandDirectories(plugin, item.body)
+  ctx.skills.register({
+    name,
+    description: item.description ?? `${item.name} command from the ${pluginName(plugin)} plugin`,
+    source: 'claude-plugin',
+    content: item.kind === 'prompt' ? commandContent(body) : agentContent(body, item.tools),
+    invocation: { modelInvocable: item.kind === 'agent', userInvocable: true },
+    path: item.path,
+    resourceBase: { kind: 'directory', path: plugin.root },
+    metadata: { dialect: plugin.inventory.dialect, managedPluginId: plugin.pluginId, originalName: item.name },
+  })
+}
+
+/** Explain the Claude Code notation the command uses. fi leaves it in place because the message holds the arguments. */
+function commandContent(body: string): string {
+  const notes = [
+    ...(/\$(?:ARGUMENTS|\d)/.test(body)
+      ? ['In this command, `$ARGUMENTS` is the text after the command name in the user\'s message, and `$1`, `$2` and so on are its words.'] : []),
+    ...(/!`/.test(body)
+      ? ['Shell commands written as !`command` have not been run. Run them yourself when you need their output.'] : []),
+  ]
+  return [...notes, body].join('\n\n')
+}
+
+function agentContent(body: string, tools: string | undefined): string {
+  return [
+    'These are the instructions of a specialized agent. When you can start a subagent, give it the task together with the complete '
+    + 'instructions below, because it cannot see this conversation. Otherwise, follow them yourself.',
+    ...tools === undefined ? [] : [`The agent is meant to use only these tools: ${tools}.`],
+    `<agent_instructions>\n${body}\n</agent_instructions>`,
+  ].join('\n\n')
+}
+
+/** Skill and command text refers to files that ship with the plugin. */
+function expandDirectories(plugin: ResolvedManagedPlugin, text: string): string {
+  return text.replaceAll('${CLAUDE_PLUGIN_ROOT}', plugin.root).replaceAll('${CLAUDE_PLUGIN_DATA}', plugin.dataDir)
 }
 
 type HookEntry = HookCommand & Pick<PluginHook, 'event' | 'id' | 'template'>
@@ -252,47 +378,70 @@ function requireServices(
   )
 }
 
+/**
+ * Convert a scanned hook to the command shown before approval.
+ * @param hook - scanned hook.
+ * @returns the original command text with its matcher and timeout.
+ */
+export function hookPreview(hook: PluginHook): HookCommand {
+  return {
+    command: hook.template ?? hook.command,
+    ...hook.matcher !== undefined && { matcher: hook.matcher },
+    ...hook.timeoutSec !== undefined && { timeoutSec: hook.timeoutSec },
+  }
+}
+
 /** Derive the editable server from a scanned declaration, preserving its scoped namespace.
  * @param inventory - verified plugin root and identity.
  * @param server - scanner-validated MCP declaration.
  * @returns private settings, with the server disabled until approved.
  */
 export function pluginServer(inventory: PluginInventory, server: PluginMcpServer): NonNullable<StoredPlugin['items'][number]['mcp']> {
-  const config = object(server.config)
+  const { target, values, variables, oauth, timeoutMs, disabledTools } = server.declaration
   const common = {
-    serverName: 'pc_' + identityToken(inventory.id, server.id), toolLoading: 'eager' as const, toolCallTimeoutMs: 60_000,
+    serverName: 'pc_' + identityToken(inventory.id, server.id), toolLoading: 'eager' as const, toolCallTimeoutMs: timeoutMs ?? 60_000,
+    ...disabledTools && { disabledTools: [...disabledTools] },
   }
-  if (typeof config.command === 'string') {
+  const entry = {
+    fromManifest: true as const, enabled: false, values: { ...values }, ...variables.length > 0 && { variables: [...variables] },
+  }
+  if (target.transport === 'stdio') {
     return {
-      server: {
-        ...common, transport: 'stdio', command: config.command, args: strings(config.args),
-        cwd: typeof config.cwd === 'string' ? resolvePath(inventory.root, config.cwd) : inventory.root,
+      ...entry, server: {
+        ...common, transport: 'stdio', command: target.command, args: [...target.args],
+        cwd: target.cwd === undefined ? inventory.root : resolvePath(inventory.root, target.cwd),
       },
-      fromManifest: true, enabled: false, values: stringMap(config.env),
     }
   }
-  if (typeof config.url !== 'string') throw new Error(`managed MCP server "${server.name}" has no supported transport`)
-  const url = new URL(config.url)
-  if (url.username || url.password || url.hash) throw new Error('Use headers for MCP credentials.')
+  const { url, search } = splitQuery(target.url)
   return {
-    fromManifest: true, ...url.search && { query: url.search },
-    server: { ...common, transport: 'streamable-http', url: config.url.replace(/\?.*$/, '') },
-    enabled: false, values: stringMap(config.headers),
-    ...config.oauth !== undefined || config.oauth_resource !== undefined ? { oauth: 'available' as const } : {},
+    ...entry, ...search !== undefined && { query: search }, server: { ...common, transport: 'streamable-http', url },
+    ...oauth && { oauth: 'available' as const, signIn: { ...oauth, scopes: oauth.scopes && [...oauth.scopes] } },
   }
 }
 
-function mcpConfig(
-  plugin: ResolvedManagedPlugin,
+/**
+ * Combine a plugin's current declaration with what the person saved for it.
+ * @param inventory - verified scan, with this session's directories filled in.
+ * @param server - scanner-validated MCP declaration.
+ * @param McpClientConfig - schema from the lazily imported client.
+ * @param saved - stored settings, absent for a workspace plugin.
+ * @returns resolved MCP client settings.
+ */
+export function pluginConfig(
+  inventory: PluginInventory,
   server: PluginMcpServer,
   McpClientConfig: typeof McpClientConfigValue,
   saved: StoredPlugin['items'][number]['mcp'],
 ): McpClientConfigValue {
   // The fresh scan resolves project and data directory variables for this session.
-  const entry = saved && !saved.fromManifest ? saved : pluginServer(plugin.inventory, server)
-  const settings = { ...entry.server, ...saved?.server.disabledTools && { disabledTools: saved.server.disabledTools } }
-  const values = saved?.oauth === 'connected' ? saved.values : entry.values
-  return { ...manualConfig(settings, values, McpClientConfig, entry.query), failOnStartupError: true }
+  const entry = saved && !saved.fromManifest ? saved : { ...pluginServer(inventory, server), inputs: saved?.inputs }
+  const { server: settings, values, query } = resolveInputs({
+    ...entry,
+    server: { ...entry.server, ...saved?.server.disabledTools && { disabledTools: saved.server.disabledTools } },
+    values: saved?.oauth === 'connected' ? saved.values : entry.values,
+  })
+  return { ...manualConfig(settings, values, McpClientConfig, query), failOnStartupError: true }
 }
 
 function hookConfig(hooks: readonly HookEntry[]): Record<string, unknown[]> {
@@ -327,11 +476,19 @@ function identityToken(identity: string, itemId: string): string {
   return createHash('sha256').update(`${identity}\0${itemId}`).digest('hex').slice(0, 20)
 }
 
-function skillAlias(plugin: ResolvedManagedPlugin, skill: PluginSkill): string {
+function pluginName(plugin: ResolvedManagedPlugin): string {
   const declaredName = plugin.inventory.manifest?.name
-  const pluginName = normalizeSkillSegment(typeof declaredName === 'string' ? declaredName : basename(plugin.root))
-  const skillName = normalizeSkillSegment(skill.name ?? skill.id)
-  return `managed-${pluginName}-${skillName}-${token(plugin, skill.id).slice(0, 8)}`
+  return normalizeSkillSegment(typeof declaredName === 'string' ? declaredName : basename(plugin.root))
+}
+
+function skillAlias(plugin: ResolvedManagedPlugin, item: { readonly id: string; readonly name?: string }): string {
+  return `managed-${pluginName(plugin)}-${normalizeSkillSegment(item.name ?? item.id)}-${token(plugin, item.id).slice(0, 8)}`
+}
+
+/** A command named like its plugin needs no prefix. */
+function shortName(plugin: ResolvedManagedPlugin, command: string): string {
+  const [owner, own] = [pluginName(plugin), normalizeSkillSegment(command)]
+  return own === owner || own.startsWith(owner + '-') ? own : `${owner}-${own}`
 }
 
 function pluginIdentity(plugin: ResolvedManagedPlugin): string {
@@ -345,18 +502,4 @@ function normalizeSkillSegment(value: string): string {
 
 function skillBody(skill: PluginSkill): string {
   return skill.source.text.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '').trim()
-}
-
-function object(value: unknown): Readonly<Record<string, unknown>> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('managed MCP configuration is invalid')
-  return value as Readonly<Record<string, unknown>>
-}
-
-function strings(value: unknown): string[] {
-  return Array.isArray(value) && value.every(item => typeof item === 'string') ? value : []
-}
-
-function stringMap(value: unknown): Record<string, string> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return {}
-  return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
 }

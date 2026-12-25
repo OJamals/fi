@@ -21,9 +21,11 @@ import type {} from '@deepseek-ai/dsh-api-remotes/client'
 // through the owning package's client-safe types subpath).
 import type {} from '@deepseek-ai/dsh-plugin-manager/types'
 import { activityFace, ComputerActivity } from './ComputerActivity.tsx'
+import { Components, type ComponentsFace } from './Components.tsx'
 import { ComputerUseCard, type ComputerUseProps } from './ComputerUseCard.tsx'
 import { createMcpMonitor } from './mcp-monitor.ts'
-import { IntegrationSection, IntegrationCard, type IntegrationProps } from './IntegrationCard.tsx'
+import type { DirectoryActions } from './Directory.tsx'
+import { IntegrationSection, type IntegrationProps } from './IntegrationSection.tsx'
 import { PluginManagerPage } from './PluginManagerPage.tsx'
 import { PluginRefreshToast, type PluginRefreshToastFace } from './PluginRefreshToast.tsx'
 import { PluginsPanelIcon } from './PluginsPanelIcon.tsx'
@@ -39,7 +41,7 @@ declare module '@deepseek-ai/cordis' {
     pluginNavigation: {
       /**
        * Open a bundle's details without changing the current Session.
-       * An absent bundle displays the plugin list after loading.
+       * An absent bundle displays the installed plugins after loading.
        * @param packageName - npm package name of the bundle.
        */
       openBundle(packageName: string): void
@@ -114,6 +116,37 @@ export function apply(ctx: ClientContext): void {
       dismissNotice: face.dismissNotice,
     }),
   }, PluginRefreshToast))
+  const request: IntegrationProps['request'] = async (action) => {
+    const result = await ctx.remote.pluginRegistryProbe.integrations(action)
+    if (!result.ok) throw new Error(result.error.message)
+    return result.value
+  }
+  const monitor = createMcpMonitor(ctx)
+  const directory: DirectoryActions = {
+    list: async (source) => {
+      const result = await ctx.remote.pluginRegistryProbe.directory(source)
+      if (!result.ok) throw new Error(result.error.message)
+      return result.value
+    },
+    images: async (source, names, receive, signal) => {
+      for await (const image of ctx.remote.pluginRegistryProbe.directoryImages(source, names, signal)) receive(image)
+    },
+    contents: async (target) => {
+      const result = await ctx.remote.pluginRegistryProbe.pluginContents(target)
+      if (!result.ok) throw new Error(result.error.message)
+      return result.value
+    },
+    installPackage: (name) => {
+      face.openInstall()
+      face.editInstallSpec(name)
+    },
+    openPackage: (name) => {
+      /* v8 ignore next -- the Plugins page provides navigation and the slot that renders this card together */
+      ctx.get('pluginNavigation')?.openBundle(name)
+    },
+    language: () => ctx.locale.getSnapshot().active,
+  }
+  const page = { ...face, ...monitor, request, directory, hooks: { ...face.hooks, ...monitor.hooks } }
   ctx.slots.inject('main', function* () {
     const handle = createNavigationStore(), instance = handle.create()
     const store: typeof handle = { ...handle, create: () => instance }
@@ -122,7 +155,7 @@ export function apply(ctx: ClientContext): void {
       key: PANEL_ID,
       locale: NS,
       store,
-      inject: () => face,
+      inject: () => page,
       children: {
         'plugins.item': { kind: 'list', scope: 'root' },
         'plugins.bundle.activation': { kind: 'keyed', scope: 'root' },
@@ -134,7 +167,7 @@ export function apply(ctx: ClientContext): void {
       },
     }, PluginManagerPage)
     yield ctx.layout.panelInfo.subscribe(() => {
-      if (ctx.layout.panelInfo.getSnapshot().activePanelId !== PANEL_ID) instance.actions.setView({ kind: 'list' })
+      if (ctx.layout.panelInfo.getSnapshot().activePanelId !== PANEL_ID) instance.actions.setView({ kind: 'browse' })
     })
     const disposeNavigation = ctx.reflect.provide('pluginNavigation', {
       openBundle: (packageName: string) => {
@@ -144,11 +177,6 @@ export function apply(ctx: ClientContext): void {
     })
     yield () => { void disposeNavigation() }
   })
-  const request: IntegrationProps['request'] = async (action) => {
-    const result = await ctx.remote.pluginRegistryProbe.integrations(action)
-    if (!result.ok) throw new Error(result.error.message)
-    return result.value
-  }
   const computerUse: ComputerUseProps['request'] = async (action) => {
     const result = await ctx.remote.pluginRegistryProbe.computerUse(action)
     if (!result.ok) throw new Error(result.error.message)
@@ -158,17 +186,26 @@ export function apply(ctx: ClientContext): void {
     name: 'plugins.item', id: 'computerUse', order: -9, label: () => t('computerUse'), locale: NS,
     inject: () => ({ request: computerUse, language: () => ctx.locale.getSnapshot().active }),
   }, ComputerUseCard))
-  const monitor = createMcpMonitor(ctx)
   for (const [kind, order] of [['hooks', 16], ['mcp', 17]] as const) {
     ctx.slots.inject('settings.section', () => ctx.slots.register({
       name: 'settings.section', id: kind, order, label: () => t(kind), locale: NS,
       inject: () => ({ kind, request, ...monitor }),
     }, IntegrationSection))
   }
-  ctx.slots.inject('plugins.item', () => ctx.slots.register({
-    name: 'plugins.item', id: 'repositories', order: -10, label: () => t('repositories'), locale: NS,
-    inject: () => ({ request, ...monitor }),
-  }, IntegrationCard))
+  const components: ComponentsFace = {
+    list: async (entries) => {
+      const result = await ctx.remote.pluginManager.listComponents(entries)
+      if (!result.ok) throw new Error(result.error.message)
+      return result.value
+    },
+    setEnabled: async (component, enabled) => {
+      const result = await ctx.remote.pluginManager.setComponentEnabled(component, enabled)
+      if (!result.ok) throw new Error(result.error.message)
+    },
+  }
+  ctx.slots.inject('plugins.detail.section', () => ctx.slots.register({
+    name: 'plugins.detail.section', id: 'components', locale: NS, inject: () => components,
+  }, Components))
   ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
     name: 'sidebar.panellist',
     id: PANEL_ID,
@@ -176,5 +213,4 @@ export function apply(ctx: ClientContext): void {
     label: () => t('panel'),
     locale: NS,
   }, PluginsPanelIcon))
-
 }

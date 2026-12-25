@@ -34,7 +34,7 @@ import {
 } from './DeepSeekModelsEditor.tsx'
 import { apiKeyFailure } from './apiKey.ts'
 import { EditorFooter } from './EditorFooter.tsx'
-import { ModelListEditor } from './ModelListEditor.tsx'
+import { coversAdopted, ModelListEditor } from './ModelListEditor.tsx'
 import { deriveKeyRef, protocolChoices } from './store.ts'
 import { protocolLabel } from './protocol-label.ts'
 import type { ModelsOperations } from './operations.ts'
@@ -174,6 +174,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
   const [keyState, setKeyState] = useState<CredentialInfo | undefined>(undefined)
   const [busy, setBusy] = useState(false)
   const [listBusy, setListBusy] = useState(false)
+  const [adoptedIds, setAdoptedIds] = useState<readonly string[] | undefined>(undefined)
   const active = useRef(true)
   useEffect(() => {
     active.current = true
@@ -241,6 +242,11 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
   const modelValues = (value: unknown): unknown => idsOnly && Array.isArray(value)
     ? value.map((id: unknown) => ({ id })) : value
   const modelFailure = validateDeepSeekModels(modelValues(schema.getPath(draft, ['models'])))
+  const autoDiscover = schema.getPath(draft, ['autoDiscover']) ?? schema.getPath(fallback, ['autoDiscover'])
+  // Only pi-ai API routes need the setting beside a list: DeepSeek includes new
+  // models by default, and subscription adapters do not read it.
+  const autoDiscoverAdopted = layout === 'pi-ai' && !subscription && autoDiscover === undefined
+    && coversAdopted(modelDrafts(schema.getPath(draft, ['models'])), adoptedIds)
   const keyFailure = apiKeyFailure(keyDraft)
   // What a probe or a write must carry: the typed key with paste whitespace
   // removed. A blank field yields an empty string, which both call sites read
@@ -283,6 +289,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
       && schema.getPath(fallback, ['enabled']) === false) {
       next = schema.setPath(next, ['enabled'], true)
     }
+    if (autoDiscoverAdopted) next = schema.setPath(next, ['autoDiscover'], true)
     if (props.credentialOnly !== true) {
       // The same checker gates the submit button, so a card cannot reach this
       // with a bad row; it stays because the schema check below would refuse
@@ -406,6 +413,9 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
       defaultContextWindow={family === 'deepseek' && typeof defaultContextWindow === 'number' ? defaultContextWindow : undefined}
       defaultMaxTokens={family === 'deepseek' && typeof defaultMaxTokens === 'number' ? defaultMaxTokens : undefined}
       defaultInput={Array.isArray(defaultInput) ? defaultInput : undefined}
+      automaticWhenUnset={family === 'pi-ai' && props.declared !== true && autoDiscover !== false
+        && schema.getPath(namespace.base, [...settingsPath, 'models']) === undefined}
+      onAdoptAll={subscription || autoDiscover === false ? undefined : setAdoptedIds}
       probe={probe} probeBlocked={keyFailure} operations={operations} onBusyChange={setListBusy} />
     return (
       <>
@@ -509,8 +519,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
               : null}
             {!subscription && <label className={styles['fieldLabel']}>
               <input type="checkbox" disabled={disabled}
-                checked={Boolean(schema.getPath(draft, ['autoDiscover'])
-                  ?? schema.getPath(fallback, ['autoDiscover']) ?? (family === 'deepseek' || !modelsOverridden))}
+                checked={Boolean(autoDiscover ?? (family === 'deepseek' || !modelsOverridden || autoDiscoverAdopted))}
                 onChange={(event) => {
                   const enabled = event.target.checked
                   setDraft(current => schema.setPath(current, ['autoDiscover'], enabled))
