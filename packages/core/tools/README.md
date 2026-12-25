@@ -25,7 +25,7 @@ Use `dsh-tools` to expose typed capabilities to models, validate calls, enforce 
 
 Mount `dsh-tools` wherever agents call tools: it provides `ctx.tools`, the registry every tool plugin registers into and the loop dispatches through. Registering a tool is enough to make it visible — the registry feeds its schemas into the system-prompt assembly automatically.
 
-An adaptive SDK selector may resolve asynchronously from the assembly context. TypeScript groups each selected binding’s arguments and result together. Deferred names remain discoverable and use the same dispatch checks.
+An adaptive SDK selector may resolve asynchronously from the assembly context. TypeScript groups each selected binding’s arguments and result together. Deferred names remain discoverable and use the same dispatch checks. Under `ptc`, the section ends by repeating that every listed name is a program binding and that `run_code` is the only direct tool call.
 
 ### Register a tool
 

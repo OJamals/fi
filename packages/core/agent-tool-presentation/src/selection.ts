@@ -22,6 +22,7 @@ const groups: readonly [RegExp, readonly string[]][] = [
   [/\b(?:fix|debug|refactor|implement|edit|patch|modify|update|build|tests?|install)\b|修复|调试|实现|修改|测试/iu, modify],
   [/\b(?:terminal|shell|command|git|run|npm|pnpm|pytest|cargo|makefile)\b|终端|执行/iu, modify],
   [/\b(?:plugins?|cordis|presets?|extensions?)\b|插件|预设/iu, ['cordis_inspect_list', 'cordis_inspect_query', 'plugin_manager']],
+  [/\b(?:official|release notes|changelogs?|docs? page|documentation page|these days|recommended way|best practices?)\b/iu, web],
   [/\bmcps?\b|model context protocol/iu, ['mcp_server_manager']],
   [/\b(?:delegate|subagents?|parallel)\b|子代理|并行/iu, ['subagent', 'subagent_fork', 'list_agents']],
   [/\bworkflows?\b|工作流/iu, ['workflow']],
@@ -53,8 +54,16 @@ export function question(request: string): string {
  * @param request - typed question.
  * @returns True when documentation should stay minimal.
  */
+export function rulesOutTools(request: string): boolean {
+  return noTools.test(request)
+}
+
+/** Whether a request needs no tool guidance of its own.
+ * @param request - typed question.
+ * @returns True for a greeting, thanks or a request that rules out tools.
+ */
 export function avoidsTools(request: string): boolean {
-  return noTools.test(request) || /^(?:hello|hi|thanks?|thank you|你好|谢谢)[.!。！]*$/iu.test(request)
+  return rulesOutTools(request) || /^(?:hello|hi|thanks?|thank you|你好|谢谢)[.!。！]*$/iu.test(request)
 }
 
 /**
@@ -89,10 +98,12 @@ export function selectBindings(request: string, project: boolean, names: readonl
     && (interact || followUp || /\bthis page\b|当前网页/iu.test(words))
   const projectTask = project && !writing && !tabTask && !browse && !chromeTask && !online.test(request)
   const inspecting = projectTask || /\b(?:inspect|review|read|trace)\b|检查|审查/iu.test(request)
+  // Most project chats edit or run something. Documenting those tools with the first request avoids a later lookup.
+  const working = projectTask && !scrolling && !interact && !appTask
   const add = (tools: readonly string[]) => { for (const name of tools) selected.add(name) }
   if (chromeTask) add(['chrome'])
   else if (interact || appTask || /\bclick\b|点击/iu.test(words)) add(['cua', 'read_image'])
-  if (writing && coding) add(modify)
+  if (working || (writing && coding)) add(modify)
   else if (coding || (!scrolling && !chromeTask && inspecting)) add(inspect)
   for (const [pattern, tools] of groups) {
     if (pattern.test(words)) add(tools)

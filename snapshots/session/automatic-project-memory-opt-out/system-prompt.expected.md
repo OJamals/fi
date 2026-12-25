@@ -40,4 +40,4 @@ interface Bindings {
 
 Additional SDK bindings available by name: ["apply_patch","bash","create_goal","edit","exit_plan_mode","get_goal","glob","grep","interrupt_agent","job_kill","job_list","job_output","list_agents","read","read_image","recall_memory","send_message","subagent","subagent_fork","todo_write","update_goal","web_fetch","web_search","workflow","write"]
 
-Project hints (current instructions take priority): answers = concise.
+Every name above is a binding inside a `run_code` program, not a tool you can call directly. Your only direct tool call is `run_code`.

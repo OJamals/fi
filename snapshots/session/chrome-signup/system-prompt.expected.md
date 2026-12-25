@@ -135,4 +135,6 @@ interface Bindings {
 
 Additional SDK bindings available by name: ["apply_patch","bash","create_goal","edit","exit_plan_mode","get_goal","glob","grep","interrupt_agent","list_agents","read","read_image","send_message","subagent","subagent_fork","todo_write","update_goal","web_fetch","web_search","workflow","write"]
 
+Every name above is a binding inside a `run_code` program, not a tool you can call directly. Your only direct tool call is `run_code`.
+
 In run_code supply code and description. Write the body directly. An uncalled async function does nothing. Substitute the requested name in this example. return await tools.chrome({op:"list",query:"tab title"})
