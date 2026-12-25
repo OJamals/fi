@@ -16,6 +16,8 @@ it('finds visible controls after excluded sections and rechecks their accessible
   // Playwright's default focus emulation keeps inactive documents visible.
   const child = spawn(chromium.executablePath(), [
     '--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
+    // The private home has no macOS keychain; without these, Chromium opens a system dialog.
+    '--use-mock-keychain', '--password-store=basic',
     '--user-data-dir=' + profile, '--remote-debugging-port=0',
     '--disable-extensions-except=' + extension, '--load-extension=' + extension, 'about:blank',
   ], { stdio: 'ignore', env: { HOME: profile, CFFIXED_USER_HOME: profile, XDG_CONFIG_HOME: profile,
