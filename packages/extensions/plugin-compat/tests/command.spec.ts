@@ -120,6 +120,26 @@ describe('plugin-compat command surface', () => {
     expectResult(unknown, 'error', 'unknown plugin')
   })
 
+  it('switches a command, an agent and a language server by the ids the list shows', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'dsh-plugin-compat-command-home-'))
+    roots.push(home)
+    const { ctx, agent } = await harness(home)
+    const plugin = await fixturePlugin('every-kind')
+    await mkdir(join(plugin, 'commands'))
+    await mkdir(join(plugin, 'agents'))
+    await writeFile(join(plugin, 'commands', 'ship.md'), 'Ship it.')
+    await writeFile(join(plugin, 'agents', 'review.md'), '---\ndescription: Reviews.\n---\nReview it.')
+    await writeFile(join(plugin, '.lsp.json'), JSON.stringify({ go: { command: 'gopls', extensionToLanguage: { '.go': 'go' } } }))
+    await run(ctx, agent, `/plugin-import ${plugin}`)
+    const { plugins: [imported] } = await ctx.pluginCompat.integrations({ action: 'list' })
+    for (const item of ['prompt:prompt:commands/ship.md', 'agent:agent:agents/review.md', 'lsp:lsp:go']) {
+      expectResult(await run(ctx, agent, '/plugin-list'), 'success', item.slice(item.indexOf(':') + 1))
+      expectResult(await run(ctx, agent, `/plugin-enable ${imported!.id} ${item}`), 'success', `Enabled ${item}`)
+    }
+    const { plugins } = await ctx.pluginCompat.integrations({ action: 'list' })
+    expect(plugins[0]!.items.map(item => [item.kind, item.enabled])).toEqual([['skill', true], ['prompt', true], ['agent', true], ['lsp', true]])
+  })
+
   it('removes an imported plugin and reports removal of an unknown id as an error', async () => {
     const home = await mkdtemp(join(tmpdir(), 'dsh-plugin-compat-command-home-'))
     roots.push(home)

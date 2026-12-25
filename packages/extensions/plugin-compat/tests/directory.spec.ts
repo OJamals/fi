@@ -253,7 +253,8 @@ describe('contents', () => {
         web: { type: 'http', url: 'https://notes.example/mcp', headers: { 'X-Team': 'private-header' } },
       },
       hooks: { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo done' }] }] } },
-      lspServers: {},
+      lspServers: { types: { command: '${CLAUDE_PLUGIN_ROOT}/types', args: ['--stdio'], env: { TYPES_KEY: 'private-value' }, extensionToLanguage: { '.ts': 'typescript' } }, refused: {} },
+      channels: {},
     }),
     'plugins/notes/skills/read/SKILL.md': skill('read'),
     'plugins/notes/commands/daily/plan.md': '---\ndescription: Plan the day.\n---\nPlan it.\n',
@@ -279,13 +280,16 @@ describe('contents', () => {
     expect(byKind(contents)).toEqual([
       ['skill', 'read', true],
       ['prompt', 'broken', true], ['prompt', 'daily:plan', true], ['prompt', 'list', true], ['agent', 'reviewer', false],
-      ['mcp', 'files', true], ['mcp', 'web', true], ['hook', 'Stop', true], ['other', 'lspServers', false],
+      ['mcp', 'files', true], ['mcp', 'web', true],
+      ['lsp', 'types', true], ['hook', 'Stop', true], ['lsp', 'refused', false], ['other', 'channels', false],
     ])
     const item = (name: string) => contents.items.find(entry => entry.name === name)
     expect(item('daily:plan')).toMatchObject({ description: 'Plan the day.', text: 'Plan it.' })
     expect(item('broken')?.text).toBe('Still readable.')
     expect(item('files')?.server).toEqual({ transport: 'stdio', target: './run --fast', keys: ['NOTES_KEY'] })
     expect(item('web')?.server).toEqual({ transport: 'streamable-http', target: 'https://notes.example/mcp', keys: ['X-Team'] })
+    expect(item('types')?.server).toEqual({ transport: 'stdio', target: './types --stdio', keys: ['TYPES_KEY'], extensions: ['.ts'] })
+    expect(item('refused')?.reason).toBe('it must define a command')
     expect(item('Stop')?.hook).toMatchObject({ command: 'echo done' })
     expect(JSON.stringify(contents)).not.toMatch(/private-|plugin-previews/)
     expect(await names(join(home, 'plugin-previews'))).toEqual([])
@@ -390,12 +394,41 @@ describe('installing a reviewed plugin', () => {
   })
 
   it('refuses a plugin without components fi can use', async () => {
-    await pinned({ '.claude-plugin/plugin.json': manifest({}), 'agents/plan.md': 'Plan it.', '.lsp.json': '{}' })
+    await pinned({ '.claude-plugin/plugin.json': manifest({}), 'agents/plan.md': 'Plan it.', '.lsp.json': '{"ts":{}}' })
     const { service, home } = await setup()
     const { fingerprint, items } = await service.contents({ kind: 'directory', source: 'claude', name: 'notes' })
-    expect(items.map(item => [item.kind, item.supported])).toEqual([['agent', false], ['other', false]])
+    expect(items.map(item => [item.kind, item.supported])).toEqual([['agent', false], ['lsp', false]])
     await expect(service.integrations(request(fingerprint))).rejects.toThrow('no compatible components')
     expect(await names(join(home, 'plugin-installations'))).toEqual([])
+  })
+
+  // Declarations as published in the official Claude catalog. None of these plugins has another component.
+  it.each([
+    ['clangd-lsp', 'clangd', { command: 'clangd', args: ['--background-index'], extensionToLanguage: {
+      '.c': 'c', '.h': 'c', '.cpp': 'cpp', '.cc': 'cpp', '.cxx': 'cpp', '.hpp': 'cpp', '.hxx': 'cpp', '.C': 'cpp', '.H': 'cpp' } }, ['.C', '.H']],
+    ['csharp-lsp', 'csharp-ls', { command: 'csharp-ls', extensionToLanguage: { '.cs': 'csharp' } }],
+    ['gopls-lsp', 'gopls', { command: 'gopls', extensionToLanguage: { '.go': 'go' } }],
+    ['jdtls-lsp', 'jdtls', { command: 'jdtls', extensionToLanguage: { '.java': 'java' }, startupTimeout: 120_000 }],
+    ['kotlin-lsp', 'kotlin-lsp', { command: 'kotlin-lsp', args: ['--stdio'], extensionToLanguage: { '.kt': 'kotlin', '.kts': 'kotlin' }, startupTimeout: 120_000 }],
+    ['lua-lsp', 'lua', { command: 'lua-language-server', extensionToLanguage: { '.lua': 'lua' } }],
+    ['php-lsp', 'intelephense', { command: 'intelephense', args: ['--stdio'], extensionToLanguage: { '.php': 'php' } }],
+    ['pyright-lsp', 'pyright', { command: 'pyright-langserver', args: ['--stdio'], extensionToLanguage: { '.py': 'python', '.pyi': 'python' } }],
+    ['ruby-lsp', 'ruby-lsp', { command: 'ruby-lsp', extensionToLanguage: { '.rb': 'ruby', '.rake': 'ruby', '.gemspec': 'ruby', '.ru': 'ruby', '.erb': 'erb' } }],
+    ['rust-analyzer-lsp', 'rust-analyzer', { command: 'rust-analyzer', extensionToLanguage: { '.rs': 'rust' } }],
+    ['swift-lsp', 'sourcekit-lsp', { command: 'sourcekit-lsp', extensionToLanguage: { '.swift': 'swift' } }],
+    ['typescript-lsp', 'typescript', { command: 'typescript-language-server', args: ['--stdio'], extensionToLanguage: {
+      '.ts': 'typescript', '.tsx': 'typescriptreact', '.js': 'javascript', '.jsx': 'javascriptreact',
+      '.mts': 'typescript', '.cts': 'typescript', '.mjs': 'javascript', '.cjs': 'javascript' } }],
+  ])('installs %s with its language server off', async (name, server, declaration, ignored?: readonly string[]) => {
+    routes.set(CLAUDE, { plugins: [{ name, source: './plugins/' + name }] })
+    routes.set(archiveOf('anthropics/claude-plugins-official'), await archive({
+      [`plugins/${name}/.claude-plugin/plugin.json`]: manifest({ name, lspServers: { [server]: declaration } }), [`plugins/${name}/README.md`]: 'Install the server first.',
+    }))
+    const { service } = await setup()
+    const { fingerprint, items } = await service.contents({ kind: 'directory', source: 'claude', name })
+    expect(items).toMatchObject([{ kind: 'lsp', name: server, supported: true, ...ignored && { ignored } }])
+    const { plugins } = await service.integrations({ action: 'add', source: 'claude', name, revision: 0, fingerprint })
+    expect(plugins[0]?.items).toMatchObject([{ id: `lsp:${server}`, kind: 'lsp', enabled: false }])
   })
 
   it.each([

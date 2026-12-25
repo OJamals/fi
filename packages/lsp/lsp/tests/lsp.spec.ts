@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import { createScope } from '@deepseek-ai/dsh-scope'
 import Lsp, {
   finalExtension,
   LspError,
@@ -35,6 +36,14 @@ async function mountLsp(): Promise<{ ctx: Context; lsp: Lsp }> {
   const ctx = new Context()
   await ctx.plugin(Lsp)
   return { ctx, lsp: ctx.lsp as Lsp }
+}
+
+/** Mint scopes from a plugin that injects the service, because a scope inherits its minter's dependencies. */
+async function scopeHost(ctx: Context): Promise<Context> {
+  let host: Context | undefined
+  await ctx.plugin({ name: 'scope-host', inject: ['lsp'], apply(inner: Context) { host = inner } })
+  if (host === undefined) throw new Error('scope host did not start')
+  return host
 }
 
 const hover: LspQueryResult = { kind: 'hover', hover: { contents: 'x' } }
@@ -175,6 +184,46 @@ describe('Lsp registration', () => {
     await expect(lsp.query(query('a.ts'))).resolves.toEqual({ kind: 'locations', locations: [], resolvedWorkspaceUri: 'file:///ws' })
     await fiber.dispose()
     await expect(lsp.query(query('a.ts'))).rejects.toThrow(expect.objectContaining({ code: 'LSP_UNAVAILABLE' }))
+  })
+
+  it('keeps the providers of two agents apart and prefers them over a global provider', async () => {
+    const { ctx, lsp } = await mountLsp()
+    const host = await scopeHost(ctx)
+    const [first, second] = [createScope(host, {}), createScope(host, {})]
+    const [shared, one, two] = [makeProvider('p', { '.ts': 'global' }), makeProvider('p', { '.ts': 'first' }), makeProvider('p', { '.ts': 'second' })]
+    lsp.registerProvider(shared)
+    // The same extension in another scope is not a conflict.
+    first.ctx.lsp.registerProvider(one)
+    second.ctx.lsp.registerProvider(two)
+
+    await first.ctx.lsp.query(query('a.ts'))
+    await second.ctx.lsp.query(query('b.ts'))
+    await ctx.lsp.query(query('c.ts'))
+    expect([shared, one, two].map(provider => provider.seen.map(seen => [seen.filePath, seen.languageId])))
+      .toEqual([[['c.ts', 'global']], [['a.ts', 'first']], [['b.ts', 'second']]])
+
+    // Ending one agent uncovers the global provider for its scope and leaves the other agent alone.
+    await first.dispose()
+    await second.ctx.lsp.query(query('d.ts'))
+    expect(two.seen).toHaveLength(2)
+    await second.dispose()
+    await ctx.lsp.query(query('e.ts'))
+    expect(shared.seen).toHaveLength(2)
+  })
+
+  it('serves an extension only an agent maps from that agent and from scopes nested in it', async () => {
+    const { ctx } = await mountLsp()
+    const host = await scopeHost(ctx)
+    const key = {}
+    const agent = createScope(host, key)
+    const nested = createScope(host, {}, { parent: key })
+    const provider = makeProvider('go', { '.go': 'go' })
+    agent.ctx.lsp.registerProvider(provider)
+
+    await nested.ctx.lsp.query(query('main.go'))
+    expect(provider.seen).toHaveLength(1)
+    await expect(ctx.lsp.query(query('main.go'))).rejects.toMatchObject({ code: 'LSP_UNAVAILABLE' })
+    expect(() => { agent.ctx.lsp.registerProvider(makeProvider('go', { '.mod': 'go' })) }).toThrow(/already registered/)
   })
 
   it('LspError carries its structured code', () => {

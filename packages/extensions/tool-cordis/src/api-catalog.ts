@@ -1606,13 +1606,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     methods: [
       {
         signature: 'registerProvider(provider: LspProvider): () => void',
-        description: 'Register a provider, atomically reserving its id and every normalized extension. Any conflict or invalid input publishes nothing and throws `LspError`; the returned disposer releases all reservations. Disposed with the calling fiber.',
+        description: 'Register a provider in the calling context\'s scope, atomically reserving its id and every normalized extension there. Any conflict within that scope or invalid input publishes nothing and throws `LspError`; the returned disposer releases all reservations. Disposed with the calling fiber.',
         parameters: [{ name: 'provider', description: 'the backend to register.' }],
         returns: 'a synchronous disposer releasing the id and all extension reservations.',
       },
       {
         signature: 'query(request: LspQueryRequest, signal?: AbortSignal): Promise<LspQueryResult>',
-        description: 'Select a provider by the file\'s extension and run one query. Selection is per-query and order-independent; no match throws `LspError` `LSP_UNAVAILABLE`.',
+        description: 'Select a provider by the file\'s extension and run one query. The calling context\'s own scope wins over its enclosing scopes, and those over global providers. Selection is per-query and order-independent; no match throws `LspError` `LSP_UNAVAILABLE`.',
         parameters: [{ name: 'request', description: 'the normalized query.' }, { name: 'signal', description: 'optional cancellation forwarded to the selected provider.' }],
         returns: 'the normalized, closed-union result.',
       },
@@ -6162,6 +6162,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface KvUnitDescriptor {\n    readonly name: string;\n    readonly version: number;\n    readonly tables: readonly string[];\n    readonly hasGlobal: boolean;\n    readonly layout?: \'single\' | \'per-record\';\n    readonly compatibleVersions?: readonly number[];\n}',
   },
   {
+    name: 'LanguageServerDeclaration',
+    declaration: 'export interface LanguageServerDeclaration {\n    readonly command: string;\n    readonly args: readonly string[];\n    readonly env: Readonly<Record<string, string>>;\n    readonly extensionToLanguage: Readonly<Record<string, string>>;\n    readonly initializationOptions?: unknown;\n    readonly startupTimeoutMs?: number;\n    readonly shutdownTimeoutMs?: number;\n    readonly ignored: readonly string[];\n}',
+  },
+  {
     name: 'LiveAgentEntry',
     declaration: 'export interface LiveAgentEntry {\n    readonly kind: \'agent\';\n    readonly id: SessionId;\n    readonly self: boolean;\n    readonly role: \'root\' | \'subagent\';\n    readonly status: \'idle\' | \'running\';\n    readonly canMessage: boolean;\n    readonly parent?: SessionId;\n}',
   },
@@ -6307,7 +6311,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ManagedPluginItemKind',
-    declaration: 'export type ManagedPluginItemKind = \'skill\' | \'prompt\' | \'agent\' | \'mcp\' | \'hook\';',
+    declaration: 'export type ManagedPluginItemKind = \'skill\' | \'prompt\' | \'agent\' | \'mcp\' | \'lsp\' | \'hook\';',
   },
   {
     name: 'ManagedPluginMutation',
@@ -6603,7 +6607,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PluginCapability',
-    declaration: 'export interface PluginCapability {\n    readonly id: string;\n    readonly kind: \'skill\' | \'prompt\' | \'agent\' | \'mcp\' | \'hook\' | \'component\';\n    readonly status: CapabilityStatus;\n    readonly path?: string;\n    readonly reason?: string;\n    readonly ignored?: readonly string[];\n}',
+    declaration: 'export interface PluginCapability {\n    readonly id: string;\n    readonly kind: \'skill\' | \'prompt\' | \'agent\' | \'mcp\' | \'lsp\' | \'hook\' | \'component\';\n    readonly status: CapabilityStatus;\n    readonly path?: string;\n    readonly reason?: string;\n    readonly ignored?: readonly string[];\n}',
   },
   {
     name: 'PluginChange',
@@ -6611,7 +6615,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PluginContentItem',
-    declaration: 'export interface PluginContentItem {\n    readonly id: string;\n    readonly kind: PluginContentKind;\n    readonly name: string;\n    readonly description?: string;\n    readonly supported: boolean;\n    readonly reason?: string;\n    readonly ignored?: readonly string[];\n    readonly text?: string;\n    readonly truncated?: boolean;\n    readonly hook?: HookCommand;\n    readonly server?: {\n        readonly transport: ManualServer[\'transport\'];\n        readonly target: string;\n        readonly keys: readonly string[];\n        readonly variables?: readonly string[];\n    };\n}',
+    declaration: 'export interface PluginContentItem {\n    readonly id: string;\n    readonly kind: PluginContentKind;\n    readonly name: string;\n    readonly description?: string;\n    readonly supported: boolean;\n    readonly reason?: string;\n    readonly ignored?: readonly string[];\n    readonly text?: string;\n    readonly truncated?: boolean;\n    readonly hook?: HookCommand;\n    readonly server?: {\n        readonly transport: ManualServer[\'transport\'];\n        readonly target: string;\n        readonly keys: readonly string[];\n        readonly variables?: readonly string[];\n        readonly extensions?: readonly string[];\n        readonly missing?: string;\n    };\n}',
   },
   {
     name: 'PluginContentKind',
@@ -6683,11 +6687,15 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PluginInventory',
-    declaration: 'export interface PluginInventory {\n    readonly id: string;\n    readonly dialect: PluginDialect;\n    readonly root: string;\n    readonly manifestPath?: string;\n    readonly manifest?: Readonly<Record<string, unknown>>;\n    readonly skills: readonly PluginSkill[];\n    readonly mcpServers: readonly PluginMcpServer[];\n    readonly hooks: readonly PluginHook[];\n    readonly documents: readonly PluginDocument[];\n    readonly documentsFingerprint?: string;\n    readonly capabilities: readonly PluginCapability[];\n    readonly diagnostics: readonly PluginDiagnostic[];\n    readonly sources: readonly PluginSourceFile[];\n    readonly fingerprint: string;\n    readonly valid: boolean;\n    readonly scanBounds?: Readonly<Pick<ScanPluginOptions, \'maxFiles\' | \'maxFileBytes\' | \'maxTotalBytes\' | \'maxEntries\'>>;\n}',
+    declaration: 'export interface PluginInventory {\n    readonly id: string;\n    readonly dialect: PluginDialect;\n    readonly root: string;\n    readonly manifestPath?: string;\n    readonly manifest?: Readonly<Record<string, unknown>>;\n    readonly skills: readonly PluginSkill[];\n    readonly mcpServers: readonly PluginMcpServer[];\n    readonly hooks: readonly PluginHook[];\n    readonly documents: readonly PluginDocument[];\n    readonly documentsFingerprint?: string;\n    readonly languageServers: readonly PluginLanguageServer[];\n    readonly languageServersFingerprint?: string;\n    readonly capabilities: readonly PluginCapability[];\n    readonly diagnostics: readonly PluginDiagnostic[];\n    readonly sources: readonly PluginSourceFile[];\n    readonly fingerprint: string;\n    readonly valid: boolean;\n    readonly scanBounds?: Readonly<Pick<ScanPluginOptions, \'maxFiles\' | \'maxFileBytes\' | \'maxTotalBytes\' | \'maxEntries\'>>;\n}',
   },
   {
     name: 'PluginInventoryEntry',
     declaration: 'export interface PluginInventoryEntry {\n    readonly entryId: PluginEntryId;\n    readonly moduleName: string;\n    readonly meta?: PluginLocalizedMeta;\n    readonly enabled: boolean;\n    readonly fiberPhase: PluginFiberPhase;\n}',
+  },
+  {
+    name: 'PluginLanguageServer',
+    declaration: 'export interface PluginLanguageServer {\n    readonly id: string;\n    readonly name: string;\n    readonly declaration: LanguageServerDeclaration;\n}',
   },
   {
     name: 'PluginLocalizedMeta',

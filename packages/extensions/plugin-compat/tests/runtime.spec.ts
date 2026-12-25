@@ -72,6 +72,7 @@ function resolved(
       name: 'disabled-server',
       declaration,
     }],
+    languageServers: [],
     hooks,
     documents,
     capabilities: [

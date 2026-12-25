@@ -18,7 +18,7 @@ import type {
   DirectoryImage, DirectorySource, IntegrationRequest, IntegrationSettings, ManagedPluginOrigin, ManualHookId, McpConnectionView,
   PluginContents, PluginContentsTarget, PluginDirectory,
 } from './types.ts'
-import { hookPreview, manualConfig, mountServers, mountManagedPlugins, mountManualHooks, pluginConfig, pluginServer } from './runtime.ts'
+import { findProgram, hookPreview, manualConfig, mountServers, mountManagedPlugins, mountManualHooks, pluginConfig, pluginServer } from './runtime.ts'
 import type { ManagedPlugin, ManagedPluginId, ManagedPluginItemId, ManagedPluginMutation, ManagedPluginOverrideTarget, ManagedPluginScope, ManagedPluginSnapshot } from './types.ts'
 export type * from './types.ts'
 export { mountManagedPlugins } from './runtime.ts'
@@ -197,7 +197,7 @@ export class PluginCompatService extends Service {
         throw new Error(`plugin compatibility activation refused: ${value.name} changed or is invalid; reimport it before activation`)
       }
       const enabledItemIds = new Set(enabledItems.map(item => item.id))
-      if (enabledItems.some(item => item.kind === 'mcp' || item.kind === 'hook')) {
+      if (enabledItems.some(item => item.kind === 'mcp' || item.kind === 'lsp' || item.kind === 'hook')) {
         mkdirSync(dataDir, { recursive: true, mode: 0o700 })
       }
       return [{ pluginId: applied.id, root: value.path, dataDir, inventory, enabled: applied.enabled, enabledItemIds }]
@@ -321,16 +321,18 @@ export class PluginCompatService extends Service {
               // The files are the reviewed ones, but this version of fi may support more of them.
               const known = new Set(current.items.map(item => item.id))
               const added = next.items.filter(item => !known.has(item.id)
-                && (item.kind === 'skill' || item.kind === 'prompt' || item.kind === 'agent'))
+                && (item.kind === 'skill' || item.kind === 'prompt' || item.kind === 'agent' || item.kind === 'lsp'))
               if (added.length === 0) return false
               current.items.push(...added.map(item => ({ ...item, enabled: false })))
               current.documentsFingerprint = next.documentsFingerprint
+              current.languageServersFingerprint = next.languageServersFingerprint
               current.diagnostics = next.diagnostics
               return
             }
             // Keep the data directory, but no component inherits approval for new bytes.
             current.fingerprint = next.fingerprint
             current.documentsFingerprint = next.documentsFingerprint
+            current.languageServersFingerprint = next.languageServersFingerprint
             current.items = next.items.map(item => ({ ...item, enabled: false }))
             current.diagnostics = next.diagnostics
             for (const workspace of Object.values(doc.workspaces)) {
@@ -399,20 +401,28 @@ export class PluginCompatService extends Service {
    */
   async contents(target: PluginContentsTarget): Promise<PluginContents> {
     this.assertOpen()
-    const [{ inspectLocalPlugin }, { describePlugin, reviewedFingerprint }] = await Promise.all([import('./manifest.ts'), import('./contents.ts')])
-    const describe = (root: string, dialect: ManagedPluginOrigin) =>
-      describePlugin(inspectLocalPlugin(root, { ...this.scanBounds, dialect }), this.limits.directory.maxTextChars)
+    const [{ inspectLocalPlugin }, { describePlugin }] = await Promise.all([import('./manifest.ts'), import('./contents.ts')])
+    const describe = async (inventory: PluginInventory) =>
+      describePlugin(inventory, this.limits.directory.maxTextChars, await this.missingPrograms(inventory))
     if (target.kind === 'installed') {
       const plugin = (await this.read()).global.find(item => item.id === target.id)
       if (!plugin) throw new Error('Unknown local plugin')
-      const contents = describe(plugin.path, plugin.origin)
-      // Commands and agents count only once they have been reviewed.
-      const reviewed = plugin.documentsFingerprint === undefined ? contents.fingerprint.split('.')[0] : contents.fingerprint
-      return { ...contents, ...reviewed !== reviewedFingerprint(plugin) && { changed: true } }
+      const inventory = inspectLocalPlugin(plugin.path, { ...this.scanBounds, dialect: plugin.origin })
+      return { ...await describe(inventory), ...!reviewed(plugin, inventory) && { changed: true } }
     }
     const root = await this.fetchListed(target.source, target.name, join(this.path, '..', 'plugin-previews'))
-    try { return describe(root, target.source) }
+    try { return await describe(inspectLocalPlugin(root, { ...this.scanBounds, dialect: target.source })) }
     finally { await rm(root, { recursive: true, force: true }) }
+  }
+
+  /** Look for each language server's program. Nothing is saved, because a person can install one at any time. */
+  private async missingPrograms({ languageServers }: PluginInventory): Promise<ReadonlySet<string>> {
+    const missing = await Promise.all(languageServers.map(async ({ id, declaration }) => {
+      // A failed lookup, such as one over a lost remote connection, says nothing about the program.
+      const path = await findProgram(this.ctx, declaration, this.lifetime.signal).catch(() => '')
+      return path === undefined ? [id] : []
+    }))
+    return new Set(missing.flat())
   }
 
   /**
@@ -792,10 +802,16 @@ export class PluginCompatService extends Service {
 
 type StoredServer = NonNullable<Document['servers']>[number]
 
-/** Whether every file the plugin can activate is still the reviewed one. */
+/** Whether the plugin is usable and every file it can activate is still the reviewed one. */
 function unchanged(plugin: StoredPlugin, inventory: PluginInventory): boolean {
-  return inventory.valid && inventory.fingerprint === plugin.fingerprint
+  return inventory.valid && reviewed(plugin, inventory)
+}
+
+/** Commands, agents and language server files count only once they have been reviewed. */
+function reviewed(plugin: StoredPlugin, inventory: PluginInventory): boolean {
+  return inventory.fingerprint === plugin.fingerprint
     && (plugin.documentsFingerprint === undefined || plugin.documentsFingerprint === inventory.documentsFingerprint)
+    && (plugin.languageServersFingerprint === undefined || plugin.languageServersFingerprint === inventory.languageServersFingerprint)
 }
 
 /** Redirect address to register. Claude Code and Codex use different names for the same loopback interface. */
@@ -876,6 +892,7 @@ function record(value: PluginInventory): StoredPlugin {
     path: value.root,
     fingerprint: value.fingerprint,
     ...value.documentsFingerprint !== undefined && { documentsFingerprint: value.documentsFingerprint },
+    ...value.languageServersFingerprint !== undefined && { languageServersFingerprint: value.languageServersFingerprint },
     enabled: true,
     items: [
       ...value.skills
@@ -887,6 +904,7 @@ function record(value: PluginInventory): StoredPlugin {
       ...value.mcpServers
         .filter(server => supported.has(server.id))
         .map(server => ({ id: server.id, kind: 'mcp' as const, mcp: pluginServer(value, server), name: server.name, enabled: false, diagnostics: [] })),
+      ...value.languageServers.map(({ id, name }) => ({ id, kind: 'lsp' as const, name, enabled: false, diagnostics: [] })),
       ...value.hooks
         .filter(hook => supported.has(hook.id))
         .map(hook => ({ id: hook.id, kind: 'hook' as const, hook: hookPreview(hook), name: hook.event, enabled: false, diagnostics: [] })),

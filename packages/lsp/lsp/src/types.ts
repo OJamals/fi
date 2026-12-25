@@ -112,15 +112,16 @@ export interface LspProvider {
  */
 export interface LspService {
   /**
-   * Register a provider, atomically reserving its id and every normalized extension. Any conflict
-   * or invalid input publishes nothing and throws `LspError`; the returned disposer releases all
-   * reservations. Disposed with the calling fiber.
+   * Register a provider in the calling context's scope, atomically reserving its id and every
+   * normalized extension there. Any conflict within that scope or invalid input publishes nothing and
+   * throws `LspError`; the returned disposer releases all reservations. Disposed with the calling fiber.
    * @param provider - the backend to register.
    * @returns a synchronous disposer releasing the id and all extension reservations.
    */
   registerProvider(provider: LspProvider): () => void
   /**
-   * Select a provider by the file's extension and run one query. Selection is per-query and
+   * Select a provider by the file's extension and run one query. The calling context's own scope wins
+   * over its enclosing scopes, and those over global providers. Selection is per-query and
    * order-independent; no match throws `LspError` `LSP_UNAVAILABLE`.
    * @param request - the normalized query.
    * @param signal - optional cancellation forwarded to the selected provider.

@@ -375,7 +375,7 @@ const plugin = (over: Partial<ManagedPlugin> = {}): ManagedPlugin => ({
   id: 'p1' as ManagedPluginId, name: 'helper', origin: 'claude', path: '/plugins/helper', removable: true, enabled: true,
   items: [], diagnostics: [], ...over,
 })
-const item = (name: string, kind: 'skill' | 'hook' | 'mcp', enabled: boolean, hook?: { command: string }) =>
+const item = (name: string, kind: 'skill' | 'hook' | 'mcp' | 'lsp', enabled: boolean, hook?: { command: string }) =>
   ({ id: name as ManagedPluginItemId, kind, name, enabled, diagnostics: [], ...hook && { hook } })
 const shown = (name: string, kind: PluginContentItem['kind'], over: Partial<PluginContentItem> = {}): PluginContentItem =>
   ({ id: name, kind, name, supported: true, ...over })
@@ -450,6 +450,17 @@ describe('installed plugins', () => {
     expect(screen.getByText('Cannot be used: fi does not support its transport "sse"')).toBeTruthy()
     await expand('plan')
     expect(screen.getByText('Plan the day.')).toBeTruthy()
+  })
+
+  it('switches a language server and still allows it while its program is missing', async () => {
+    const page = await openInstalled(state({ plugins: [plugin({ items: [item('types', 'lsp', false)] })] }), described({ items: [
+      shown('types', 'lsp', { server: { transport: 'stdio', target: 'types --stdio', keys: [], extensions: ['.ts'], missing: 'types' } }),
+      shown('later', 'lsp', { server: { transport: 'stdio', target: 'later', keys: [], extensions: ['.go'] } }),
+    ] }))
+    expect(screen.getAllByText(en.programMissing)).toHaveLength(1)
+    expect(screen.getByText(en.componentNew)).toBeTruthy()
+    await flip('Enable types')
+    expect(page.request).toHaveBeenLastCalledWith({ action: 'enable', revision: 1, enabled: true, target: { kind: 'lsp', pluginId: 'p1', itemId: 'types' } })
   })
 
   it('manages a plugin server and its tools in place, and watches connections only on this tab', async () => {

@@ -18,7 +18,7 @@ export type ManagedPluginScope =
 export type ManagedPluginOrigin = 'claude' | 'codex'
 
 /** Component kinds the Harness can activate from an imported compatibility plugin. */
-export type ManagedPluginItemKind = 'skill' | 'prompt' | 'agent' | 'mcp' | 'hook'
+export type ManagedPluginItemKind = 'skill' | 'prompt' | 'agent' | 'mcp' | 'lsp' | 'hook'
 
 /** Why a declared plugin component cannot activate in the Harness. */
 export interface ManagedPluginDiagnostic {
@@ -206,6 +206,7 @@ export interface PluginContentItem {
   /** The body was cut to fit the response limit. */
   readonly truncated?: boolean
   readonly hook?: HookCommand
+  /** Launch details of an MCP server or a language server. */
   readonly server?: {
     readonly transport: ManualServer['transport']
     /** Command line, or the endpoint without its query. */
@@ -213,6 +214,10 @@ export interface PluginContentItem {
     readonly keys: readonly string[]
     /** Values the person enters before turning the server on. */
     readonly variables?: readonly string[]
+    /** File extensions a language server handles. */
+    readonly extensions?: readonly string[]
+    /** Program a language server needs and the Host could not find when it read the contents. */
+    readonly missing?: string
   }
 }
 

@@ -16,7 +16,7 @@ Google's servers do not allow automatic client registration. The person register
 
 A Claude command becomes a skill that only a person can run. Commands are written as replies to a person's input, and many publish, commit or send something. An agent becomes a skill the model can load, with instructions to delegate it to a subagent. Both reuse the existing skill registry, approval rules and session log.
 
-With these rules 145 of the 162 plugins can be installed, and every plugin that installed before still does. Twelve of the others only configure a language server, and five only name a ChatGPT connector.
+With these rules 145 of the 162 plugins can be installed, and every plugin that installed before still does. Twelve of the others only configure a language server and install since fi [runs those servers](2026-12-25-plugin-language-servers.md). The remaining five only name a ChatGPT connector.
 
 ## Alternatives considered
 
