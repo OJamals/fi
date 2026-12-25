@@ -1,6 +1,6 @@
 /** Available subscription routes for Models-page provider placement. */
 import { Service, type Context } from '@deepseek-ai/cordis'
-import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
+import { createLabelledIds, type IdLabel, type LabelledIds } from '@deepseek-ai/dsh-client-store'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -12,12 +12,13 @@ declare module '@deepseek-ai/cordis' {
 /** Live route ids; configured profiles without an API-key reference render below the sign-in control. */
 export class ModelSettingsSubscriptions extends Service {
   /** Mounted contributors' available OAuth routes. */
-  readonly store: SnapshotStore<readonly string[]> = createSnapshotStore<readonly string[]>([])
-  private readonly entries = new Set<{ ids: readonly string[]; label: (id: string, name: string) => string }>()
+  readonly store: LabelledIds['store']
+  private readonly routes = createLabelledIds('ui-settings-models: subscription provider ids')
 
   /** @param ctx - Client root context. */
   constructor(ctx: Context) {
     super(ctx, 'modelSettingsSubscriptions')
+    this.store = this.routes.store
   }
 
   /**
@@ -26,19 +27,8 @@ export class ModelSettingsSubscriptions extends Service {
    * @param ids - non-empty unique route ids from one subscription interface.
    * @returns disposer for this contribution.
    */
-  register(ids: readonly string[], label: (id: string, name: string) => string = (_id, name) => name.toLowerCase()): () => void {
-    if (ids.some(id => id.trim().length === 0) || new Set(ids).size !== ids.length) {
-      throw new Error('ui-settings-models: subscription provider ids must be non-empty and unique')
-    }
-    // The Models page and composer own independent registries and contribution lifetimes.
-    /* jscpd:ignore-start */
-    const entry = { ids, label }
-    this.entries.add(entry)
-    this.publish()
-    return () => {
-      this.entries.delete(entry)
-      this.publish()
-    }
+  register(ids: readonly string[], label: IdLabel = (_id, name) => name.toLowerCase()): () => void {
+    return this.routes.register(ids, label)
   }
 
   /**
@@ -48,12 +38,6 @@ export class ModelSettingsSubscriptions extends Service {
    * @returns the provider name when no contribution owns the route.
    */
   label(id: string, name: string): string {
-    for (const entry of this.entries) if (entry.ids.includes(id)) return entry.label(id, name)
-    return name
+    return this.routes.label(id, name)
   }
-
-  private publish(): void {
-    this.store.set([...new Set([...this.entries].flatMap(entry => [...entry.ids]))])
-  }
-  /* jscpd:ignore-end */
 }

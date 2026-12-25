@@ -81,6 +81,7 @@ The [hook-protocol-lib Agent Note](../../../.agents/notes/archived/feature/2026-
 |---|---|
 | [`src/index.ts`](src/index.ts) | Public exports of every primitive and event helper |
 | [`src/matcher.ts`](src/matcher.ts) | Match-all sentinels, literal-vs-regex mode, validation and runtime matching |
+| [`src/bridge.ts`](src/bridge.ts) | Config loading, limit defaults, prompt selection and hook-point runs for both bridges |
 | [`src/runner.ts`](src/runner.ts) | `runHook` execution through `ctx.shell` and `DEFAULT_HOOK_TIMEOUT_MS` |
 | [`src/codec.ts`](src/codec.ts) | Exit-code and structured-stdout decoding into `HookOutput` |
 | [`src/merge.ts`](src/merge.ts) | Most-restrictive merge and the `MergedHookOutcome` type |

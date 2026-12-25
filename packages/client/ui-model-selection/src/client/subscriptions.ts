@@ -1,6 +1,6 @@
 /** Client-owned presentation list for subscription model routes. */
 import { Service, type Context } from '@deepseek-ai/cordis'
-import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
+import { createLabelledIds, type IdLabel, type LabelledIds } from '@deepseek-ai/dsh-client-store'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -12,12 +12,13 @@ declare module '@deepseek-ai/cordis' {
 /** Display-only subscription route registry consumed by the composer picker. */
 export class ModelSubscriptionProviders extends Service {
   /** Live provider ids; an open picker re-renders when contributions change. */
-  readonly store: SnapshotStore<readonly string[]> = createSnapshotStore<readonly string[]>([])
-  private readonly entries = new Set<{ ids: readonly string[]; label: (id: string, name: string) => string }>()
+  readonly store: LabelledIds['store']
+  private readonly routes = createLabelledIds('ui-model-selection: subscription provider ids')
 
   /** @param ctx - client root context. */
   constructor(ctx: Context) {
     super(ctx, 'modelSubscriptions')
+    this.store = this.routes.store
   }
 
   /**
@@ -26,17 +27,8 @@ export class ModelSubscriptionProviders extends Service {
    * @param ids - non-empty provider route ids; blanks and duplicates fail at registration.
    * @returns disposer that removes this contribution from the visible section.
    */
-  register(ids: readonly string[], label: (id: string, name: string) => string = (_id, name) => name): () => void {
-    if (ids.some(id => id.trim().length === 0) || new Set(ids).size !== ids.length) {
-      throw new Error('ui-model-selection: subscription provider ids must be non-empty and unique')
-    }
-    const entry = { ids, label }
-    this.entries.add(entry)
-    this.publish()
-    return () => {
-      this.entries.delete(entry)
-      this.publish()
-    }
+  register(ids: readonly string[], label: IdLabel = (_id, name) => name): () => void {
+    return this.routes.register(ids, label)
   }
 
   /**
@@ -46,11 +38,6 @@ export class ModelSubscriptionProviders extends Service {
    * @returns the provider name when no contribution owns the route.
    */
   label(id: string, name: string): string {
-    for (const entry of this.entries) if (entry.ids.includes(id)) return entry.label(id, name)
-    return name
-  }
-
-  private publish(): void {
-    this.store.set([...new Set([...this.entries].flatMap(entry => [...entry.ids]))])
+    return this.routes.label(id, name)
   }
 }

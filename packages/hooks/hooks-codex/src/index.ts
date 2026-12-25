@@ -11,10 +11,9 @@
 // Each dialect bridge keeps its complete dependency list visible at the entry
 // point; a cross-package facade for imports alone would add indirection.
 /* jscpd:ignore-start */
-import { readFileSync } from 'node:fs'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import type { Agent, SessionStartSource, PreStepDecision } from '@deepseek-ai/dsh-agent'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
@@ -28,21 +27,17 @@ import type { ContentBlock, MessageSource } from '@deepseek-ai/dsh-llm'
 import type { UserMessage } from '@deepseek-ai/dsh-session'
 import type { PostToolDecision, PreToolDecision, ToolExecution, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import {
-  appendHookInvoked,
-  appendHookResult,
   trackStopHooks,
   createDetachedRuns,
   DEFAULT_HOOK_TIMEOUT_MS,
   DEFAULT_STDERR_SUMMARY_MAX_CHARS,
-  matchesMatcher,
-  matchHookTool,
-  mergeHookOutputs,
-  runHook,
-  type HookOutput,
-  type MatcherGroup,
+  loadHookConfig,
+  runHookPoint,
+  submittedPrompt,
+  type HookActivation,
   type MergedHookOutcome,
 } from '@deepseek-ai/dsh-hook-protocol'
-import { parseCodexConfig, type CodexHookConfig } from './config.ts'
+import { parseCodexConfig } from './config.ts'
 /* jscpd:ignore-end */
 
 export const name = 'hooks-codex'
@@ -72,19 +67,7 @@ export const Config: z<Config> = z.object({
   stderrSummaryMaxChars: z.number().default(DEFAULT_STDERR_SUMMARY_MAX_CHARS),
 })
 
-let handlerCounter = 0
-function nextHandlerId(point: string): string {
-  return `codex:${point}:${++handlerCounter}`
-}
-
 const CONTEXT_SOURCE: MessageSource = { kind: 'hooks-codex' }
-
-/** The summary cap bounds a persisted event field — a positive integer or the slice misbehaves silently. */
-function assertPositiveInteger(name: string, value: number): void {
-  if (!Number.isInteger(value) || value < 1) {
-    throw new Error(`hooks-codex: ${name} must be a positive integer`)
-  }
-}
 
 export function apply(ctx: Context, config: Config): void {
   void registerHooks(ctx, config)
@@ -97,29 +80,17 @@ export function apply(ctx: Context, config: Config): void {
  * @param activation - current creation event and trusted plugin paths for a scoped bridge.
  * @returns completion of the current startup hooks, or nothing for a profile listener.
  */
-export function registerHooks(ctx: Context, config: Config, activation?: {
-  agent: Agent
-  source: SessionStartSource
-  signal?: AbortSignal | undefined
-  env?: Record<string, string>
-}): void | Promise<void> {
-  // Validate before config parsing so a bad value cannot be hidden by its early return.
-  const stderrSummaryMaxChars = config.stderrSummaryMaxChars ?? DEFAULT_STDERR_SUMMARY_MAX_CHARS
-  assertPositiveInteger('stderrSummaryMaxChars', stderrSummaryMaxChars)
-  const defaultTimeoutMs = config.defaultTimeoutMs ?? DEFAULT_HOOK_TIMEOUT_MS
-  let parsed: CodexHookConfig = {}
-  try {
-    const raw: unknown = JSON.parse(readFileSync(config.configPath, 'utf8'))
+export function registerHooks(ctx: Context, config: Config, activation?: HookActivation): void | Promise<void> {
+  const loaded = loadHookConfig(ctx, 'codex', config, (raw) => {
     const result = parseCodexConfig(raw)
-    parsed = result.config
     for (const s of result.skipped) {
       ctx.logger.warn(`hooks-codex: skipping ${s.reason} on ${s.event} (only sync command hooks run)`)
     }
-  } catch (error: unknown) {
-    if (activation) throw error
-    ctx.logger.warn(`hooks-codex: could not load hook config "${config.configPath}": ${String(error)} — no hooks registered`)
-    return
-  }
+    return result.config
+  }, activation !== undefined)
+  if (!loaded) return
+  const hooks = loaded
+  const managed = activation !== undefined
 
   const model = config.model ?? ''
 
@@ -133,7 +104,7 @@ export function registerHooks(ctx: Context, config: Config, activation?: {
    * A supplied turn records the hook invocation/result pair inside that open turn.
    * Detached lifecycle points omit it.
    */
-  async function runPoint(
+  function runPoint(
     point: string,
     matchQuery: string,
     payload: Record<string, unknown>,
@@ -141,66 +112,19 @@ export function registerHooks(ctx: Context, config: Config, activation?: {
       agent?: Agent
       turn?: number
       readonly signal: AbortSignal
-      plainStdoutAsContext?: boolean
     },
   ): Promise<MergedHookOutcome> {
-    const groups: MatcherGroup[] = parsed[point] ?? []
-    const outputs: HookOutput[] = []
-    // Run hooks in the agent's session workspace so relative paths address the
-    // user's project rather than the server launch directory.
-    const workdir = opts.agent?.session.header.cwd
     if (activation) payload.model = activation.agent.options.model ?? model
-    for (const group of groups) {
-      // Codex always interprets matchers as regexes; it has no literal fast path.
-      const isManagedTool = activation && (point === 'PreToolUse' || point === 'PostToolUse')
-      const name = isManagedTool
-        ? matchHookTool(group.matcher, matchQuery, 'codex')
-        : matchesMatcher(group.matcher, matchQuery, 'codex') ? matchQuery : undefined
-      if (name === undefined) continue
-      for (const hook of group.hooks) {
-        const handlerId = nextHandlerId(point)
-        const session = opts.agent?.session
-        if (session && opts.turn !== undefined) {
-          appendHookInvoked(session, {
-            turn: opts.turn, point, dialect: 'codex', handlerId,
-            ...group.matcher !== undefined ? { matcher: group.matcher } : {},
-          })
-        }
-        const { output, durationMs } = await runHook(ctx.shell, hook, {
-          payload: isManagedTool ? { ...payload, tool_name: name } : payload,
-          ...session && { scope: { ctx, session } },
-          defaultTimeoutMs,
-          ...activation?.env && { env: activation.env },
-          ...workdir !== undefined ? { cwd: workdir } : {},
-          signal: opts.signal,
-          trailingNewline: false, // Codex writes stdin without a trailing newline.
-          // Discard a `hookSpecificOutput` block naming a different event.
-          expectedEventName: point,
-        }, () => performance.now())
-        // Clean plain stdout becomes context only when no structured context
-        // exists; nonzero output and raw JSON never leak as prose.
-        if (opts.plainStdoutAsContext === true && output.exitCode === 0
-          && output.additionalContext === undefined
-          && output.stdout.length > 0 && !output.stdout.startsWith('{')) {
-          output.additionalContext = output.stdout
-        }
-        outputs.push(output)
-        // Execution and decision mapping remain in each bridge so dialect
-        // differences stay explicit at their owning extension point.
-        /* jscpd:ignore-start */
-        if (output.systemMessage !== undefined) {
-          ctx.logger.warn(`hooks-codex: ${point} hook emitted a systemMessage, which is not yet surfaced (ignored)`)
-        }
-        if (session && opts.turn !== undefined) {
-          appendHookResult(session, { turn: opts.turn, point, handlerId, output, stderrSummaryMaxChars, durationMs })
-        }
-      }
-    }
-    return mergeHookOutputs(outputs)
+    return runHookPoint(ctx, hooks, {
+      dialect: 'codex', point, query: matchQuery, managed, payload, env: activation?.env,
+      session: opts.agent?.session, turn: opts.turn, signal: opts.signal,
+    })
   }
 
   // TODO(hook-continue-false): `merged.stop` is logged but needs a run-level halt mechanism.
 
+  // Context messages carry this bridge's own source and stay beside its extension points.
+  /* jscpd:ignore-start */
   function contextFrom(merged: MergedHookOutcome): UserMessage | undefined {
     if (merged.additionalContext.length === 0) return undefined
     const content: ContentBlock[] = merged.additionalContext.map(text => ({ type: 'text', text }))
@@ -212,13 +136,9 @@ export function registerHooks(ctx: Context, config: Config, activation?: {
     return [ours, ...theirs ?? []]
   }
 
-  async function start({ agent, source, signal }: {
-    agent: Agent
-    source: SessionStartSource
-    signal?: AbortSignal | undefined
-  }): Promise<undefined> {
+  async function start({ agent, source, signal }: HookActivation): Promise<undefined> {
     const ownerSignal = signal === undefined ? detached.signal : AbortSignal.any([signal, detached.signal])
-    const run = runPoint('SessionStart', source, { ...base(agent, 'SessionStart', model), source }, { agent, plainStdoutAsContext: true, signal: ownerSignal })
+    const run = runPoint('SessionStart', source, { ...base(agent, 'SessionStart', model), source }, { agent, signal: ownerSignal })
       .then((merged) => {
         const context = contextFrom(merged)
         if (context) agent.inject(context)
@@ -231,17 +151,15 @@ export function registerHooks(ctx: Context, config: Config, activation?: {
   if (!activation) ctx.on('agent/created', start)
 
   // UserPromptSubmit → PreStepDecision. Codex supports reject, not rewrite or ask.
-  ctx.on('agent/pre-step', async ({ agent, messages, turn, signal }, next): Promise<PreStepDecision> => {
-    const prompts = activation ? messages.filter(message => message.source.kind === 'user') : messages
-    if (prompts.length === 0) return next()
+  ctx.on('agent/pre-step', async ({ agent, messages, turn, signal }, next) => {
+    const prompt = submittedPrompt(messages, managed)
+    if (prompt === undefined) return next()
     const payload = {
       ...base(agent, 'UserPromptSubmit', model),
       turn_id: String(turn),
-      prompt: blocksToText(prompts.flatMap(message => message.content)),
+      prompt,
     }
-    const merged = await runPoint('UserPromptSubmit', '', payload, {
-      agent, turn, plainStdoutAsContext: true, signal,
-    })
+    const merged = await runPoint('UserPromptSubmit', '', payload, { agent, turn, signal })
     /* jscpd:ignore-start */
     if (merged.decision === 'deny') {
       return { kind: 'reject' }
@@ -288,7 +206,7 @@ export function registerHooks(ctx: Context, config: Config, activation?: {
     }
   })
 
-  const stops = parsed.Stop?.length ? trackStopHooks(ctx) : undefined
+  const stops = hooks.points.Stop?.length ? trackStopHooks(ctx) : undefined
   ctx.on('agent/turn-stopping', async ({ agent, turn, signal }): Promise<void> => {
     if (!stops) return
     const merged = await runPoint('Stop', '', { ...turnBase(ctx, agent, 'Stop', model), ...stops.payload(agent.session, turn) }, { agent, turn, signal })

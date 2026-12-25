@@ -6,7 +6,7 @@
  */
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { ModelSelection } from '@deepseek-ai/dsh-api-remotes/client'
-import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
+import type { ObservableSnapshot, SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ModelDirectoryState } from './directory.ts'
 
 /** Injected business face of the composer model seat. */
@@ -17,7 +17,7 @@ export interface ModelSelectInjected {
   directory: SnapshotStore<ModelDirectoryState>
   /** Provider route ids displayed in a separate bottom section; selection ids remain unchanged. */
   subscriptionLabel?: (id: string, name: string) => string
-  subscriptionProviders?: SnapshotStore<readonly string[]>
+  subscriptionProviders?: ObservableSnapshot<readonly string[]>
   /** Ensure the shared advisory catalog is loaded (errors land on the store). */
   load: () => void
   /**

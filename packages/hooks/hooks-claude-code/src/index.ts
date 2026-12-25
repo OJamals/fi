@@ -8,10 +8,9 @@
  * @module @deepseek-ai/dsh-hooks-claude-code
  */
 
-import { readFileSync } from 'node:fs'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import type { Agent, SessionStartSource, PreStepDecision, TurnBoundaryProjection } from '@deepseek-ai/dsh-agent'
+import type { Agent, TurnBoundaryProjection } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
@@ -25,24 +24,20 @@ import type { ContentBlock, MessageSource } from '@deepseek-ai/dsh-llm'
 import type { UserMessage } from '@deepseek-ai/dsh-session'
 import type { PostToolDecision, PreToolDecision, ToolExecution, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import {
-  appendHookInvoked,
-  appendHookResult,
   trackStopHooks,
   createDetachedRuns,
   DEFAULT_HOOK_TIMEOUT_MS,
   DEFAULT_STDERR_SUMMARY_MAX_CHARS,
-  matchesMatcher,
-  matchHookTool,
-  mergeHookOutputs,
-  runHook,
-  type HookOutput,
-  type MatcherGroup,
+  loadHookConfig,
+  runHookPoint,
+  submittedPrompt,
+  type HookActivation,
   type MergedHookOutcome,
 } from '@deepseek-ai/dsh-hook-protocol'
 // Pulls in the declaration-merged subagent events and the identity pairing their
 // start/end edges.
 import type { SubagentRunId } from '@deepseek-ai/dsh-subagent'
-import { parseClaudeCodeConfig, type ClaudeCodeHookConfig } from './config.ts'
+import { parseClaudeCodeConfig } from './config.ts'
 
 export const name = 'hooks-claude-code'
 // `shell` runs hooks and `sessionProjections` supplies turn numbers; the rest
@@ -85,21 +80,8 @@ export const Config: z<Config> = z.object({
   stderrSummaryMaxChars: z.number().default(DEFAULT_STDERR_SUMMARY_MAX_CHARS),
 })
 
-/** A stable per-handler id so an invoked/result pair correlates in the log. */
-let handlerCounter = 0
-function nextHandlerId(point: string): string {
-  return `claude-code:${point}:${++handlerCounter}`
-}
-
 /** The `{kind:'hooks-claude-code'}` producer source stamped on every context this bridge injects. */
 const CONTEXT_SOURCE: MessageSource = { kind: 'hooks-claude-code' }
-
-/** The summary cap bounds a persisted event field — a positive integer or the slice misbehaves silently. */
-function assertPositiveInteger(name: string, value: number): void {
-  if (!Number.isInteger(value) || value < 1) {
-    throw new Error(`hooks-claude-code: ${name} must be a positive integer`)
-  }
-}
 
 export function apply(ctx: Context, config: Config): void {
   void registerHooks(ctx, config)
@@ -112,33 +94,20 @@ export function apply(ctx: Context, config: Config): void {
  * @param activation - current creation event and trusted plugin paths for a scoped bridge.
  * @returns completion of the current startup hooks, or nothing for a profile listener.
  */
-export function registerHooks(ctx: Context, config: Config, activation?: {
-  agent: Agent
-  source: SessionStartSource
-  signal?: AbortSignal | undefined
-  env?: Record<string, string>
-}): void | Promise<void> {
-  // Validate before config parsing so a bad value cannot be hidden by its early return.
-  const stderrSummaryMaxChars = config.stderrSummaryMaxChars ?? DEFAULT_STDERR_SUMMARY_MAX_CHARS
-  assertPositiveInteger('stderrSummaryMaxChars', stderrSummaryMaxChars)
-  const defaultTimeoutMs = config.defaultTimeoutMs ?? DEFAULT_HOOK_TIMEOUT_MS
-  // Parse once at load. A read or parse failure logs and registers nothing.
-  let parsed: ClaudeCodeHookConfig = {}
-  try {
-    const raw: unknown = JSON.parse(readFileSync(config.configPath, 'utf8'))
+export function registerHooks(ctx: Context, config: Config, activation?: HookActivation): void | Promise<void> {
+  const loaded = loadHookConfig(ctx, 'claude-code', config, (raw) => {
     const result = parseClaudeCodeConfig(raw, {
       ...config.pluginRoot !== undefined ? { pluginRoot: config.pluginRoot } : {},
       ...config.projectDir !== undefined ? { projectDir: config.projectDir } : {},
     })
-    parsed = result.config
     for (const s of result.skipped) {
       ctx.logger.warn(`hooks-claude-code: skipping unsupported "${s.type}" hook on ${s.event} (only command hooks run)`)
     }
-  } catch (error: unknown) {
-    if (activation) throw error
-    ctx.logger.warn(`hooks-claude-code: could not load hook config "${config.configPath}": ${String(error)} — no hooks registered`)
-    return
-  }
+    return result.config
+  }, activation !== undefined)
+  if (!loaded) return
+  const hooks = loaded
+  const managed = activation !== undefined
 
   // Emit-shaped points run detached, so track their chains; disposal aborts
   // active hooks and drains continuations before resolving.
@@ -159,65 +128,23 @@ export function registerHooks(ctx: Context, config: Config, activation?: {
    * decision. `matchQuery` is the event's matcher subject (tool name, session
    * source, …); `''` for events that ignore matchers.
    */
-  async function runPoint(
+  function runPoint(
     point: string,
     matchQuery: string,
     payload: Record<string, unknown>,
     opts: { agent?: Agent; turn?: number; readonly signal: AbortSignal },
   ): Promise<MergedHookOutcome> {
-    const groups: MatcherGroup[] = parsed[point] ?? []
-    const outputs: HookOutput[] = []
-    // Run the hook in the agent's session workspace (the `session/new` cwd on the session
-    // header), not the executor or entry-point process's launch dir.
-    const workdir = opts.agent?.session.header.cwd
-    // CLAUDE_PROJECT_DIR: an explicit config value wins; otherwise default it to the session
-    // workspace (the same dir the hook runs in).
-    const projectDir = config.projectDir ?? workdir
-    const hookEnv = projectDir === undefined ? activation?.env : { ...activation?.env, CLAUDE_PROJECT_DIR: projectDir }
-    for (const group of groups) {
-      const isManagedTool = activation && (point === 'PreToolUse' || point === 'PostToolUse')
-      const name = isManagedTool
-        ? matchHookTool(group.matcher, matchQuery, 'claude-code')
-        : matchesMatcher(group.matcher, matchQuery, 'claude-code') ? matchQuery : undefined
-      if (name === undefined) continue
-      for (const hook of group.hooks) {
-        const handlerId = nextHandlerId(point)
-        const session = opts.agent?.session
-        if (session && opts.turn !== undefined) {
-          appendHookInvoked(session, {
-            turn: opts.turn, point, dialect: 'claude-code', handlerId,
-            ...group.matcher !== undefined ? { matcher: group.matcher } : {},
-          })
-        }
-        const { output, durationMs } = await runHook(ctx.shell, hook, {
-          payload: isManagedTool ? { ...payload, tool_name: name } : payload,
-          ...session && { scope: { ctx, session } },
-          defaultTimeoutMs,
-          ...hookEnv ? { env: hookEnv } : {},
-          ...workdir !== undefined ? { cwd: workdir } : {},
-          signal: opts.signal,
-          trailingNewline: true,
-          // Discard a `hookSpecificOutput` block whose `hookEventName` names a
-          // different event than the one firing (the schemas key it by event).
-          expectedEventName: point,
-        }, () => performance.now())
-        if ((point === 'SessionStart' || point === 'UserPromptSubmit') && output.exitCode === 0
-          && output.additionalContext === undefined && output.stdout && !output.stdout.startsWith('{')) {
-          output.additionalContext = output.stdout
-        }
-        outputs.push(output)
-        if (output.updatedInput !== undefined) {
-          ctx.logger.warn(`hooks-claude-code: ${point} hook requested updatedInput, which is not yet honored (ignored)`)
-        }
-        if (output.systemMessage !== undefined) {
-          ctx.logger.warn(`hooks-claude-code: ${point} hook emitted a systemMessage, which is not yet surfaced (ignored)`)
-        }
-        if (session && opts.turn !== undefined) {
-          appendHookResult(session, { turn: opts.turn, point, handlerId, output, stderrSummaryMaxChars, durationMs })
-        }
+    // An explicit projectDir wins; otherwise CLAUDE_PROJECT_DIR is the session workspace the hook runs in.
+    const projectDir = config.projectDir ?? opts.agent?.session.header.cwd
+    const env = projectDir === undefined ? activation?.env : { ...activation?.env, CLAUDE_PROJECT_DIR: projectDir }
+    return runHookPoint(ctx, hooks, {
+      dialect: 'claude-code', point, query: matchQuery, managed, payload, env,
+      session: opts.agent?.session, turn: opts.turn, signal: opts.signal,
+    }, (output) => {
+      if (output.updatedInput !== undefined) {
+        ctx.logger.warn(`hooks-claude-code: ${point} hook requested updatedInput, which is not yet honored (ignored)`)
       }
-    }
-    return mergeHookOutputs(outputs)
+    })
   }
 
   // TODO(hook-continue-false): `merged.stop` is logged but needs a run-level halt mechanism.
@@ -234,11 +161,7 @@ export function registerHooks(ctx: Context, config: Config, activation?: {
     return [ours, ...theirs ?? []]
   }
 
-  async function start({ agent, source, signal }: {
-    agent: Agent
-    source: SessionStartSource
-    signal?: AbortSignal | undefined
-  }): Promise<undefined> {
+  async function start({ agent, source, signal }: HookActivation): Promise<undefined> {
     const ownerSignal = signal === undefined ? detached.signal : AbortSignal.any([signal, detached.signal])
     const run = runPoint('SessionStart', source, sessionStartPayload(agent, source), { agent, signal: ownerSignal })
       .then((merged) => {
@@ -255,11 +178,10 @@ export function registerHooks(ctx: Context, config: Config, activation?: {
 
   // --- UserPromptSubmit → PreStepDecision. The prompt text is the payload; no
   // matcher subject (CC ignores matchers for this event). ---
-  ctx.on('agent/pre-step', async ({ agent, messages, turn, signal }, next): Promise<PreStepDecision> => {
-    const prompts = activation ? messages.filter(message => message.source.kind === 'user') : messages
-    if (prompts.length === 0) return next()
-    const content = prompts.flatMap(message => message.content)
-    const merged = await runPoint('UserPromptSubmit', '', promptPayload(agent, content), { agent, turn, signal })
+  ctx.on('agent/pre-step', async ({ agent, messages, turn, signal }, next) => {
+    const prompt = submittedPrompt(messages, managed)
+    if (prompt === undefined) return next()
+    const merged = await runPoint('UserPromptSubmit', '', promptPayload(agent, prompt), { agent, turn, signal })
     if (merged.decision === 'deny') {
       return { kind: 'reject' }
     }
@@ -304,7 +226,7 @@ export function registerHooks(ctx: Context, config: Config, activation?: {
     }
   })
 
-  const stops = parsed.Stop?.length ? trackStopHooks(ctx) : undefined
+  const stops = hooks.points.Stop?.length ? trackStopHooks(ctx) : undefined
   ctx.on('agent/turn-stopping', async ({ agent, turn, signal }): Promise<void> => {
     if (!stops) return
     const merged = await runPoint('Stop', '', { ...base(agent, 'Stop'), ...stops.payload(agent.session, turn) }, { agent, turn, signal })
@@ -374,8 +296,8 @@ function base(agent: Agent | undefined, event: string): Record<string, unknown> 
 function sessionStartPayload(agent: Agent, source: string): Record<string, unknown> {
   return { ...base(agent, 'SessionStart'), source }
 }
-function promptPayload(agent: Agent, content: ContentBlock[]): Record<string, unknown> {
-  return { ...base(agent, 'UserPromptSubmit'), prompt: blocksToText(content) }
+function promptPayload(agent: Agent, prompt: string): Record<string, unknown> {
+  return { ...base(agent, 'UserPromptSubmit'), prompt }
 }
 function preToolPayload(exec: ToolExecution): Record<string, unknown> {
   return { ...base(exec.agent, 'PreToolUse'), tool_name: exec.name, tool_input: exec.arguments, tool_use_id: exec.callId }
