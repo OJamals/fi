@@ -250,6 +250,8 @@ function ServerEditor({ t, editor, cancel, save, busy }: {
   const [replace, setReplace] = useState(editor === 'new' || !editor.keys.length)
   const [entries, setEntries] = useState<{ key: string; value: string }[]>([])
   const local = transport === 'stdio'
+  // An address with references such as ${HOST} is not a valid URL until its values are entered.
+  const urlType = editor !== 'new' && editor.variables ? 'text' : 'url'
   const keys = entries.map(entry => local ? entry.key.trim() : entry.key.trim().toLowerCase())
   const duplicate = new Set(keys).size !== entries.length
   const submit = (): void => {
@@ -286,7 +288,7 @@ function ServerEditor({ t, editor, cancel, save, busy }: {
         <label className={css.field}>{t('command')}<Input required value={command} onChange={(event) => { setCommand(event.target.value) }} /></label>
         <label className={css.field}>{t('args')}<textarea rows={3} value={args} onChange={(event) => { setArgs(event.target.value) }} /></label>
         <label className={css.field}>{t('cwd')}<Input value={cwd} onChange={(event) => { setCwd(event.target.value) }} /></label>
-      </> : <label className={css.field}>{t('url')}<Input required type="url" value={url} onChange={(event) => { setUrl(event.target.value) }} /></label>}
+      </> : <label className={css.field}>{t('url')}<Input required type={urlType} value={url} onChange={(event) => { setUrl(event.target.value) }} /></label>}
       <div className={css.row}>
         <div className={css.grow}>{t('onDemand')}<div className={css.hint}>{t('onDemandInfo')}</div></div>
         <Switch label={t('onDemand')} checked={onDemand} onChange={setOnDemand} />

@@ -919,6 +919,24 @@ describe('web e2e: plugin manager', () => {
     await expect.poll(() => mounted()?.fiber?.state, { timeout: 20_000 }).not.toBe(2)
     await rowSwitch.click()
     await expect.poll(() => mounted()?.fiber?.state, { timeout: 20_000 }).toBe(2)
+
+    // Each tool and command the pack registered has its own switch, and the Host refuses what is switched off.
+    const offered = () => scaffold.ctx.tools.schemas().some(tool => tool.name === 'fixture_search')
+    const provided = panel.locator('[data-plugin-components]')
+    const toolSwitch = provided.getByRole('switch', { name: '启用 fixture_search' })
+    await toolSwitch.waitFor({ timeout: 10_000 })
+    await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'components.expected.md'),
+      await captureStableAria(page, '[data-plugin-components]', scaffold.workspaceCwd), MODE)
+    expect(offered()).toBe(true)
+    await toolSwitch.click()
+    await expect.poll(() => toolSwitch.getAttribute('aria-checked'), { timeout: 10_000 }).toBe('false')
+    expect(offered()).toBe(false)
+    expect(await provided.getByRole('switch', { name: '启用 fixture-index' }).getAttribute('aria-checked')).toBe('true')
+    await panel.getByRole('button', { name: '返回插件' }).click()
+    await panel.getByRole('button', { name: '查看 @fixture/bundle' }).click()
+    await expect.poll(() => toolSwitch.getAttribute('aria-checked'), { timeout: 10_000 }).toBe('false')
+    await toolSwitch.click()
+    await expect.poll(offered, { timeout: 10_000 }).toBe(true)
     await panel.getByRole('button', { name: '返回插件' }).click()
 
     await toggle.click()
@@ -930,7 +948,7 @@ describe('web e2e: plugin manager', () => {
   it.skipIf(MODE === 'record')('keeps the fixture inventory closed', async () => {
     expect(tripwire.warnings).toEqual([])
     await assertFixtureInventory(SNAPSHOT_DIR, [
-      'manager.expected.md', 'live-enabled.expected.md', 'missing-bundle.expected.md', 'exports.expected.md', 'exports-en.expected.md', 'icons.expected.md', 'loading.expected.md', 'refresh.expected.md',
+      'manager.expected.md', 'live-enabled.expected.md', 'components.expected.md', 'missing-bundle.expected.md', 'exports.expected.md', 'exports-en.expected.md', 'icons.expected.md', 'loading.expected.md', 'refresh.expected.md',
       'ime-enter.expected.md',
     ])
   })

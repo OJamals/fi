@@ -210,7 +210,7 @@ To message another teammate, use send_message({ target: "<teammate name>", messa
         })
         return { member: modelMember(result.member) }
       },
-    })))
+    }), ctx))
 
     register(scoped.tools.register(defineTool({
       name: 'send_message',
@@ -227,7 +227,7 @@ To message another teammate, use send_message({ target: "<teammate name>", messa
           signal: exec.signal,
         })
       },
-    })))
+    }), ctx))
 
     register(scoped.tools.register(defineTool({
       name: 'list_agents',
@@ -237,7 +237,7 @@ To message another teammate, use send_message({ target: "<teammate name>", messa
       execute(_args, exec) {
         return Promise.resolve(ctx.agentTeams.listMembers(callingAgent(exec.agent, 'list_agents')).map(modelMember))
       },
-    })))
+    }), ctx))
 
     register(scoped.tools.register(defineTool({
       name: 'wait_agent',
@@ -272,7 +272,7 @@ To message another teammate, use send_message({ target: "<teammate name>", messa
         }
         return await ctx.agentTeams.waitForChange(caller, timeoutMs, exec.signal)
       },
-    })))
+    }), ctx))
 
     register(scoped.tools.register(defineTool({
       name: 'interrupt_agent',
@@ -284,7 +284,7 @@ To message another teammate, use send_message({ target: "<teammate name>", messa
       execute(args, exec) {
         return Promise.resolve(ctx.agentTeams.interrupt(callingAgent(exec.agent, 'interrupt_agent'), args.target))
       },
-    })))
+    }), ctx))
 
     register(scoped.tools.register(defineTool({
       name: 'team_task_create',
@@ -308,7 +308,7 @@ To message another teammate, use send_message({ target: "<teammate name>", messa
           ...args.write_scopes === undefined ? {} : { writeScopes: args.write_scopes },
         })
       },
-    })))
+    }), ctx))
 
     register(scoped.tools.register(defineTool({
       name: 'team_task_list',
@@ -340,7 +340,7 @@ To message another teammate, use send_message({ target: "<teammate name>", messa
           ...(cursor + limit < filtered.length ? { nextCursor: cursor + limit } : {}),
         })
       },
-    })))
+    }), ctx))
 
     register(scoped.tools.register(defineTool({
       name: 'team_task_get',
@@ -355,7 +355,7 @@ To message another teammate, use send_message({ target: "<teammate name>", messa
           TeamTaskId(args.task_id),
         ))
       },
-    })))
+    }), ctx))
 
     register(scoped.tools.register(defineTool({
       name: 'team_task_update',
@@ -388,7 +388,7 @@ To message another teammate, use send_message({ target: "<teammate name>", messa
           ...args.owner === undefined ? {} : { owner: args.owner },
         })
       },
-    })))
+    }), ctx))
   } catch (error: unknown) {
     for (const dispose of disposers.reverse()) void dispose()
     throw error

@@ -278,7 +278,7 @@ describe('contents', () => {
     expect(contents.homepage).toBeUndefined()
     expect(byKind(contents)).toEqual([
       ['skill', 'read', true],
-      ['prompt', 'broken', false], ['prompt', 'daily:plan', false], ['prompt', 'list', false], ['agent', 'reviewer', false],
+      ['prompt', 'broken', true], ['prompt', 'daily:plan', true], ['prompt', 'list', true], ['agent', 'reviewer', false],
       ['mcp', 'files', true], ['mcp', 'web', true], ['hook', 'Stop', true], ['other', 'lspServers', false],
     ])
     const item = (name: string) => contents.items.find(entry => entry.name === name)
@@ -319,9 +319,10 @@ describe('contents', () => {
     const { service } = await setup()
     const contents = await service.contents({ kind: 'directory', source: 'codex', name: 'notes' })
     expect(contents).toMatchObject({ title: 'Notes', description: 'Reads all notes.', publisher: 'Team', homepage: 'https://notes.example/', starters: ['Read my notes'] })
-    expect(contents.problems).not.toEqual([])
+    expect(contents.problems).toEqual([])
     expect(contents.items.map(item => item.kind)).not.toContain('prompt')
-    expect(contents.items.find(item => item.name === 'apps')).toMatchObject({ kind: 'other', supported: false })
+    expect(contents.items.find(item => item.name === 'read')).toMatchObject({ kind: 'skill', supported: false, reason: 'it has no description' })
+    expect(contents.items.find(item => item.name === 'apps')).toMatchObject({ kind: 'other', supported: false, reason: expect.stringContaining('ChatGPT') as string })
   })
 
   it('describes a plugin whose manifest cannot be read', async () => {
@@ -389,16 +390,16 @@ describe('installing a reviewed plugin', () => {
   })
 
   it('refuses a plugin without components fi can use', async () => {
-    await pinned({ '.claude-plugin/plugin.json': manifest({}), 'commands/plan.md': 'Plan it.' })
+    await pinned({ '.claude-plugin/plugin.json': manifest({}), 'agents/plan.md': 'Plan it.', '.lsp.json': '{}' })
     const { service, home } = await setup()
     const { fingerprint, items } = await service.contents({ kind: 'directory', source: 'claude', name: 'notes' })
-    expect(items.map(item => item.kind)).toEqual(['prompt'])
+    expect(items.map(item => [item.kind, item.supported])).toEqual([['agent', false], ['other', false]])
     await expect(service.integrations(request(fingerprint))).rejects.toThrow('no compatible components')
     expect(await names(join(home, 'plugin-installations'))).toEqual([])
   })
 
   it.each([
-    ['too large', { maxTotalBytes: 16 }, files, 'larger than the configured scan limits'],
+    ['made of too many files', { maxEntries: 1 }, { ...files, 'extra.txt': 'x' }, 'more files than the configured limit'],
     ['an unsafe file name', {}, { ...files, 'skills/read/a:b.md': 'x' }, 'unsafe files'],
   ] as const)('explains a download that is %s', async (_case, limits, content, message) => {
     await pinned(content)

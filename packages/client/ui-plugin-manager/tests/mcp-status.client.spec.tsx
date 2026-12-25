@@ -109,6 +109,76 @@ describe('saved server', () => {
   })
 })
 
+describe('values the publisher leaves open', () => {
+  const variables = [
+    { name: 'KEY', required: true, set: false }, { name: 'MODE', required: false, set: false },
+  ]
+
+  it('keeps the server off until the required value is saved and sends only what was entered', () => {
+    const props = common()
+    render(<ServerRow {...props} entry={saved({ enabled: false, variables })} rows={[]} />)
+    expect(status()).toBe(en.valuesMissing)
+    expect(screen.getByRole('switch', { name: 'Enable notes' })).toHaveProperty('disabled', true)
+    expect(screen.getByRole('button', { name: en.testConnection })).toHaveProperty('disabled', true)
+    expect(screen.getByRole('button', { name: en.saveValues })).toHaveProperty('disabled', true)
+    expect(screen.queryByRole('button', { name: en.clearValues })).toBeNull()
+    fireEvent.change(screen.getByLabelText('MODE (optional)'), { target: { value: 'x' } })
+    fireEvent.change(screen.getByLabelText('MODE (optional)'), { target: { value: '' } })
+    fireEvent.change(screen.getByLabelText('KEY'), { target: { value: 'secret' } })
+    const form = screen.getByRole('button', { name: en.saveValues }).closest('form')
+    if (!form) throw new Error('Missing values form')
+    fireEvent.submit(form)
+    expect(props.change).toHaveBeenCalledExactlyOnceWith({ action: 'inputs', serverName: 'notes', inputs: { KEY: 'secret' } })
+  })
+
+  it('marks saved values without showing them, clears them together and drops the draft once saved', () => {
+    const props = common()
+    const entry = saved({ enabled: false, variables: [{ ...variables[0]!, set: true }, variables[1]!] })
+    const { rerender } = render(<ServerRow {...props} entry={entry} rows={[]} />)
+    expect(status()).toBe(en.mcpDisabled)
+    expect(screen.getByRole('switch', { name: 'Enable notes' })).toHaveProperty('disabled', false)
+    const key = (): HTMLElement => screen.getByLabelText('KEY')
+    expect(key().getAttribute('placeholder')).toBe(en.valueSaved)
+    fireEvent.change(key(), { target: { value: 'next' } })
+    rerender(<ServerRow {...props} revision={2} entry={entry} rows={[]} />)
+    expect(key()).toHaveProperty('value', '')
+    click(en.clearValues)
+    expect(props.change).toHaveBeenCalledExactlyOnceWith({ action: 'inputs', serverName: 'notes', inputs: { KEY: '', MODE: '' } })
+  })
+})
+
+describe('sign-in with a registered client', () => {
+  it('asks for the client the publisher requires and shows how to register it', async () => {
+    const props = common()
+    const signIn = { needsClient: true, callback: 'http://localhost:3118/callback', scopes: ['mail.read', 'mail.send'] }
+    render(<ServerRow {...props} entry={saved({ server: http, oauth: 'available', signIn })} rows={[]} />)
+    expect(screen.getByText(signIn.callback)).toBeTruthy()
+    expect(screen.getByText('mail.read mail.send')).toBeTruthy()
+    expect(screen.getByRole('button', { name: en.signIn })).toHaveProperty('disabled', true)
+    fireEvent.change(screen.getByLabelText(en.ownClientId), { target: { value: ' mine ' } })
+    fireEvent.change(screen.getByLabelText(en.clientSecret), { target: { value: 'secret' } })
+    await act(async () => { click(en.signIn) })
+    expect(props.run).toHaveBeenCalledExactlyOnceWith({ action: 'authorize', serverName: 'notes', revision: 1, clientId: 'mine', clientSecret: 'secret' })
+  })
+
+  it('offers a secret only once an optional client is named, and omits a blank one', async () => {
+    const props = common()
+    render(<ServerRow {...props} entry={saved({ server: http, oauth: 'available', signIn: { needsClient: false } })} rows={[]} />)
+    expect(screen.queryByLabelText(en.clientSecret)).toBeNull()
+    expect(screen.queryByText(en.ownClientInfo)).toBeNull()
+    fireEvent.change(screen.getByLabelText(en.clientId), { target: { value: 'public' } })
+    expect(screen.getByLabelText(en.clientSecret)).toBeTruthy()
+    await act(async () => { click(en.signIn) })
+    expect(props.run).toHaveBeenCalledExactlyOnceWith({ action: 'authorize', serverName: 'notes', revision: 1, clientId: 'public' })
+  })
+
+  it('explains a required client even when the publisher fixes neither address nor permissions', () => {
+    render(<ServerRow {...common()} entry={saved({ server: http, oauth: 'available', signIn: { needsClient: true } })} rows={[]} />)
+    expect(screen.getByText(en.ownClientInfo)).toBeTruthy()
+    expect(screen.queryByText(en.ownClientCallback, { exact: false })).toBeNull()
+  })
+})
+
 describe('automatic check', () => {
   it('shows a requested test result beside live sessions but not an earlier automatic one', async () => {
     const props = common()

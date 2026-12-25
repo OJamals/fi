@@ -30,7 +30,7 @@ import {
   type PluginManagerFace, type RegistryChoice,
 } from './manager-store.ts'
 import { CARD_ARTWORK_SIZE, CardHead, ListSkeleton, PackageArtwork } from './PluginCard.tsx'
-import { managementText, noticeText, packageText, registryText, rowText, type Translate } from './presentation.ts'
+import { managementText, noticeText, packageText, registryText, ROW_FILTER_THRESHOLD, rowText, type Translate } from './presentation.ts'
 import type { PluginPackageRef, PluginRowRef, PluginsSubject } from './slot-contract.ts'
 import type { ConfigPageForm } from './slot-contract.ts'
 import css from './PluginManagerPage.module.css'
@@ -138,9 +138,6 @@ interface RowConfigure {
   readonly has: (row: PackageRow) => boolean
   readonly open: (row: PackageRow) => void
 }
-
-/** Rows beyond this count get a filter box above the list. */
-const ROW_FILTER_THRESHOLD = 10
 
 /** The artwork of the official plugins that registered their configuration, by registration id. */
 const ITEM_ARTWORK = new Map<string, (props: IconProps) => ReactNode>([
@@ -384,7 +381,7 @@ function ItemCard({ item, t, onOpen, renderSlot }: {
 
 /** One row as the detail slots see it. */
 function rowRef(row: PackageRow): PluginRowRef {
-  return { rowId: row.rowId, moduleName: row.moduleName, enabled: row.enabled }
+  return { rowId: row.rowId, moduleName: row.moduleName, enabled: row.enabled, ...row.entryId !== undefined && { entryId: row.entryId } }
 }
 
 /** One bundle as the detail slots see it. */

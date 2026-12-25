@@ -96,7 +96,7 @@ export async function discover(repo: string, config: Config, signal: AbortSignal
  * @param home - private installation parent.
  * @param repo - registered GitHub repository.
  * @param path - marketplace directory, or an empty string for a whole repository at a pinned commit.
- * @param config - scan and archive limits.
+ * @param config - archive size and directory entry limits. Files that a scan never reads, such as images, count only here.
  * @param signal - deadline and registry lifetime.
  * @param ref - `HEAD` or the full commit the catalog pins.
  * @returns a new private plugin root.
@@ -113,7 +113,6 @@ export async function materialize(
   await mkdir(home, { recursive: true, mode: 0o700 })
   const root = await mkdtemp(join(home, 'plugin-'))
   try {
-    let size = 0
     const scan = { rejected: false, oversized: false }
     const files = new Set<string>()
     const unpack = extract({
@@ -124,14 +123,12 @@ export async function materialize(
         if ((path && !relative.startsWith(path + '/')) || item.type === 'Directory') return false
         if (!path && (item.type === 'SymbolicLink' || item.type === 'Link')) return false
         const segments = relative.split('/')
-        size += item.size
         if (item.type !== 'File' || segments.some(part => !part || part === '.' || part === '..' || /[\\:\0]/.test(part))
           || files.has(relative.toLowerCase())) {
           scan.rejected = true
           return false
         }
-        if (files.size >= (config.maxEntries ?? 4096) || size > (config.maxTotalBytes ?? 8_388_608)
-          || item.size > (config.maxFileBytes ?? 1_048_576)) {
+        if (files.size >= (config.maxEntries ?? 16_384)) {
           scan.oversized = true
           return false
         }
@@ -144,7 +141,7 @@ export async function materialize(
       unpack.end(tar)
     })
     signal.throwIfAborted()
-    if (scan.oversized) throw new Error('This plugin is larger than the configured scan limits allow.')
+    if (scan.oversized) throw new Error('This plugin has more files than the configured limit allows.')
     if (scan.rejected || !files.size) throw new Error('The plugin directory is missing or contains unsafe files.')
     return root
   } catch (error) {

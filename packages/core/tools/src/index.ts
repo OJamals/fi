@@ -7,7 +7,7 @@
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { AnonymousEntries, NamedEntries, ScopedLayers, scopeChainOf, scopeOf, scopeTarget } from '@deepseek-ai/dsh-scope'
-import type { ScopeKey, ScopeLayer, Scoped } from '@deepseek-ai/dsh-scope'
+import type { OwnedContribution, ScopeKey, ScopeLayer, Scoped, WithholdRule } from '@deepseek-ai/dsh-scope'
 import type { ToolCallId, ContentBlock, ToolSchema } from '@deepseek-ai/dsh-llm'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -768,6 +768,8 @@ export type ToolGuard = (execution: Readonly<ToolExecution>) => string | undefin
 /** One scope's complete tool-registry contribution. */
 class ToolLayer implements ScopeLayer {
   readonly tools: NamedEntries<ToolDefinition>
+  /** Plugin context each tool in {@link tools} belongs to. */
+  readonly owners = new Map<string, Context>()
   readonly restrictions = new AnonymousEntries<CompiledToolRestriction>()
   readonly guards = new AnonymousEntries<ToolGuard>()
   /**
@@ -1136,9 +1138,11 @@ export class ToolRuntime extends Service {
    * Register globally or in the calling agent scope. Scoped tools shadow
    * globals; duplicates within one layer and the reserved `run_code` name fail.
    * @param definition - tool schema and callbacks. Keep schema fields stable until disposal. Re-register to publish changes.
+   * @param owner - plugin context the tool belongs to. A plugin that registers through an agent's context passes its own,
+   *   because the Plugins page lists and switches tools by plugin.
    * @returns the exact disposer that unregisters the tool.
    */
-  register(definition: ToolDefinition): () => void {
+  register(definition: ToolDefinition, owner: Context = this.ctx): () => void {
     const name = definition.name
     const output = (definition as Partial<ToolDefinition>).output
     if (output === undefined || typeof output !== 'object'
@@ -1161,9 +1165,38 @@ export class ToolRuntime extends Service {
     this.sdkSchemaCache.delete(definition)
     return this.layers.effect(
       this.ctx,
-      layer => layer.tools.insert(name, definition),
+      (layer) => {
+        const undo = layer.tools.insert(name, definition)
+        layer.owners.set(name, owner)
+        return () => {
+          undo()
+          layer.owners.delete(name)
+        }
+      },
       { label: 'tools.register()' },
     )
+  }
+
+  /**
+   * List every registered tool, including withheld ones. A tool registered for several agents appears once for each.
+   * @returns names, descriptions and owning contexts, global tools first, then by agent.
+   */
+  contributions(): OwnedContribution[] {
+    return [...this.layers.all()].flatMap(({ tools, owners }) => [...owners].map(([name, owner]) => {
+      const { description } = tools.get(name) as ToolDefinition
+      return { name, description, owner }
+    }))
+  }
+
+  /**
+   * Hide selected tools from every agent, in schemas and in execution, until the calling context is disposed.
+   * An inherited tool of the same name becomes visible instead. Without one, the tools that name the hidden tool in
+   * `deniedWith` are hidden too. The name stays valid in {@link restrict}.
+   * @param rule - selects tools by name and owning context.
+   * @returns the exact disposer that shows them again.
+   */
+  withhold(rule: WithholdRule): () => void {
+    return this.layers.withhold(this.ctx, rule, 'tools.withhold()')
   }
 
   /**
@@ -1272,28 +1305,31 @@ export class ToolRuntime extends Service {
     const own = this.layers.peek(scope)
     // Inherited surface, nearest ancestor last: a nearer scope's same-name
     // entry shadows a farther one, and the global layer is the farthest.
-    const inherited = new Map<string, ToolDefinition>(this.layers.global.tools.entries())
-    for (const layer of layers) {
-      if (layer === own) continue
-      for (const [name, definition] of layer.tools.entries()) inherited.set(name, definition)
-    }
-    const visible = new Map<string, ToolDefinition>()
+    const inherited = new Map<string, ToolDefinition>()
     const knownNames = new Set<string>()
-    const restrictableNames = new Set<string>()
+    const withheld = new Set<string>()
+    const offer = (layer: ToolLayer, target: Map<string, ToolDefinition>): void => {
+      for (const [name, owner] of layer.owners) {
+        knownNames.add(name)
+        if (this.layers.withholds(name, owner)) withheld.add(name)
+        else target.set(name, layer.tools.get(name) as ToolDefinition)
+      }
+    }
+    offer(this.layers.global, inherited)
+    for (const layer of layers) if (layer !== own) offer(layer, inherited)
+    // A saved filter may still name a withheld tool.
+    const restrictableNames = new Set(knownNames)
+    const visible = new Map<string, ToolDefinition>()
     for (const [name, definition] of inherited) {
-      knownNames.add(name)
-      restrictableNames.add(name)
       // Restrictions intersect across the whole chain: any scope on it may
       // mask an inherited name for everything nested inside it.
       if (layers.every(layer => layer.admits(name, definition.deniedWith))) visible.set(name, definition)
     }
     // The scope's own registrations last, shadowing an inherited name and
     // outside the filter above.
-    if (own !== undefined) {
-      for (const [name, definition] of own.tools.entries()) {
-        knownNames.add(name)
-        visible.set(name, definition)
-      }
+    if (own !== undefined) offer(own, visible)
+    for (const [name, { deniedWith }] of visible) {
+      if (deniedWith?.some(other => withheld.has(other) && !visible.has(other))) visible.delete(name)
     }
     // Presentation infrastructure is resolved last and outside capability
     // filtering. Registration rejects this reserved name, so the insertion is

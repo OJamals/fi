@@ -6,7 +6,7 @@ import { Context, type Fiber } from '@deepseek-ai/cordis'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PluginCompatService } from '../src/index.ts'
-import type { ManagedPluginId, ManagedPluginItemId } from '../src/types.ts'
+import type { ManagedPluginId, ManagedPluginItemId, ServerChange } from '../src/types.ts'
 
 const roots: string[] = []
 const contexts: Context[] = []
@@ -526,7 +526,7 @@ describe('PluginCompatService persistence', () => {
       return {
         ...actual,
         inspectLocalPlugin: () => ({
-          id: 'claude:root', dialect: 'claude', root: '/', skills: [], mcpServers: [], hooks: [], capabilities: [],
+          id: 'claude:root', dialect: 'claude', root: '/', skills: [], mcpServers: [], hooks: [], documents: [], capabilities: [],
           diagnostics: [], sources: [], fingerprint: 'root-fixture', valid: true,
         }),
       }
@@ -769,3 +769,165 @@ it('detects OAuth, exchanges a matching callback and forgets the private bearer 
     await new Promise<void>((resolve) => { auth.close(() => { resolve() }) })
   }
 })
+
+it('asks for the values a publisher leaves open, keeps them private and starts the server only once they are complete', async () => {
+  const { service, home, plugin, resolve } = await fixture()
+  await writeFile(join(plugin, '.mcp.json'), JSON.stringify({ mcpServers: {
+    notes: { url: '${NOTES_HOST}/mcp', headers: { Authorization: 'token ${NOTES_KEY}', 'X-Mode': '${NOTES_MODE:-read}' } },
+  } }))
+  const added = await service.integrations({ action: 'import', revision: 0, path: plugin })
+  const { server: { serverName }, variables } = added.servers[0]!
+  expect(variables).toEqual([
+    { name: 'NOTES_HOST', required: true, set: false }, { name: 'NOTES_KEY', required: true, set: false }, { name: 'NOTES_MODE', required: false, set: false },
+  ])
+  const change = (revision: number, change: ServerChange) => service.integrations({ action: 'server', revision, change })
+  const toggle = { action: 'toggle', serverName, enabled: true } as const
+  await expect(change(1, toggle)).rejects.toThrow('Enter NOTES_HOST, NOTES_KEY')
+  const { id, items } = added.plugins[0]!
+  const target = { kind: 'mcp', pluginId: id, itemId: items.find(item => item.kind === 'mcp')!.id } as const
+  await expect(service.integrations({ action: 'enable', revision: 1, target, enabled: true })).rejects.toThrow('Enter NOTES_HOST, NOTES_KEY')
+  await expect(service.integrations({ action: 'test', revision: 1, serverName })).rejects.toThrow('Enter NOTES_HOST, NOTES_KEY')
+  const inputs = (values: Record<string, string>) => ({ action: 'inputs', serverName, inputs: values }) as const
+  await expect(change(1, inputs({ OTHER: 'x' }))).rejects.toThrow('Unknown MCP server value')
+  await expect(change(1, inputs({ NOTES_KEY: 'a\nb' }))).rejects.toThrow('single line')
+  await expect(change(1, inputs({ NOTES_KEY: 'private-key', NOTES_HOST: 'ftp://notes.example' }))).rejects.toThrow('must use http or https')
+  const filled = await change(1, inputs({ NOTES_KEY: 'private-key', NOTES_HOST: 'https://notes.example' }))
+  expect(filled.servers[0]?.variables?.map(item => item.set)).toEqual([true, true, false])
+  expect(JSON.stringify(filled)).not.toContain('private-key')
+  expect(await readFile(join(home, 'plugin-compat.json'), 'utf8')).toContain('private-key')
+  expect((await change(2, toggle)).servers[0]?.enabled).toBe(true)
+  // Removing a required value turns the server off again.
+  const cleared = await change(3, inputs({ NOTES_KEY: '' }))
+  expect(cleared.servers[0]).toMatchObject({ enabled: false, variables: [{ set: true }, { set: false }, { set: false }] })
+  // A workspace approval cannot start a server that lacks a value either.
+  expect((await service.resolveForWorkspace(undefined))[0]?.enabledItemIds.has(target.itemId) ?? false).toBe(false)
+  await expect(service.setEnabled({ kind: 'workspace', workspaceId: workspaceId('a') }, target, true, 4, resolve)).rejects.toThrow('Enter NOTES_KEY')
+})
+
+it('turns off a server saved before fi asked for its values, instead of sending the placeholder', async () => {
+  const { service, home, plugin } = await fixture()
+  await writeFile(join(plugin, '.mcp.json'), JSON.stringify({ mcpServers: { notes: { url: 'https://notes.example/mcp', headers: { Authorization: '${NOTES_KEY}' } } } }))
+  await service.integrations({ action: 'import', revision: 0, path: plugin })
+  const path = join(home, 'plugin-compat.json')
+  const doc = JSON.parse(await readFile(path, 'utf8')) as { global: { items: { enabled: boolean; mcp?: { variables?: unknown } }[] }[] }
+  for (const item of doc.global[0]!.items) if (item.mcp) { item.enabled = true; delete item.mcp.variables }
+  await writeFile(path, JSON.stringify(doc))
+  expect((await service.integrations({ action: 'list' })).servers[0]).toMatchObject({ enabled: false, variables: [{ name: 'NOTES_KEY', required: true, set: false }] })
+})
+
+it('offers components a newer fi supports without approving them or resetting the reviewed ones', async () => {
+  const { service, home, plugin } = await fixture()
+  await mkdir(join(plugin, 'commands'))
+  await writeFile(join(plugin, 'commands', 'ship.md'), 'Ship it.')
+  const added = await service.integrations({ action: 'import', revision: 0, path: plugin })
+  const id = added.plugins[0]!.id
+  expect(added.plugins[0]!.items.map(item => [item.kind, item.enabled])).toContainEqual(['prompt', true])
+  const path = join(home, 'plugin-compat.json')
+  const doc = JSON.parse(await readFile(path, 'utf8')) as { global: { documentsFingerprint?: string; items: { kind: string }[] }[] }
+  const [stored] = doc.global
+  delete stored!.documentsFingerprint
+  stored!.items = stored!.items.filter(item => item.kind !== 'prompt')
+  await writeFile(path, JSON.stringify(doc))
+  // The files are unchanged, so existing sessions and approvals keep working.
+  expect((await service.resolveForWorkspace(undefined))).toHaveLength(1)
+  expect((await service.contents({ kind: 'installed', id })).changed).toBeUndefined()
+  const updated = await service.integrations({ action: 'rescan', revision: 1, id })
+  expect(updated.plugins[0]!.items.map(item => [item.kind, item.enabled])).toEqual([['skill', true], ['prompt', false]])
+  expect((await service.integrations({ action: 'rescan', revision: 2, id })).revision).toBe(2)
+  await writeFile(join(plugin, 'commands', 'ship.md'), 'Ship something else.')
+  await expect(service.resolveForWorkspace(undefined)).rejects.toThrow('changed')
+  expect((await service.contents({ kind: 'installed', id })).changed).toBe(true)
+  const reset = await service.integrations({ action: 'rescan', revision: 2, id })
+  expect(reset.plugins[0]!.items.map(item => item.enabled)).toEqual([false, false])
+})
+
+it('signs in with the person\'s own client, declared scopes and callback, then renews the token before a session needs it', async () => {
+  const { service, home, plugin, ctx } = await fixture()
+  let origin = ''
+  const exchanges: Record<string, string>[] = []
+  const replies = [
+    { access_token: 'private-first', refresh_token: 'private-refresh', expires_in: 60 },
+    { access_token: 'private-second', expires_in: 7200 },
+  ]
+  const auth = createServer((req, res) => {
+    res.setHeader('content-type', 'application/json')
+    if (req.url?.startsWith('/.well-known/oauth-protected-resource')) {
+      res.end(JSON.stringify({ resource: origin + '/mcp', authorization_servers: [origin] }))
+    } else if (req.url?.startsWith('/.well-known/oauth-authorization-server')) {
+      res.end(JSON.stringify({
+        issuer: origin, authorization_endpoint: origin + '/authorize', token_endpoint: origin + '/token',
+        response_types_supported: ['code'], code_challenge_methods_supported: ['S256'],
+        grant_types_supported: ['authorization_code', 'refresh_token'], token_endpoint_auth_methods_supported: ['client_secret_post'],
+      }))
+    } else if (req.url === '/token') {
+      let body = ''
+      req.setEncoding('utf8')
+      req.on('data', (chunk: string) => { body += chunk })
+      req.on('end', () => {
+        exchanges.push(Object.fromEntries(new URLSearchParams(body)))
+        const reply = replies.shift()
+        res.writeHead(reply ? 200 : 400).end(JSON.stringify(reply ? { ...reply, token_type: 'Bearer' } : { error: 'invalid_grant' }))
+      })
+    } else res.writeHead(404).end('{}')
+  })
+  const listen = async (host: ReturnType<typeof createServer>): Promise<number> => {
+    await new Promise<void>((resolve) => { host.listen(0, '127.0.0.1', resolve) })
+    const address = host.address()
+    if (!address || typeof address === 'string') throw new Error('no address')
+    return address.port
+  }
+  origin = 'http://127.0.0.1:' + String(await listen(auth))
+  // Reserve a free port for the fixed callback, then release it.
+  const probe = createServer()
+  const callbackPort = await listen(probe)
+  await new Promise<void>((resolve) => { probe.close(() => { resolve() }) })
+  try {
+    await writeFile(join(plugin, '.mcp.json'), JSON.stringify({ mcpServers: { mail: {
+      url: origin + '/mcp', scopes: ['mail.read', 'mail.send'], oauth: { callback_port: callbackPort, client_id: '<CLIENT_ID>', client_secret: '<CLIENT_SECRET>' },
+    } } }))
+    const added = await service.integrations({ action: 'import', revision: 0, path: plugin })
+    const { server: { serverName }, signIn } = added.servers[0]!
+    const callback = `http://localhost:${callbackPort}/callback`
+    expect(signIn).toEqual({ needsClient: true, callback, scopes: ['mail.read', 'mail.send'] })
+    await expect(service.integrations({ action: 'authorize', revision: 1, serverName })).rejects.toThrow('OAuth client you registered')
+    const login = await service.integrations({ action: 'authorize', revision: 1, serverName, clientId: 'mine', clientSecret: 'private-secret' })
+    const link = new URL(login.authorizationUrl!)
+    expect(Object.fromEntries(link.searchParams)).toMatchObject({ client_id: 'mine', redirect_uri: callback, scope: 'mail.read mail.send' })
+    const reply = new URL(callback.replace('localhost', '127.0.0.1'))
+    reply.search = new URLSearchParams({ code: 'test-code', state: link.searchParams.get('state')!, iss: origin }).toString()
+    expect((await fetch(reply)).status).toBe(200)
+    const connected = await service.integrations({ action: 'finish', revision: 1, serverName })
+    expect(connected.servers[0]).toMatchObject({ oauth: 'connected', signIn: { needsClient: false } })
+    expect(JSON.stringify(connected)).not.toContain('private-')
+    await service.integrations({ action: 'server', revision: 2, change: { action: 'toggle', serverName, enabled: true } })
+
+    const path = join(home, 'plugin-compat.json')
+    const start = () => service.integrations({ action: 'test', revision: 3, serverName })
+    // Concurrent sessions share one renewal, and a rotating refresh token is used once.
+    await Promise.all([start(), service.integrations({ action: 'test', revision: 3, serverName })])
+    expect(exchanges.map(({ grant_type: grant, client_secret: secret }) => [grant, secret])).toEqual([
+      ['authorization_code', 'private-secret'], ['refresh_token', 'private-secret'],
+    ])
+    expect(exchanges[1]).toMatchObject({ refresh_token: 'private-refresh', resource: origin + '/mcp' })
+    const saved = await readFile(path, 'utf8')
+    expect(saved).toContain('Bearer private-second')
+    expect(saved).not.toContain('private-first')
+    expect((await service.integrations({ action: 'list' })).revision).toBe(3)
+    await start()
+    expect(exchanges).toHaveLength(2)
+
+    // A refused renewal keeps the old token, so the server itself reports the expired sign-in.
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    await writeFile(path, saved.replace(/"expiresAt": \d+/, '"expiresAt": 1'))
+    await start()
+    expect(exchanges).toHaveLength(3)
+    expect(await readFile(path, 'utf8')).toContain('Bearer private-second')
+    warn.mockRestore()
+    const disconnected = await service.integrations({ action: 'server', revision: 3, change: { action: 'disconnect', serverName } })
+    expect(disconnected.servers[0]).toMatchObject({ oauth: 'available', enabled: false, signIn: { needsClient: true } })
+    expect(await readFile(path, 'utf8')).not.toContain('private-')
+  } finally {
+    auth.closeAllConnections()
+    await new Promise<void>((resolve) => { auth.close(() => { resolve() }) })
+  }
+}, 15_000)

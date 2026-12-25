@@ -758,4 +758,48 @@ describe('scoped execution dispatch', () => {
     expect(ctx.tools.get('patch_unrelated', key)?.name).toBe('patch_unrelated')
     expect(ctx.tools.get('patch')?.name).toBe('patch')
   })
+
+  it('withholds tools by owner in schemas and execution, live, without breaking restrictions that name them', async () => {
+    const ctx = await mount()
+    const { scope, key } = await mintAgentScope(ctx, 'withheld')
+    let owner!: Context
+    const plugin = ctx.plugin(Object.assign((inner: Context) => {
+      owner = inner
+      inner.tools.register(tool('write'))
+      inner.tools.register({ ...tool('patch'), deniedWith: ['write'] })
+      inner.tools.register({ ...tool('format'), deniedWith: ['patch_all'] })
+    }, { inject: ['tools'] }))
+    await plugin
+    ctx.tools.register(tool('read'))
+    scope.ctx.tools.register(tool('own'))
+    expect(ctx.tools.contributions().map(({ name, description, owner: by }) => [name, description, by.fiber === owner.fiber])).toEqual([
+      ['write', 'tool write', true], ['patch', 'tool patch', true], ['format', 'tool format', true], ['read', 'tool read', false],
+      ['own', 'tool own', false],
+    ])
+
+    const change = vi.fn()
+    ctx.on('tools/change', change)
+    const show = ctx.tools.withhold((name, by) => name === 'write' && by.fiber === owner.fiber)
+    expect(change).toHaveBeenCalledOnce()
+    expect(ctx.tools.schemas(key).map(schema => schema.name).sort()).toEqual(['format', 'own', 'read'])
+    expect(await run(ctx, 'write', key)).not.toBe('ran:write')
+    expect(ctx.tools.contributions()).toHaveLength(5)
+    // A saved filter may still name a withheld tool.
+    const lift = scope.ctx.tools.restrict({ deny: ['write'] })
+    lift()
+    // An agent's own tool of the same name replaces the withheld one, also for the tool that depends on it.
+    const undo = scope.ctx.tools.register(tool('write', 'own write'))
+    expect(await run(ctx, 'write', key)).toBe('own write')
+    expect(await run(ctx, 'patch', key)).toBe('ran:patch')
+    undo()
+    // The plugin named as owner decides, not the agent context that carries the registration.
+    const undoOwned = scope.ctx.tools.register(tool('write', 'per agent'), owner)
+    expect(await run(ctx, 'write', key)).not.toBe('per agent')
+    expect(ctx.tools.contributions().filter(({ name, owner: by }) => name === 'write' && by.fiber === owner.fiber)).toHaveLength(2)
+    undoOwned()
+    show()
+    expect(await run(ctx, 'write', key)).toBe('ran:write')
+    await plugin.dispose()
+    expect(ctx.tools.contributions().map(({ name }) => name)).toEqual(['read', 'own'])
+  })
 })

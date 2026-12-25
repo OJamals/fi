@@ -37,6 +37,80 @@ function Tools({ t, tools, entry, change, busy }: {
   </div>
 }
 
+/** Fields for the values a publisher leaves to the person. Saved values are never shown. */
+function Values({ t, variables, save, busy }: {
+  t: Translate
+  variables: NonNullable<Saved['variables']>
+  save: (inputs: Readonly<Record<string, string>>) => void
+  busy: boolean
+}): ReactNode {
+  const [inputs, setInputs] = useState<Readonly<Record<string, string>>>({})
+  const entered = Object.fromEntries(Object.entries(inputs).filter(([, value]) => value))
+  return <form className={css.stack} onSubmit={(event) => { event.preventDefault(); save(entered) }}>
+    <div className={css.hint}>{t('valuesInfo')}</div>
+    <div className={css.columns}>
+      {variables.map(({ name, required, set }) => <label key={name} className={css.field}>
+        <span>{required ? name : t('optionalValue', { name })}</span>
+        <Input type="password" autoComplete="new-password" disabled={busy} value={inputs[name] ?? ''} placeholder={set ? t('valueSaved') : undefined}
+          onChange={(event) => { setInputs({ ...inputs, [name]: event.target.value }) }} />
+      </label>)}
+    </div>
+    <div className={css.transport}>
+      <Button size="sm" variant="outline" type="submit" disabled={busy || Object.keys(entered).length === 0}>{t('saveValues')}</Button>
+      {variables.some(({ set }) => set) && <Button size="sm" variant="ghost" type="button" disabled={busy}
+        onClick={() => { save(Object.fromEntries(variables.map(({ name }) => [name, '']))) }}>{t('clearValues')}</Button>}
+    </div>
+  </form>
+}
+
+/** Start and finish a browser sign-in, with the person's own OAuth client when the publisher requires one. */
+function SignIn({ t, entry, revision, run, change, busy, finished }: {
+  t: Translate
+  entry: Saved
+  revision: number
+  run: (action: IntegrationRequest) => Promise<IntegrationSettings | null | undefined>
+  change: (value: ServerChange) => void
+  busy: boolean
+  finished: () => void
+}): ReactNode {
+  const { oauth, signIn, server: { serverName } } = entry
+  const [clientId, setClientId] = useState('')
+  const [clientSecret, setClientSecret] = useState('')
+  const [link, setLink] = useState('')
+  useEffect(() => { setLink('') }, [revision])
+  const own = signIn?.needsClient ? signIn : undefined
+  const id = clientId.trim()
+  const start = (): void => {
+    void run({ action: 'authorize', serverName, revision, ...id && { clientId: id, ...clientSecret && { clientSecret } } })
+      .then((next) => { setLink(next?.authorizationUrl ?? '') })
+  }
+  let step: ReactNode
+  if (oauth === 'connected') step = <Button size="sm" disabled={busy} onClick={() => { change({ action: 'disconnect', serverName }) }}>{t('disconnect')}</Button>
+  else if (link) {
+    step = <>
+      <a href={link} target="_blank" rel="noopener noreferrer">{t('openAuthorization')}</a>
+      <Button size="sm" disabled={busy} onClick={() => { void run({ action: 'finish', serverName, revision }).then(() => { setLink(''); finished() }) }}>{t('finishSignIn')}</Button>
+    </>
+  } else {
+    const label = t(own ? 'ownClientId' : 'clientId')
+    step = <>
+      <Input className={clsx(css.grow)} aria-label={label} placeholder={label} value={clientId}
+        onChange={(event) => { setClientId(event.target.value) }} />
+      {(own || id) && <Input className={clsx(css.grow)} type="password" autoComplete="new-password" aria-label={t('clientSecret')} placeholder={t('clientSecret')}
+        value={clientSecret} onChange={(event) => { setClientSecret(event.target.value) }} />}
+      <Button size="sm" disabled={busy || (own !== undefined && !id)} onClick={start}>{t('signIn')}</Button>
+    </>
+  }
+  return <>
+    <div className={css.item}><span>{t('oauthTitle')}</span>{step}</div>
+    {own && <div className={css.hint}>
+      {t('ownClientInfo')}
+      {own.callback && <> {t('ownClientCallback')} <code>{own.callback}</code></>}
+      {own.scopes && <> {t('ownClientScopes')} <code>{own.scopes.join(' ')}</code></>}
+    </div>}
+  </>
+}
+
 /**
  * Keep server actions visible while connection details and tool controls are collapsed.
  * @param props - matching sessions, optional editable server and reviewed registry actions.
@@ -58,8 +132,6 @@ export function ServerRow({ t, rows, entry, profile, request, revision, test, bu
 } & ({ entry: Saved; rows: readonly McpConnectionView[] } | { entry?: never; rows: readonly [McpConnectionView] })): ReactNode {
   const [check, setCheck] = useState<Check>()
   const [confirm, setConfirm] = useState<'test' | 'delete'>()
-  const [clientId, setClientId] = useState('')
-  const [link, setLink] = useState('')
   const [testing, setTesting] = useState(false)
   const server = entry ? entry.server : rows[0]
   const { serverName } = server
@@ -81,12 +153,12 @@ export function ServerRow({ t, rows, entry, profile, request, revision, test, bu
     )
     return () => { current = false }
   }, [test, auto, check, request, revision, serverName, disabled, rows.length])
-  useEffect(() => { setLink('') }, [revision])
   useEffect(() => { setCheck(undefined) }, [disabled, entry?.oauth])
   useEffect(() => { if (!open) setConfirm(undefined) }, [open])
 
   const live = rows.at(0)
-  const status = disabled ? t('mcpDisabled')
+  const incomplete = Boolean(entry?.variables?.some(({ required, set }) => required && !set))
+  const status = incomplete ? t('valuesMissing') : disabled ? t('mcpDisabled')
     : rows.length > 1 ? t('mcpSessions', { connected: connected.length, total: rows.length })
       : live ? t(states[live.state])
         : passed ? t('mcpReachable') : !value && auto ? t('testing') : t('mcpDisconnected')
@@ -115,7 +187,7 @@ export function ServerRow({ t, rows, entry, profile, request, revision, test, bu
         <span role="status" className={css.hint}>{status}</span>
         <IconChevronRightOutlineRegular size={14} aria-hidden="true" />
       </button>
-      {enabled !== undefined && <Switch checked={enabled} disabled={busy || entry?.plugin?.enabled === false}
+      {enabled !== undefined && <Switch checked={enabled} disabled={busy || incomplete || entry?.plugin?.enabled === false}
         label={t('enableServer', { name })} onChange={(checked) => {
           if (entry) change({ action: 'toggle', serverName, enabled: checked })
           else profile?.change(checked ? 'enable' : 'disable')
@@ -135,7 +207,7 @@ export function ServerRow({ t, rows, entry, profile, request, revision, test, bu
       </div>
       {entry?.plugin?.enabled === false && <span className={css.hint}>{t('pluginDisabled')}</span>}
       {entry && <div className={css.transport}>
-        <Button size="sm" variant="outline" disabled={busy} onClick={() => { setConfirm('test') }}>{t('testConnection')}</Button>
+        <Button size="sm" variant="outline" disabled={busy || incomplete} onClick={() => { setConfirm('test') }}>{t('testConnection')}</Button>
         <Button size="sm" variant="outline" disabled={busy} onClick={() => { edit(entry) }}>{t('edit')}</Button>
       </div>}
       {confirm && <div className={css.item}>
@@ -148,22 +220,10 @@ export function ServerRow({ t, rows, entry, profile, request, revision, test, bu
         ? <div role="alert" className={css.error}>{t(failures[value.result])}</div>
         : <div className={css.status}><span>{t('mcpLastCheck')}</span>
           <span>{value.result === 1 ? t('connectedOne') : t('connected', { count: value.result })}</span></div>)}
-      {showOAuth && <div className={css.item}>
-        <span>{t('oauthTitle')}</span>
-        {entry.oauth === 'connected'
-          ? <Button size="sm" disabled={busy} onClick={() => { change({ action: 'disconnect', serverName }) }}>{t('disconnect')}</Button>
-          : link ? <>
-            <a href={link} target="_blank" rel="noopener noreferrer">{t('openAuthorization')}</a>
-            <Button size="sm" disabled={busy} onClick={() => { void run({ action: 'finish', serverName, revision }).then(() => { setLink(''); setCheck(undefined) }) }}>{t('finishSignIn')}</Button>
-          </> : <>
-            <Input className={clsx(css.grow)} aria-label={t('clientId')} placeholder={t('clientId')} value={clientId}
-              onChange={(event) => { setClientId(event.target.value) }} />
-            <Button size="sm" disabled={busy} onClick={() => {
-              void run({ action: 'authorize', serverName, revision, ...clientId.trim() && { clientId: clientId.trim() } })
-                .then((next) => { setLink(next?.authorizationUrl ?? '') })
-            }}>{t('signIn')}</Button>
-          </>}
-      </div>}
+      {entry?.variables && <Values key={revision} t={t} variables={entry.variables} busy={busy}
+        save={(inputs) => { change({ action: 'inputs', serverName, inputs }) }} />}
+      {showOAuth && <SignIn t={t} entry={entry} revision={revision} run={run} change={change} busy={busy}
+        finished={() => { setCheck(undefined) }} />}
       {(active || passed || tools.length > 0) && <Tools t={t} tools={tools} entry={entry} change={change} busy={busy} />}
     </div>}
   </section>

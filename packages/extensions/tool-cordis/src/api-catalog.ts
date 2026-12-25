@@ -628,6 +628,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the exact effect disposer that unregisters this definition.',
       },
       {
+        signature: 'contributions(): OwnedContribution[]',
+        description: 'List every registered command, including withheld ones. A command registered for several agents appears once for each.',
+        parameters: [],
+        returns: 'names, descriptions and registering contexts, global commands first, then by agent.',
+      },
+      {
+        signature: 'withhold(rule: WithholdRule): () => void',
+        description: 'Hide selected commands from discovery and execution for every agent until the calling context is disposed. An inherited command of the same name becomes visible instead.',
+        parameters: [{ name: 'rule', description: 'selects commands by name and registering context.' }],
+        returns: 'the exact disposer that shows them again.',
+      },
+      {
         signature: 'registerFileReceiptResolver(resolver: CommandFileReceiptResolver): () => void',
         description: 'Register the sole authority that resolves staged file receipts for command submissions.',
         parameters: [{ name: 'resolver', description: 'Session-aware receipt resolver.' }],
@@ -1884,6 +1896,17 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'Saved and runtime outcomes, including higher-priority overrides.',
       },
       {
+        signature: '@Remote listComponents(entries: PluginEntryId[]): Promise<ComponentInfo[]>',
+        description: 'List the tools, skills and commands that running entries registered, for every session or for a running one.',
+        parameters: [{ name: 'entries', description: 'Loader entry identities returned by listPlugins or listBundles.' }],
+        returns: 'Registered components and saved switch-offs. Components an agent preset mounts are not listed.',
+      },
+      {
+        signature: '@Remote setComponentEnabled(component: ComponentRef, enabled: boolean): Promise<void>',
+        description: 'Allow or refuse one registered component in every session, including running ones.',
+        parameters: [{ name: 'component', description: 'Component returned by listComponents.' }, { name: 'enabled', description: 'Whether sessions can use it.' }],
+      },
+      {
         signature: '@Remote setBundleEnabled(name: string, enabled: boolean): Promise<ChangeResult>',
         description: 'Select or remove a bundle layer while retaining installed dependencies.',
         parameters: [{ name: 'name', description: 'Bundle package name.' }, { name: 'enabled', description: 'Whether the bundle contributes its patch layer.' }],
@@ -2932,6 +2955,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the exact Cordis effect disposer, preserving composite teardown order and invalidating caches.',
       },
       {
+        signature: 'async contributions(options: SkillLookupOptions = {}): Promise<OwnedContribution[]>',
+        description: 'List the skills that registrations and providers offer, including withheld and shadowed ones.',
+        parameters: [{ name: 'options', description: 'lookup options passed to each provider.' }],
+        returns: 'names, descriptions and registering contexts by provider, global ones first, then by agent.',
+      },
+      {
+        signature: 'withhold(rule: WithholdRule): () => void',
+        description: 'Hide selected skills from every catalog and load until the calling context is disposed. A lower-ranked skill of the same name from another owner becomes visible instead.',
+        parameters: [{ name: 'rule', description: 'selects skills by name and the context that registered the skill or its provider.' }],
+        returns: 'the exact disposer that shows them again.',
+      },
+      {
         signature: 'async list(options: SkillViewOptions = {}): Promise<SkillSummary[]>',
         description: 'List invocation-neutral skill summaries for a workspace. Consumers apply model or user invocation policy at their operational boundary. Lookup options and provider candidates are readonly same-process values borrowed throughout discovery.',
         parameters: [{ name: 'options', description: 'view options; `scope` selects the viewing agent\'s layers, `cwd` selects project roots, and `signal` cancels discovery.' }],
@@ -3581,10 +3616,22 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the exact disposer that restores the deployment default.',
       },
       {
-        signature: 'register(definition: ToolDefinition): () => void',
+        signature: 'register(definition: ToolDefinition, owner: Context = this.ctx): () => void',
         description: 'Register globally or in the calling agent scope. Scoped tools shadow globals; duplicates within one layer and the reserved `run_code` name fail.',
-        parameters: [{ name: 'definition', description: 'tool schema and callbacks. Keep schema fields stable until disposal. Re-register to publish changes.' }],
+        parameters: [{ name: 'definition', description: 'tool schema and callbacks. Keep schema fields stable until disposal. Re-register to publish changes.' }, { name: 'owner', description: 'plugin context the tool belongs to. A plugin that registers through an agent\'s context passes its own, because the Plugins page lists and switches tools by plugin.' }],
         returns: 'the exact disposer that unregisters the tool.',
+      },
+      {
+        signature: 'contributions(): OwnedContribution[]',
+        description: 'List every registered tool, including withheld ones. A tool registered for several agents appears once for each.',
+        parameters: [],
+        returns: 'names, descriptions and owning contexts, global tools first, then by agent.',
+      },
+      {
+        signature: 'withhold(rule: WithholdRule): () => void',
+        description: 'Hide selected tools from every agent, in schemas and in execution, until the calling context is disposed. An inherited tool of the same name becomes visible instead. Without one, the tools that name the hidden tool in `deniedWith` are hidden too. The name stays valid in restrict.',
+        parameters: [{ name: 'rule', description: 'selects tools by name and owning context.' }],
+        returns: 'the exact disposer that shows them again.',
       },
       {
         signature: 'restrict(filter: ToolRestriction): () => void',
@@ -5211,6 +5258,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type CompactionTrigger = \'pressure\' | \'context-overflow\';',
   },
   {
+    name: 'ComponentInfo',
+    declaration: 'export interface ComponentInfo extends ComponentRef {\n    description: string;\n    enabled: boolean;\n}',
+  },
+  {
+    name: 'ComponentKind',
+    declaration: 'export type ComponentKind = \'tool\' | \'skill\' | \'command\';',
+  },
+  {
+    name: 'ComponentRef',
+    declaration: 'export interface ComponentRef extends DisabledComponent {\n    entry: PluginEntryId;\n}',
+  },
+  {
     name: 'CompositionRowEnablement',
     declaration: 'export type CompositionRowEnablement = boolean | \'conditional\';',
   },
@@ -5549,6 +5608,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'DirectorySource',
     declaration: 'export type DirectorySource = ManagedPluginOrigin | \'dsh\';',
+  },
+  {
+    name: 'DisabledComponent',
+    declaration: 'export interface DisabledComponent {\n    entry: string;\n    kind: ComponentKind;\n    name: string;\n}',
   },
   {
     name: 'Domain',
@@ -5908,11 +5971,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'IntegrationRequest',
-    declaration: 'export type IntegrationRequest = {\n    readonly action: \'list\';\n} | {\n    readonly action: \'repository\';\n    readonly revision: number;\n    readonly repo: string;\n    readonly operation: \'add\' | \'refresh\' | \'remove\';\n} | {\n    readonly action: \'install\';\n    readonly revision: number;\n    readonly repo: string;\n    readonly name: string;\n} | {\n    readonly action: \'add\';\n    readonly revision: number;\n    readonly source: ManagedPluginOrigin;\n    readonly name: string;\n    readonly fingerprint: string;\n} | {\n    readonly action: \'authorize\';\n    readonly revision: number;\n    readonly serverName: string;\n    readonly clientId?: string;\n} | {\n    readonly action: \'finish\';\n    readonly revision: number;\n    readonly serverName: string;\n} | {\n    readonly action: \'test\';\n    readonly revision: number;\n    readonly serverName: string;\n} | {\n    readonly action: \'rescan\';\n    readonly revision: number;\n    readonly id: ManagedPluginId;\n} | {\n    readonly action: \'import\';\n    readonly revision: number;\n    readonly path: string;\n} | {\n    readonly action: \'remove\';\n    readonly revision: number;\n    readonly id: ManagedPluginId;\n} | {\n    readonly action: \'enable\';\n    readonly revision: number;\n    readonly target: ManagedPluginOverrideTarget;\n    readonly enabled: boolean;\n} | {\n    readonly action: \'hook\';\n    readonly revision: number;\n    readonly change: HookChange;\n} | {\n    readonly action: \'server\';\n    readonly revision: number;\n    readonly change: ServerChange;\n};',
+    declaration: 'export type IntegrationRequest = {\n    readonly action: \'list\';\n} | {\n    readonly action: \'repository\';\n    readonly revision: number;\n    readonly repo: string;\n    readonly operation: \'add\' | \'refresh\' | \'remove\';\n} | {\n    readonly action: \'install\';\n    readonly revision: number;\n    readonly repo: string;\n    readonly name: string;\n} | {\n    readonly action: \'add\';\n    readonly revision: number;\n    readonly source: ManagedPluginOrigin;\n    readonly name: string;\n    readonly fingerprint: string;\n} | {\n    readonly action: \'authorize\';\n    readonly revision: number;\n    readonly serverName: string;\n    readonly clientId?: string;\n    readonly clientSecret?: string;\n} | {\n    readonly action: \'finish\';\n    readonly revision: number;\n    readonly serverName: string;\n} | {\n    readonly action: \'test\';\n    readonly revision: number;\n    readonly serverName: string;\n} | {\n    readonly action: \'rescan\';\n    readonly revision: number;\n    readonly id: ManagedPluginId;\n} | {\n    readonly action: \'import\';\n    readonly revision: number;\n    readonly path: string;\n} | {\n    readonly action: \'remove\';\n    readonly revision: number;\n    readonly id: ManagedPluginId;\n} | {\n    readonly action: \'enable\';\n    readonly revision: number;\n    readonly target: ManagedPluginOverrideTarget;\n    readonly enabled: boolean;\n} | {\n    readonly action: \'hook\';\n    readonly revision: number;\n    readonly change: HookChange;\n} | {\n    readonly action: \'server\';\n    readonly revision: number;\n    r /* …truncated — full shape in source */',
   },
   {
     name: 'IntegrationSettings',
-    declaration: 'export interface IntegrationSettings {\n    readonly hooks?: HookSettings;\n    readonly repositories?: readonly PluginRepository[];\n    readonly authorizationUrl?: string;\n    readonly test?: {\n        readonly serverName: string;\n        readonly oauth?: boolean;\n        readonly result: number | \'access\' | \'timeout\' | \'failed\';\n        readonly tools?: readonly string[];\n    };\n    readonly revision: number;\n    readonly plugins: readonly ManagedPlugin[];\n    readonly servers: readonly {\n        readonly server: ManualServer;\n        readonly keys: readonly string[];\n        readonly oauth?: \'available\' | \'connected\';\n        readonly plugin?: {\n            readonly id: ManagedPluginId;\n            readonly name: string;\n            readonly item: string;\n            readonly enabled: boolean;\n        };\n        readonly enabled: boolean;\n    }[];\n}',
+    declaration: 'export interface IntegrationSettings {\n    readonly hooks?: HookSettings;\n    readonly repositories?: readonly PluginRepository[];\n    readonly authorizationUrl?: string;\n    readonly test?: {\n        readonly serverName: string;\n        readonly oauth?: boolean;\n        readonly result: number | \'access\' | \'timeout\' | \'failed\';\n        readonly tools?: readonly string[];\n    };\n    readonly revision: number;\n    readonly plugins: readonly ManagedPlugin[];\n    readonly servers: readonly {\n        readonly server: ManualServer;\n        readonly keys: readonly string[];\n        readonly oauth?: \'available\' | \'connected\';\n        readonly signIn?: ServerSignIn;\n        readonly variables?: readonly {\n            readonly name: string;\n            readonly required: boolean;\n            readonly set: boolean;\n        }[];\n        readonly plugin?: {\n            readonly id: ManagedPluginId;\n            readonly name: string;\n            readonly item: string;\n            readonly enabled: boolean;\n        };\n        readonly enabled: boolean;\n    }[];\n}',
   },
   {
     name: 'InternalScheduleError',
@@ -6244,7 +6307,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ManagedPluginItemKind',
-    declaration: 'export type ManagedPluginItemKind = \'skill\' | \'mcp\' | \'hook\';',
+    declaration: 'export type ManagedPluginItemKind = \'skill\' | \'prompt\' | \'agent\' | \'mcp\' | \'hook\';',
   },
   {
     name: 'ManagedPluginMutation',
@@ -6491,6 +6554,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type OTelEventScalar = string | number | boolean;',
   },
   {
+    name: 'OwnedContribution',
+    declaration: 'export interface OwnedContribution {\n    readonly name: string;\n    readonly description: string;\n    readonly owner: Context;\n}',
+  },
+  {
     name: 'PackageResult',
     declaration: 'export interface PackageResult {\n    exitCode: number;\n    output: string;\n    truncated: boolean;\n    logPath: string;\n    kind?: PluginInstallFailureKind;\n    timedOut?: boolean;\n    incompatible?: IncompatiblePlugin[];\n}',
   },
@@ -6536,7 +6603,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PluginCapability',
-    declaration: 'export interface PluginCapability {\n    readonly id: string;\n    readonly kind: \'skill\' | \'mcp\' | \'hook\' | \'component\';\n    readonly status: CapabilityStatus;\n    readonly path?: string;\n    readonly reason?: string;\n}',
+    declaration: 'export interface PluginCapability {\n    readonly id: string;\n    readonly kind: \'skill\' | \'prompt\' | \'agent\' | \'mcp\' | \'hook\' | \'component\';\n    readonly status: CapabilityStatus;\n    readonly path?: string;\n    readonly reason?: string;\n    readonly ignored?: readonly string[];\n}',
   },
   {
     name: 'PluginChange',
@@ -6544,11 +6611,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PluginContentItem',
-    declaration: 'export interface PluginContentItem {\n    readonly id: string;\n    readonly kind: PluginContentKind;\n    readonly name: string;\n    readonly description?: string;\n    readonly supported: boolean;\n    readonly text?: string;\n    readonly truncated?: boolean;\n    readonly hook?: HookCommand;\n    readonly server?: {\n        readonly transport: ManualServer[\'transport\'];\n        readonly target: string;\n        readonly keys: readonly string[];\n    };\n}',
+    declaration: 'export interface PluginContentItem {\n    readonly id: string;\n    readonly kind: PluginContentKind;\n    readonly name: string;\n    readonly description?: string;\n    readonly supported: boolean;\n    readonly reason?: string;\n    readonly ignored?: readonly string[];\n    readonly text?: string;\n    readonly truncated?: boolean;\n    readonly hook?: HookCommand;\n    readonly server?: {\n        readonly transport: ManualServer[\'transport\'];\n        readonly target: string;\n        readonly keys: readonly string[];\n        readonly variables?: readonly string[];\n    };\n}',
   },
   {
     name: 'PluginContentKind',
-    declaration: 'export type PluginContentKind = ManagedPluginItemKind | \'prompt\' | \'agent\' | \'other\';',
+    declaration: 'export type PluginContentKind = ManagedPluginItemKind | \'other\';',
   },
   {
     name: 'PluginContents',
@@ -6569,6 +6636,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'PluginDirectory',
     declaration: 'export interface PluginDirectory {\n    readonly source: DirectorySource;\n    readonly ranking: \'installs\' | \'downloads\' | \'catalog\';\n    readonly state: \'current\' | \'stale\' | \'starter\';\n    readonly entries: readonly DirectoryEntry[];\n}',
+  },
+  {
+    name: 'PluginDocument',
+    declaration: 'export interface PluginDocument {\n    readonly id: string;\n    readonly kind: \'prompt\' | \'agent\';\n    readonly name: string;\n    readonly path: string;\n    readonly description?: string;\n    readonly body: string;\n    readonly tools?: string;\n    readonly problem?: string;\n}',
   },
   {
     name: 'PluginEntryId',
@@ -6612,7 +6683,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PluginInventory',
-    declaration: 'export interface PluginInventory {\n    readonly id: string;\n    readonly dialect: PluginDialect;\n    readonly root: string;\n    readonly manifestPath?: string;\n    readonly manifest?: Readonly<Record<string, unknown>>;\n    readonly skills: readonly PluginSkill[];\n    readonly mcpServers: readonly PluginMcpServer[];\n    readonly hooks: readonly PluginHook[];\n    readonly capabilities: readonly PluginCapability[];\n    readonly diagnostics: readonly PluginDiagnostic[];\n    readonly sources: readonly PluginSourceFile[];\n    readonly fingerprint: string;\n    readonly valid: boolean;\n    readonly scanBounds?: Readonly<Pick<ScanPluginOptions, \'maxFiles\' | \'maxFileBytes\' | \'maxTotalBytes\' | \'maxEntries\'>>;\n}',
+    declaration: 'export interface PluginInventory {\n    readonly id: string;\n    readonly dialect: PluginDialect;\n    readonly root: string;\n    readonly manifestPath?: string;\n    readonly manifest?: Readonly<Record<string, unknown>>;\n    readonly skills: readonly PluginSkill[];\n    readonly mcpServers: readonly PluginMcpServer[];\n    readonly hooks: readonly PluginHook[];\n    readonly documents: readonly PluginDocument[];\n    readonly documentsFingerprint?: string;\n    readonly capabilities: readonly PluginCapability[];\n    readonly diagnostics: readonly PluginDiagnostic[];\n    readonly sources: readonly PluginSourceFile[];\n    readonly fingerprint: string;\n    readonly valid: boolean;\n    readonly scanBounds?: Readonly<Pick<ScanPluginOptions, \'maxFiles\' | \'maxFileBytes\' | \'maxTotalBytes\' | \'maxEntries\'>>;\n}',
   },
   {
     name: 'PluginInventoryEntry',
@@ -6624,7 +6695,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PluginMcpServer',
-    declaration: 'export interface PluginMcpServer {\n    readonly id: string;\n    readonly name: string;\n    readonly config: unknown;\n    readonly sourcePath?: string;\n}',
+    declaration: 'export interface PluginMcpServer {\n    readonly id: string;\n    readonly name: string;\n    readonly declaration: ServerDeclaration;\n    readonly sourcePath?: string;\n}',
+  },
+  {
+    name: 'PluginOAuth',
+    declaration: 'export interface PluginOAuth {\n    readonly clientId?: string;\n    readonly scopes?: readonly string[];\n    readonly callbackPort?: number;\n    readonly resource?: string;\n    readonly ownClient?: true;\n}',
   },
   {
     name: 'PluginRegistries',
@@ -6636,7 +6711,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PluginSkill',
-    declaration: 'export interface PluginSkill {\n    readonly id: string;\n    readonly path: string;\n    readonly name?: string;\n    readonly description?: string;\n    readonly source: PluginSourceFile;\n    readonly resources: readonly string[];\n    readonly unsupportedBehavior?: boolean;\n}',
+    declaration: 'export interface PluginSkill {\n    readonly id: string;\n    readonly path: string;\n    readonly name?: string;\n    readonly description?: string;\n    readonly source: PluginSourceFile;\n    readonly resources: readonly string[];\n    readonly invocation?: {\n        readonly modelInvocable: boolean;\n        readonly userInvocable: boolean;\n    };\n    readonly problem?: string;\n    readonly ignored?: readonly string[];\n}',
   },
   {
     name: 'PluginSourceFile',
@@ -6645,6 +6720,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'PluginSpecInspection',
     declaration: 'export type PluginSpecInspection = {\n    readonly status: \'accepted\';\n    readonly kind: InstallSpecKind;\n    readonly name?: string;\n    readonly version?: string;\n    readonly description?: string;\n    readonly bundle: boolean | null;\n    readonly registry: Registry;\n    readonly host?: string;\n} | {\n    readonly status: \'refused\';\n    readonly problem: PluginInspectProblem;\n    readonly reason: string;\n    readonly registries?: Registry[];\n};',
+  },
+  {
+    name: 'PluginVariable',
+    declaration: 'export interface PluginVariable {\n    readonly name: string;\n    readonly required: boolean;\n}',
   },
   {
     name: 'PostToolDecision',
@@ -7147,12 +7226,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SendTeamMessageResult {\n    readonly messageId: TeamMessageId;\n    readonly status: \'accepted\' | \'queued\';\n}',
   },
   {
-    name: 'ServerChange',
-    declaration: 'export type ServerChange = {\n    readonly action: \'save\';\n    readonly server: ManualServer;\n    readonly replace: boolean;\n    readonly values?: Readonly<Record<string, string>>;\n} | {\n    readonly action: \'tool\';\n    readonly serverName: string;\n    readonly tool: string;\n    readonly enabled: boolean;\n} | {\n    readonly action: \'disconnect\';\n    readonly serverName: string;\n} | {\n    readonly action: \'toggle\';\n    readonly serverName: string;\n    readonly enabled: boolean;\n} | {\n    readonly action: \'delete\';\n    readonly serverName: string;\n};',
+    name: 'ServerDeclaration',
+    declaration: 'export interface ServerDeclaration {\n    readonly target: {\n        readonly transport: \'stdio\';\n        readonly command: string;\n        readonly args: readonly string[];\n        readonly cwd?: string;\n    } | {\n        readonly transport: \'streamable-http\';\n        readonly url: string;\n    };\n    readonly values: Readonly<Record<string, string>>;\n    readonly variables: readonly PluginVariable[];\n    readonly oauth?: PluginOAuth;\n    readonly timeoutMs?: number;\n    readonly disabledTools?: readonly string[];\n    readonly ignored: readonly string[];\n}',
   },
   {
     name: 'ServerResponse',
     declaration: 'export interface ServerResponse {\n    readonly type: \'server-response\';\n    readonly rpcId: RpcId;\n    readonly result: ConnectionRpcResult<unknown>;\n}',
+  },
+  {
+    name: 'ServerSignIn',
+    declaration: 'export interface ServerSignIn {\n    readonly needsClient: boolean;\n    readonly callback?: string;\n    readonly scopes?: readonly string[];\n}',
   },
   {
     name: 'Session',
@@ -8440,7 +8523,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolRuntime',
-    declaration: 'export class ToolRuntime extends Service {\n    static inject;\n    static Config: z<Config>;\n    readonly [TOOL_RUNTIME_SCHEDULER]: ToolRuntimeScheduler;\n    constructor(ctx: Context, config: Config = {});\n    presentAs(mode: ToolPresentationMode, select?: SdkSelection): () => void;\n    register(definition: ToolDefinition): () => void;\n    restrict(filter: ToolRestriction): () => void;\n    guard(guard: ToolGuard): () => void;\n    get(name: string, scope?: ScopeKey): ToolDefinition | undefined;\n    schemas(scope?: ScopeKey): ToolSchema[];\n    executionMode(exec: ToolExecutionInput): ToolExecutionMode;\n    async execute(exec: ToolExecutionInput): Promise<ToolExecutionResult>;\n}',
+    declaration: 'export class ToolRuntime extends Service {\n    static inject;\n    static Config: z<Config>;\n    readonly [TOOL_RUNTIME_SCHEDULER]: ToolRuntimeScheduler;\n    constructor(ctx: Context, config: Config = {});\n    presentAs(mode: ToolPresentationMode, select?: SdkSelection): () => void;\n    register(definition: ToolDefinition, owner: Context = this.ctx): () => void;\n    contributions(): OwnedContribution[];\n    withhold(rule: WithholdRule): () => void;\n    restrict(filter: ToolRestriction): () => void;\n    guard(guard: ToolGuard): () => void;\n    get(name: string, scope?: ScopeKey): ToolDefinition | undefined;\n    schemas(scope?: ScopeKey): ToolSchema[];\n    executionMode(exec: ToolExecutionInput): ToolExecutionMode;\n    async execute(exec: ToolExecutionInput): Promise<ToolExecutionResult>;\n}',
   },
   {
     name: 'ToolRuntimeScheduler',
@@ -8713,6 +8796,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WeeklyScheduleRecord',
     declaration: 'export interface WeeklyScheduleRecord {\n    readonly id: ScheduleId;\n    readonly kind: \'weekly\';\n    readonly title: string;\n    readonly prompt: string;\n    readonly time: string;\n    readonly timeZone: string;\n    readonly weekdays: number[];\n    readonly scheduledAt: string;\n}',
+  },
+  {
+    name: 'WithholdRule',
+    declaration: 'export type WithholdRule = (name: string, owner: Context) => boolean;',
   },
   {
     name: 'WorkflowAgentEndInfo',

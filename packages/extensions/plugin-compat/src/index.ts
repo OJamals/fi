@@ -11,16 +11,20 @@ import schema from '@deepseek-ai/schemastery'
 import type { PluginInventory } from './manifest.ts'
 import { initialCatalog } from './catalog.ts'
 import type { PluginDirectories } from './directory.ts'
-import type { Login } from './oauth.ts'
+import type { Grant, Login } from './oauth.ts'
+import { missingInputs, references, resolveInputs } from './server-manifest.ts'
 import type { Document, StoredPlugin, StoredWorkspace } from './document.ts'
 import type {
   DirectoryImage, DirectorySource, IntegrationRequest, IntegrationSettings, ManagedPluginOrigin, ManualHookId, McpConnectionView,
   PluginContents, PluginContentsTarget, PluginDirectory,
 } from './types.ts'
-import { hookPreview, manualConfig, mountServers, mountManagedPlugins, mountManualHooks, pluginServer } from './runtime.ts'
+import { hookPreview, manualConfig, mountServers, mountManagedPlugins, mountManualHooks, pluginConfig, pluginServer } from './runtime.ts'
 import type { ManagedPlugin, ManagedPluginId, ManagedPluginItemId, ManagedPluginMutation, ManagedPluginOverrideTarget, ManagedPluginScope, ManagedPluginSnapshot } from './types.ts'
 export type * from './types.ts'
 export { mountManagedPlugins } from './runtime.ts'
+
+/** A session keeps the access token it starts with, so one with less time left than this is renewed first. */
+const RENEW_BEFORE_MS = 1_800_000
 
 /** Resolve an opaque workspace id to its canonical filesystem path. */
 export type WorkspacePathResolver = (workspaceId: WorkspaceId) => string | undefined | Promise<string | undefined>
@@ -113,7 +117,8 @@ export class PluginCompatService extends Service {
   private readonly limits: Config & { readonly directory: DirectoryConfig }
   private directories: Promise<PluginDirectories> | undefined
   private readonly metadata = new Map<string, URL>()
-  private readonly logins = new Map<string, Promise<Login>>()
+  private readonly logins = new Map<string, { readonly pending: Promise<Login>; readonly own: boolean }>()
+  private readonly renewals = new Map<string, Promise<void>>()
   private tail = Promise.resolve()
   private readonly lifetime = new AbortController()
   private revisionChanged = new AbortController()
@@ -132,11 +137,12 @@ export class PluginCompatService extends Service {
     }
     ctx.effect(() => async () => {
       this.lifetime.abort()
-      await Promise.allSettled([this.tail, ...this.checks.values(), ...[...this.logins.values()].map(async login => (await login).token)])
+      const logins = [...this.logins.values()].map(async ({ pending }) => (await pending).grant)
+      await Promise.allSettled([this.tail, ...this.checks.values(), ...this.renewals.values(), ...logins])
     }, 'plugin-compat.dispose')
     ctx.on('agent/created', async ({ agent, source, signal }) => {
       if (!existsSync(this.path)) return
-      const doc = await this.read()
+      const doc = await this.renewLogins(await this.read())
       if (doc.hooks && !doc.hooks.paused) await mountManualHooks(agent, doc.hooks.commands, source, signal)
       if (doc.global.length || Object.keys(doc.workspaces).length) {
         const plugins = await this.resolvePlugins(doc, agent.session.header.cwd)
@@ -175,9 +181,11 @@ export class PluginCompatService extends Service {
     return candidates.flatMap((value) => {
       const applied = view(value, local.overrides[value.id])
       if (!applied.enabled) return []
-      const enabledItems = applied.items.filter(item => item.enabled && !(doc.hooks?.paused && item.kind === 'hook'))
+      const waiting = new Set(value.items.filter(item => item.mcp && missingInputs(item.mcp).length > 0).map(item => item.id))
+      const enabledItems = applied.items.filter(item =>
+        item.enabled && !waiting.has(item.id) && !(doc.hooks?.paused && item.kind === 'hook'))
       if (enabledItems.length === 0) return []
-      const dataDir = join(this.path, '..', 'plugin-data', value.id)
+      const dataDir = this.dataDir(value.id)
       const inventory = scanPluginRoot({
         root: value.path,
         dialect: value.origin,
@@ -185,7 +193,7 @@ export class PluginCompatService extends Service {
         ...(cwd === undefined ? {} : { projectDir: cwd }),
         ...this.scanBounds,
       })
-      if (!inventory.valid || inventory.fingerprint !== value.fingerprint) {
+      if (!unchanged(value, inventory)) {
         throw new Error(`plugin compatibility activation refused: ${value.name} changed or is invalid; reimport it before activation`)
       }
       const enabledItemIds = new Set(enabledItems.map(item => item.id))
@@ -245,8 +253,9 @@ export class PluginCompatService extends Service {
         case 'add': {
           if ((await this.read()).revision !== request.revision) throw new Error('Plugin settings changed. Refresh and retry.')
           const root = await this.fetchListed(request.source, request.name, this.installations)
-          return this.installFrom(root, request.source, request.revision, ({ fingerprint }) => {
-            if (fingerprint !== request.fingerprint) throw new Error('This plugin changed after you opened it. Review it again before installing.')
+          const { reviewedFingerprint } = await import('./contents.ts')
+          return this.installFrom(root, request.source, request.revision, (inventory) => {
+            if (reviewedFingerprint(inventory) !== request.fingerprint) throw new Error('This plugin changed after you opened it. Review it again before installing.')
           })
         }
         case 'authorize':
@@ -261,10 +270,19 @@ export class PluginCompatService extends Service {
             const signal = AbortSignal.any([this.lifetime.signal, this.revisionChanged.signal,
               AbortSignal.timeout(this.limits.oauthTimeoutMs ?? 300_000)])
             const { signIn } = await import('./oauth.ts')
-            const login = this.logins.get(key) ?? signIn(entry.server.url + (entry.query ?? ''), request.clientId, signal, this.metadata.get(key))
+            const declared = entry.signIn
+            const own = request.clientId
+              ? { client_id: request.clientId, ...request.clientSecret && { client_secret: request.clientSecret } }
+              : entry.login?.own && entry.login.client
+            if (!own && declared?.ownClient) throw new Error('Enter the client ID of an OAuth client you registered with this provider.')
+            const login = this.logins.get(key) ?? { own: Boolean(own), pending: signIn(endpoint(entry), signal, {
+              client: own || (declared?.clientId ? { client_id: declared.clientId } : undefined),
+              scopes: declared?.scopes, resource: declared?.resource,
+              callback: callbackAddress(doc, entry), metadataUrl: this.metadata.get(key),
+            }) }
             this.logins.set(key, login)
             try {
-              authorizationUrl = (await login).url
+              authorizationUrl = (await login.pending).url
               signal.addEventListener('abort', () => { this.logins.delete(key) }, { once: true })
             } catch (error) {
               this.logins.delete(key)
@@ -274,15 +292,14 @@ export class PluginCompatService extends Service {
           }
           const login = this.logins.get(key)
           if (!login) throw new Error('Start sign-in again.')
-          let token: string
-          try { token = await (await login).token }
+          let grant: Grant
+          try { grant = await (await login.pending).grant }
           catch (_error) { throw new Error('Sign-in was cancelled or expired. Try again.') }
           finally { this.logins.delete(key) }
           return (await this.mutate(scope, request.revision, resolver, (doc) => {
             const entry = serverEntries(doc).find(row => row.server.serverName === request.serverName)
             if (!entry || entry.server.transport !== 'streamable-http') throw new Error('Unknown MCP server')
-            const values = Object.fromEntries(Object.entries(entry.values).filter(([key]) => key.toLowerCase() !== 'authorization'))
-            const updated = { ...entry, values: { ...values, Authorization: 'Bearer ' + token }, oauth: 'connected' as const }
+            const updated = signedIn(entry, grant, login.own)
             const linked = linkedServer(doc, request.serverName)
             saveEntry(doc, entry.server.serverName, { ...updated, enabled: linked?.item.enabled ?? entry.enabled })
           })).snapshot
@@ -299,10 +316,21 @@ export class PluginCompatService extends Service {
             if (!scanned.valid || scanned.id !== current.identity || scanned.root !== current.path) {
               throw new Error('The plugin is invalid or its identity changed. Check the manifest before importing it again.')
             }
-            if (current.fingerprint === scanned.fingerprint) return false
             const next = record(scanned)
+            if (unchanged(current, scanned)) {
+              // The files are the reviewed ones, but this version of fi may support more of them.
+              const known = new Set(current.items.map(item => item.id))
+              const added = next.items.filter(item => !known.has(item.id)
+                && (item.kind === 'skill' || item.kind === 'prompt' || item.kind === 'agent'))
+              if (added.length === 0) return false
+              current.items.push(...added.map(item => ({ ...item, enabled: false })))
+              current.documentsFingerprint = next.documentsFingerprint
+              current.diagnostics = next.diagnostics
+              return
+            }
             // Keep the data directory, but no component inherits approval for new bytes.
             current.fingerprint = next.fingerprint
+            current.documentsFingerprint = next.documentsFingerprint
             current.items = next.items.map(item => ({ ...item, enabled: false }))
             current.diagnostics = next.diagnostics
             for (const workspace of Object.values(doc.workspaces)) {
@@ -371,14 +399,16 @@ export class PluginCompatService extends Service {
    */
   async contents(target: PluginContentsTarget): Promise<PluginContents> {
     this.assertOpen()
-    const [{ inspectLocalPlugin }, { describePlugin }] = await Promise.all([import('./manifest.ts'), import('./contents.ts')])
+    const [{ inspectLocalPlugin }, { describePlugin, reviewedFingerprint }] = await Promise.all([import('./manifest.ts'), import('./contents.ts')])
     const describe = (root: string, dialect: ManagedPluginOrigin) =>
-      describePlugin(inspectLocalPlugin(root, { ...this.scanBounds, dialect }), this.scanBounds, this.limits.directory.maxTextChars)
+      describePlugin(inspectLocalPlugin(root, { ...this.scanBounds, dialect }), this.limits.directory.maxTextChars)
     if (target.kind === 'installed') {
       const plugin = (await this.read()).global.find(item => item.id === target.id)
       if (!plugin) throw new Error('Unknown local plugin')
       const contents = describe(plugin.path, plugin.origin)
-      return { ...contents, ...contents.fingerprint !== plugin.fingerprint && { changed: true } }
+      // Commands and agents count only once they have been reviewed.
+      const reviewed = plugin.documentsFingerprint === undefined ? contents.fingerprint.split('.')[0] : contents.fingerprint
+      return { ...contents, ...reviewed !== reviewedFingerprint(plugin) && { changed: true } }
     }
     const root = await this.fetchListed(target.source, target.name, join(this.path, '..', 'plugin-previews'))
     try { return describe(root, target.source) }
@@ -398,10 +428,50 @@ export class PluginCompatService extends Service {
     if (doc.revision !== revision) throw new Error('plugin compatibility update rejected: revision conflict')
     const { Config, watchMcpServers } = await import('@deepseek-ai/dsh-mcp-client')
     const manual = serverEntries(doc).filter(entry => entry.enabled)
-      .map(({ server, values, query }) => ({
-        ...manualConfig(server, values, Config, query), ...linkedServer(doc, server.serverName) && { failOnStartupError: true },
-      }))
+      .map((entry) => {
+        const { server, values, query } = resolveInputs(entry)
+        return { ...manualConfig(server, values, Config, query), ...linkedServer(doc, server.serverName) && { failOnStartupError: true } }
+      })
     yield* watchMcpServers(this.ctx, manual, lifetime)
+  }
+
+  private dataDir(id: string): string { return join(this.path, '..', 'plugin-data', id) }
+
+  /**
+   * Renew sign-ins that would end soon. A failed renewal keeps the old token, and the server then reports the
+   * expired sign-in itself. The revision stays the same because nothing visible to a client changes.
+   */
+  private async renewLogins(doc: Document): Promise<Document> {
+    const due = serverEntries(doc).filter(({ enabled, login }) =>
+      enabled && login?.refreshToken !== undefined && login.expiresAt !== undefined && login.expiresAt - Date.now() < RENEW_BEFORE_MS)
+    if (due.length === 0) return doc
+    await Promise.all(due.map(async (entry) => {
+      const name = entry.server.serverName
+      const renewal = this.renewals.get(name) ?? this.renewLogin(entry).catch((error: unknown) => {
+        this.ctx.logger.warn(`could not renew the sign-in for MCP server ${name}: ${String(error)}`)
+      }).finally(() => { this.renewals.delete(name) })
+      this.renewals.set(name, renewal)
+      await renewal
+    }))
+    return this.read()
+  }
+
+  private async renewLogin(entry: StoredServer): Promise<void> {
+    const { login } = entry
+    if (!login?.refreshToken) return
+    const { renew } = await import('./oauth.ts')
+    const signal = AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(entry.server.toolCallTimeoutMs)])
+    const grant = await renew(endpoint(entry), login.client, login.refreshToken, signal, entry.signIn?.resource)
+    await this.locked(async () => {
+      const latest = await this.read()
+      const current = serverEntries(latest).find(row => row.server.serverName === entry.server.serverName)
+      // Signing in again or disconnecting in the meantime wins.
+      if (!current || current.login?.refreshToken !== login.refreshToken) return
+      saveEntry(latest, entry.server.serverName, {
+        ...signedIn(current, grant, login.own), enabled: linkedServer(latest, entry.server.serverName)?.item.enabled ?? current.enabled,
+      })
+      await this.save(latest)
+    })
   }
 
   private get installations(): string { return join(this.path, '..', 'plugin-installations') }
@@ -444,19 +514,25 @@ export class PluginCompatService extends Service {
 
   private async checkServer(revision: number, serverName: string): Promise<IntegrationSettings> {
     const lifetime = AbortSignal.any([this.lifetime.signal, this.revisionChanged.signal])
-    const doc = await this.read()
+    const doc = await this.renewLogins(await this.read())
     if (doc.revision !== revision) throw new Error('plugin compatibility update rejected: revision conflict')
     const entry = serverEntries(doc).find(row => row.server.serverName === serverName)
     if (!entry) throw new Error('Unknown MCP server')
     const { Config, inspectMcpServer } = await import('@deepseek-ai/dsh-mcp-client')
     const link = linkedServer(doc, serverName)
+    const resolved = resolveInputs(entry)
+    let config = manualConfig(resolved.server, resolved.values, Config, resolved.query)
     if (link) {
       const { inspectLocalPlugin } = await import('./manifest.ts')
-      const inventory = inspectLocalPlugin(link.plugin.path, { ...this.scanBounds, dialect: link.plugin.origin })
-      if (!inventory.valid || inventory.fingerprint !== link.plugin.fingerprint) throw new Error('Review the changed plugin before testing its server.')
+      const pluginDataDir = this.dataDir(link.plugin.id)
+      const inventory = inspectLocalPlugin(link.plugin.path, { ...this.scanBounds, dialect: link.plugin.origin, pluginDataDir })
+      const server = inventory.mcpServers.find(row => row.id === link.item.id)
+      if (!unchanged(link.plugin, inventory) || !server) throw new Error('Review the changed plugin before testing its server.')
+      await mkdir(pluginDataDir, { recursive: true, mode: 0o700 })
+      config = pluginConfig(inventory, server, Config, link.item.mcp)
     }
     const challengeInfo: { oauth?: boolean } = {}
-    const result = await inspectMcpServer(manualConfig(entry.server, entry.values, Config, entry.query), lifetime, (response) => {
+    const result = await inspectMcpServer(config, lifetime, (response) => {
       const challenge = response.headers.get('www-authenticate') ?? ''
       if (!/\bBearer\b/i.test(challenge)) return
       challengeInfo.oauth = true
@@ -543,6 +619,9 @@ export class PluginCompatService extends Service {
         ? undefined
         : current.items.find(value => value.id === target.itemId && value.kind === target.kind)
       if (target.kind !== 'plugin' && found === undefined) throw new Error('plugin compatibility update rejected: unknown item')
+      if (enabled && found?.mcp && missingInputs(found.mcp).length > 0) {
+        throw new Error(`Enter ${missingInputs(found.mcp).join(', ')} in the MCP server settings before turning this server on.`)
+      }
       if (scope.kind === 'workspace') {
         const override = local.overrides[target.pluginId] ?? { items: {} }
         if (target.kind === 'plugin') {
@@ -588,33 +667,43 @@ export class PluginCompatService extends Service {
     op: (doc: Document, plane: StoredPlugin[], all: StoredPlugin[], local: StoredWorkspace) => void | false,
   ): Promise<ManagedPluginMutation> {
     let result!: ManagedPluginMutation
-    // A failed prior mutation must not poison the queue; its own promise still rejects to its caller.
+    await this.locked(async () => {
+      const doc = await this.read()
+      if (doc.revision !== revision) throw new Error('plugin compatibility update rejected: revision conflict')
+      const local = await this.local(doc, scope, resolver)
+      const plane = scope.kind === 'global' ? doc.global : local.plugins
+      const changed = op(doc, plane, [...doc.global, ...local.plugins], local) !== false
+      if (changed) {
+        doc.revision++
+        const { parseDocument } = await import('./document.ts')
+        parseDocument(doc)
+      }
+      result = { snapshot: this.snapshotFor(doc, scope, local) }
+      if (!changed) return
+      await this.save(doc)
+      this.metadata.clear()
+      this.revisionChanged.abort()
+      this.revisionChanged = new AbortController()
+    })
+    return result
+  }
+
+  /** Run one read-and-write step after every earlier one, alone across processes. */
+  private async locked(step: () => Promise<void>): Promise<void> {
+    // A failed prior step must not poison the queue; its own promise still rejects to its caller.
     const run = this.tail.catch(() => {}).then(async () => {
       this.assertOpen()
       await mkdir(join(this.path, '..'), { recursive: true, mode: 0o700 })
-      await withFileLock(this.path, async () => {
-        const doc = await this.read()
-        if (doc.revision !== revision) throw new Error('plugin compatibility update rejected: revision conflict')
-        const local = await this.local(doc, scope, resolver)
-        const plane = scope.kind === 'global' ? doc.global : local.plugins
-        const changed = op(doc, plane, [...doc.global, ...local.plugins], local) !== false
-        if (changed) {
-          doc.revision++
-          const { parseDocument } = await import('./document.ts')
-          parseDocument(doc)
-        }
-        result = { snapshot: this.snapshotFor(doc, scope, local) }
-        if (!changed) return
-        await writeFileAtomic(this.path, JSON.stringify(doc, undefined, 2) + '\n', { mode: 0o600, dirMode: 0o700 })
-        this.metadata.clear()
-        this.revisionChanged.abort()
-        this.revisionChanged = new AbortController()
-      })
+      await withFileLock(this.path, step)
     })
     this.tail = run
     await run
-    return result
   }
+
+  private async save(doc: Document): Promise<void> {
+    await writeFileAtomic(this.path, JSON.stringify(doc, undefined, 2) + '\n', { mode: 0o600, dirMode: 0o700 })
+  }
+
   private async local(doc: Document, scope: ManagedPluginScope, resolver: WorkspacePathResolver): Promise<StoredWorkspace> {
     if (scope.kind === 'global') return { plugins: [], overrides: {} }
     const path = await resolver(scope.workspaceId)
@@ -635,10 +724,17 @@ export class PluginCompatService extends Service {
   ): ManagedPluginSnapshot {
     const globals = doc.global.map(value => view(value, local.overrides[value.id], scope.kind === 'global'))
     const locals = scope.kind === 'global' ? [] : local.plugins.map(value => view(value, local.overrides[value.id], true))
-    const servers = scope.kind === 'global' ? serverEntries(doc).map(({ server, enabled, values, oauth }) => {
+    const servers = scope.kind === 'global' ? serverEntries(doc).map((entry) => {
+      const { server, enabled, values, oauth, variables, inputs, login, signIn } = entry
       const linked = linkedServer(doc, server.serverName)
+      const callback = callbackAddress(doc, entry)
       return {
         server, enabled, keys: Object.keys(values), ...oauth && { oauth },
+        ...variables?.length && { variables: variables.map(item => ({ ...item, set: Boolean(inputs?.[item.name]) })) },
+        ...oauth && signIn && { signIn: {
+          needsClient: signIn.ownClient === true && !login?.own,
+          ...callback && { callback }, ...signIn.scopes && { scopes: signIn.scopes },
+        } },
         ...linked && { plugin: {
           id: linked.plugin.id as ManagedPluginId, name: linked.plugin.name, enabled: linked.plugin.enabled, item: linked.item.name,
         } },
@@ -661,6 +757,19 @@ export class PluginCompatService extends Service {
     }
     const { parseDocument } = await import('./document.ts')
     const doc = parseDocument(raw)
+    for (const { items } of doc.global) {
+      for (const item of items) {
+        if (!item.mcp?.fromManifest || item.mcp.variables) continue
+        // Servers saved before fi asked for these values would send the placeholder itself.
+        const { server, values, query = '' } = item.mcp
+        const variables = references([
+          ...server.transport === 'stdio' ? [server.command, ...server.args, server.cwd] : [server.url, query], ...Object.values(values),
+        ])
+        if (variables.length === 0) continue
+        item.mcp.variables = variables
+        item.enabled = false
+      }
+    }
     for (const plugin of doc.global) {
       if (!plugin.items.some(item => (item.kind === 'mcp' && !item.mcp) || (item.kind === 'hook' && !item.hook))) continue
       const { inspectLocalPlugin } = await import('./manifest.ts')
@@ -682,6 +791,34 @@ export class PluginCompatService extends Service {
 }
 
 type StoredServer = NonNullable<Document['servers']>[number]
+
+/** Whether every file the plugin can activate is still the reviewed one. */
+function unchanged(plugin: StoredPlugin, inventory: PluginInventory): boolean {
+  return inventory.valid && inventory.fingerprint === plugin.fingerprint
+    && (plugin.documentsFingerprint === undefined || plugin.documentsFingerprint === inventory.documentsFingerprint)
+}
+
+/** Redirect address to register. Claude Code and Codex use different names for the same loopback interface. */
+function callbackAddress(doc: Document, { server, signIn }: StoredServer): string | undefined {
+  if (signIn?.callbackPort === undefined) return undefined
+  const host = linkedServer(doc, server.serverName)?.plugin.origin === 'claude' ? 'localhost' : '127.0.0.1'
+  return `http://${host}:${signIn.callbackPort}/callback`
+}
+
+/** Endpoint with the entered values filled in. */
+function endpoint(entry: StoredServer): string {
+  const { server, query } = resolveInputs(entry)
+  if (server.transport !== 'streamable-http') throw new Error('Only a remote MCP server has a sign-in.')
+  return server.url + (query ?? '')
+}
+
+function signedIn(entry: StoredServer, { accessToken, client, refreshToken, expiresAt }: Grant, own: boolean | undefined): StoredServer {
+  const values = Object.fromEntries(Object.entries(entry.values).filter(([key]) => key.toLowerCase() !== 'authorization'))
+  return {
+    ...entry, values: { ...values, Authorization: 'Bearer ' + accessToken }, oauth: 'connected',
+    login: { client, ...own && { own: true as const }, ...refreshToken && { refreshToken }, ...expiresAt && { expiresAt } },
+  }
+}
 
 function linkedServer(doc: Document, name: string) {
   for (const plugin of doc.global) {
@@ -738,11 +875,15 @@ function record(value: PluginInventory): StoredPlugin {
     origin: value.dialect,
     path: value.root,
     fingerprint: value.fingerprint,
+    ...value.documentsFingerprint !== undefined && { documentsFingerprint: value.documentsFingerprint },
     enabled: true,
     items: [
       ...value.skills
         .filter(skill => supported.has(skill.id))
         .map(skill => ({ id: skill.id, kind: 'skill' as const, name: skill.name as string, enabled: true, diagnostics: [] })),
+      ...value.documents
+        .filter(item => supported.has(item.id))
+        .map(({ id, kind, name }) => ({ id, kind, name, enabled: true, diagnostics: [] })),
       ...value.mcpServers
         .filter(server => supported.has(server.id))
         .map(server => ({ id: server.id, kind: 'mcp' as const, mcp: pluginServer(value, server), name: server.name, enabled: false, diagnostics: [] })),

@@ -4,7 +4,7 @@ import { Button, IconChevronRightOutlineRegular, Input, Switch } from '@deepseek
 import type {
   IntegrationRequest, IntegrationSettings, ManagedPlugin, ManagedPluginId, PluginContentItem, PluginContents, PluginContentsTarget,
 } from '@deepseek-ai/dsh-plugin-compat/types'
-import { ContentList, useContents } from './Contents.tsx'
+import { ContentList, IgnoredSettings, useContents } from './Contents.tsx'
 import type { Translate } from './presentation.ts'
 import css from './IntegrationPage.module.css'
 
@@ -99,19 +99,22 @@ function InstalledPlugin({ t, plugin, servers, revision, busy, run, contents, se
       <ContentList t={t} items={listed}
         row={(item) => {
           const entry = item.kind === 'mcp' ? servers.find(server => server.plugin?.item === item.name) : undefined
-          return entry && serverRow(entry)
+          return entry && <>{serverRow(entry)}{item.ignored && <IgnoredSettings t={t} names={item.ignored} />}</>
         }}
         control={(item) => {
           if (!item.supported) return null
           const entry = selected(item)
-          if (!entry) return <span className={css.hint}>{t('componentRemoved')}</span>
+          // Only servers and hooks can be removed. Other missing components became usable with a newer fi.
+          if (!entry) return <span className={css.hint}>{t(item.kind === 'mcp' || item.kind === 'hook' ? 'componentRemoved' : 'componentNew')}</span>
           return <Switch label={t('enableServer', { name: entry.name })} checked={entry.enabled}
             disabled={busy || !plugin.enabled || (entry.kind === 'hook' && !entry.hook && !entry.enabled)}
             onChange={(enabled) => {
               void run({ action: 'enable', revision, enabled, target: { kind: entry.kind, pluginId: id, itemId: entry.id } })
             }} />
         }} />
-      {plugin.diagnostics.map(({ message }, index) => <div className={css.hint} key={index}>{message}</div>)}
+      {/* The row of an unsupported component already gives its reason. */}
+      {plugin.diagnostics.filter(({ code }) => code !== 'unsupported-component')
+        .map(({ message }, index) => <div className={css.hint} key={index}>{message}</div>)}
     </div>}
   </section>
 }

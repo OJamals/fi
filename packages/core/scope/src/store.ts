@@ -14,6 +14,20 @@ export interface ScopeLayer {
   isEmpty(): boolean
 }
 
+/** One registration in any layer, including one that a {@link WithholdRule} hides. */
+export interface OwnedContribution {
+  readonly name: string
+  readonly description: string
+  /** Plugin context the registration belongs to. The Loader maps its fiber to a profile entry. */
+  readonly owner: Context
+}
+
+/**
+ * Decides whether a registration stays hidden from every session that would see it.
+ * Registries call it on each uncached read, so it must be synchronous and must not register anything.
+ */
+export type WithholdRule = (name: string, owner: Context) => boolean
+
 /** Internal common read contract for the two entry-table implementations. */
 interface EntryValues<V> {
   values(): IterableIterator<V>
@@ -161,12 +175,22 @@ export class ScopedLayers<L extends ScopeLayer> {
   readonly global: L
 
   private readonly scoped = new Map<ScopeKey, L>()
+  private readonly rules = new AnonymousEntries<WithholdRule>()
 
   constructor(
     private readonly createLayer: (scope: ScopeKey | undefined) => L,
     private readonly onChange: () => void,
   ) {
     this.global = createLayer(undefined)
+  }
+
+  /**
+   * Iterate every live layer.
+   * @returns the global layer, then each scoped layer in creation order.
+   */
+  * all(): IterableIterator<L> {
+    yield this.global
+    yield* this.scoped.values()
   }
 
   /**
@@ -214,6 +238,38 @@ export class ScopedLayers<L extends ScopeLayer> {
       for (const [name, value] of pick(layer).entries()) merged.set(name, value)
     }
     return merged
+  }
+
+  /**
+   * Hide the registrations a rule selects, in every layer, until the returned disposer runs.
+   * A registry applies the rules through {@link withholds} wherever it builds a view.
+   * @param ctx - context that owns the rule.
+   * @param rule - selects registrations by name and owner.
+   * @param label - Cordis effect label.
+   * @returns the exact disposer returned by `ctx.effect()`.
+   */
+  withhold(ctx: Context, rule: WithholdRule, label: string): () => void {
+    const dispose = ctx.effect(function* (this: ScopedLayers<L>) {
+      const undo = this.rules.append(rule)
+      yield () => {
+        undo()
+        this.onChange()
+      }
+      this.onChange()
+    }.bind(this), label)
+    // oxlint-disable-next-line typescript/no-misused-promises -- exact synchronous disposer preserves Cordis effect identity
+    return dispose
+  }
+
+  /**
+   * Whether an active rule hides one registration.
+   * @param name - registered name.
+   * @param owner - plugin context it belongs to.
+   * @returns true when at least one rule selects the registration.
+   */
+  withholds(name: string, owner: Context): boolean {
+    for (const rule of this.rules.values()) if (rule(name, owner)) return true
+    return false
   }
 
   /**

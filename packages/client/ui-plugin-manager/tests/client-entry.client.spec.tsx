@@ -10,8 +10,10 @@ import { resolveSlotLabel } from '@deepseek-ai/dsh-client-ui-slots'
 import { TestRemote, usePinnedBrowserLanguages } from '@deepseek-ai/dsh-client-test-runtime'
 import * as settings from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { McpConnectionView } from '@deepseek-ai/dsh-plugin-compat/types'
+import type { PluginEntryId } from '@deepseek-ai/dsh-plugin-manager/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { activityFace } from '../src/client/ComputerActivity.tsx'
+import type { ComponentsFace } from '../src/client/Components.tsx'
 import type { ComputerUseProps } from '../src/client/ComputerUseCard.tsx'
 import type { DirectoryProps, IntegrationProps } from '../src/client/IntegrationCard.tsx'
 import { apply, inject } from '../src/client/index.ts'
@@ -45,6 +47,8 @@ async function bench() {
     watchComputerUse: vi.fn(),
   }
   const profileMcp = vi.fn(async (): Promise<Result<object>> => ok({ servers: [] }))
+  const listComponents = vi.fn(async (): Promise<Result<object[]>> => ok([]))
+  const setComponentEnabled = vi.fn(async (): Promise<Result<undefined>> => ok(undefined))
   const frames: PromiseWithResolvers<readonly McpConnectionView[]>[] = []
   const accept = vi.fn()
   const dispose = vi.fn()
@@ -61,7 +65,10 @@ async function bench() {
     settings: { describe: vi.fn(async () => ok({ writable: true, hasDocument: true, namespaces: [] })) },
     pluginInventory: { list: vi.fn(async () => ok({ entries: [], managementAvailable: true })) },
     pluginRegistryProbe: probe,
-    pluginManager: { profileMcp, registries: vi.fn(async () => ok({ registry: null, fallbackRegistries: [], resolved: null })) },
+    pluginManager: {
+      profileMcp, listComponents, setComponentEnabled,
+      registries: vi.fn(async () => ok({ registry: null, fallbackRegistries: [], resolved: null })),
+    },
     $stream,
   })
   const panelInfo = createSnapshotStore<PanelInfo>({ activePanelId: null })
@@ -79,12 +86,12 @@ async function bench() {
     },
   } as never, () => null)
   await ctx.plugin({ inject: [...inject], apply }).await()
-  const face = (name: 'plugins.item' | 'settings.section' | 'conversation.input.dock', id: string, arg?: SessionId): object => {
+  const face = (name: 'plugins.item' | 'plugins.detail.section' | 'settings.section' | 'conversation.input.dock', id: string, arg?: SessionId): object => {
     const entry = slots.entries(name).find(item => item.options.id === id)
     if (!entry?.inject) throw new Error(`Missing ${name} ${id}`)
     return (entry.inject as (sessionId?: SessionId) => object)(arg)
   }
-  return { ctx, slots, selectPanel, probe, profileMcp, $stream, frames, accept, dispose, face }
+  return { ctx, slots, selectPanel, probe, listComponents, setComponentEnabled, profileMcp, $stream, frames, accept, dispose, face }
 }
 
 describe('contributed cards and sections', () => {
@@ -140,6 +147,21 @@ describe('contributed cards and sections', () => {
     expect(hooks.pluginManager.getSnapshot()).toMatchObject({ install: { open: true, spec: 'dsh-notes' } })
     directory.openPackage('dsh-notes')
     expect(b.selectPanel).toHaveBeenCalledOnce()
+  })
+
+  it('lists and switches the components of an open plugin page and surfaces a Host refusal', async () => {
+    const b = await bench()
+    const { list, setEnabled } = b.face('plugins.detail.section', 'components') as ComponentsFace
+    const entry = 'include:notes' as PluginEntryId
+    const component = { entry, kind: 'tool', name: 'search' } as const
+    expect(await list([entry])).toEqual([])
+    expect(b.listComponents).toHaveBeenLastCalledWith([entry])
+    await setEnabled(component, false)
+    expect(b.setComponentEnabled).toHaveBeenLastCalledWith(component, false)
+    b.listComponents.mockResolvedValueOnce(refused)
+    await expect(list([entry])).rejects.toThrow('host refused')
+    b.setComponentEnabled.mockResolvedValueOnce(refused)
+    await expect(setEnabled(component, true)).rejects.toThrow('host refused')
   })
 
   it('sends Computer Use actions in the current language and surfaces a Host refusal', async () => {

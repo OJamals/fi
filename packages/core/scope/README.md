@@ -41,7 +41,7 @@ await scope.dispose()   // unwinds every registration made through scope.ctx
 
 ### Build a scoped registry layer
 
-Registry authors use `ScopedLayers`, `NamedEntries`, and `AnonymousEntries` to hold one eager global layer plus lazily created exact-scope layers: reads never create layers, `merge()` materializes insertion-ordered named shadows along the scope chain, and `effect()` derives visibility and ownership from the same context. A scoped layer is reclaimed only when its whole aggregate is empty.
+Registry authors use `ScopedLayers`, `NamedEntries`, and `AnonymousEntries` to hold one eager global layer plus lazily created exact-scope layers: reads never create layers, `merge()` materializes insertion-ordered named shadows along the scope chain, and `effect()` derives visibility and ownership from the same context. A scoped layer is reclaimed only when its whole aggregate is empty. `withhold()` adds a rule that hides contributions in every layer by name and owning context until the rule's own context is disposed; each registry asks `withholds()` when it builds a view.
 
 -----
 

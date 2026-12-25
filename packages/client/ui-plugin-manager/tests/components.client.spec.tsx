@@ -1134,7 +1134,10 @@ describe('PluginManagerPage', () => {
       // A contribution sees the bundle's facts, not the page's own state.
       expect(subjects.at(-1)).toEqual({
         kind: 'bundle',
-        pkg: { name: 'dsh-better-sidebar', version: '0.16.0', installed: true, enabled: true, rows: [{ rowId: 'sidebar', moduleName: 'dsh-better-sidebar', enabled: true }] },
+        pkg: {
+          name: 'dsh-better-sidebar', version: '0.16.0', installed: true, enabled: true,
+          rows: [{ rowId: 'sidebar', moduleName: 'dsh-better-sidebar', enabled: true, entryId: 'include:sidebar' }],
+        },
       })
 
       fireEvent.click(screen.getByRole('button', { name: en.configureRow.replace('{name}', 'dsh-better-sidebar') }))

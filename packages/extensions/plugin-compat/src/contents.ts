@@ -1,63 +1,51 @@
 /** Read-only description of everything a plugin declares. */
-import { basename, relative, sep } from 'node:path'
-import { parse as parseYaml } from 'yaml'
-import { readPluginDocuments, splitFrontMatter, type PluginInventory, type ScanPluginOptions } from './manifest.ts'
+import { basename } from 'node:path'
+import { splitFrontMatter, type PluginInventory } from './manifest.ts'
 import { hookPreview, pluginServer } from './runtime.ts'
 import type { PluginContentItem, PluginContents } from './types.ts'
-
-const DISPLAY_ONLY = { commands: 'prompt', agents: 'agent' } as const
 
 /**
  * Describe a scanned plugin without running it. Values of environment variables and headers are left out.
  * @param inventory - scan of the plugin directory.
- * @param bounds - limits for the extra documents that activation does not read.
  * @param maxText - total Markdown characters in the result, divided equally between documents.
  * @returns the plugin's details and components.
  */
-export function describePlugin(
-  inventory: PluginInventory, bounds: Omit<ScanPluginOptions, 'root' | 'dialect'>, maxText: number,
-): PluginContents {
+export function describePlugin(inventory: PluginInventory, maxText: number): PluginContents {
   const manifest = inventory.manifest ?? {}
   const shown = record(manifest.interface)
-  const supported = new Set(inventory.capabilities.flatMap(item => item.status === 'supported' ? [item.id] : []))
-  const documents = inventory.dialect === 'codex' ? [] : Object.entries(DISPLAY_ONLY).flatMap(([key, kind]) => {
-    const declared = manifest[key]
-    const paths = [declared === undefined ? './' + key : declared].flat().filter(path => typeof path === 'string')
-    return readPluginDocuments({ ...bounds, root: inventory.root, dialect: inventory.dialect }, paths).map((file) => {
-      const { header, body } = splitFrontMatter(file.text)
-      const path = relative(inventory.root, file.path).split(sep).join('/')
-      const name = path.replace(/\.md$/, '').replace(new RegExp(`^${key}/`), '').replaceAll('/', ':')
-      return { id: `${kind}:${path}`, kind, name, description: string(frontMatter(header).description), body }
-    })
-  })
+  const status = new Map(inventory.capabilities.map(({ id, status, reason, ignored }) =>
+    [id, { supported: status === 'supported', ...reason !== undefined && { reason }, ...ignored && { ignored } }]))
+  const about = (id: string) => status.get(id) ?? { supported: false }
+  const documents = inventory.documents.map(({ id, kind, name, description, body }) => ({ id, kind, name, description, body }))
   const skills = inventory.skills.map(skill => ({
-    id: skill.id, kind: 'skill' as const, name: skill.name ?? basename(skill.id), description: skill.description,
+    id: skill.id, kind: 'skill' as const, name: skill.name ?? skill.id.replace(/^skill:/, ''), description: skill.description,
     body: splitFrontMatter(skill.source.text).body,
   }))
   const limit = Math.floor(maxText / Math.max(1, skills.length + documents.length))
   const items: PluginContentItem[] = [
     ...[...skills, ...documents].map(({ body, description, ...item }) => ({
-      ...item, supported: supported.has(item.id), text: body.slice(0, limit),
+      ...item, ...about(item.id), text: body.slice(0, limit),
       ...description && { description }, ...body.length > limit && { truncated: true },
     })),
     ...inventory.mcpServers.map((server) => {
-      const { server: target, values } = pluginServer(inventory, server)
+      const { server: target, values, variables } = pluginServer(inventory, server)
       return {
-        id: server.id, kind: 'mcp' as const, name: server.name, supported: supported.has(server.id),
+        id: server.id, kind: 'mcp' as const, name: server.name, ...about(server.id),
         server: {
-          transport: target.transport, keys: Object.keys(values),
+          transport: target.transport, keys: Object.keys(values), ...variables && { variables: variables.map(item => item.name) },
           // The scanner expands the plugin root. Show it relative so a private directory name stays out of the page.
           target: target.transport === 'stdio' ? [target.command, ...target.args].join(' ').replaceAll(inventory.root, '.') : target.url,
         },
       }
     }),
     ...inventory.hooks.map(hook => ({
-      id: hook.id, kind: 'hook' as const, name: hook.event, supported: supported.has(hook.id), hook: hookPreview(hook),
+      id: hook.id, kind: 'hook' as const, name: hook.event, ...about(hook.id), hook: hookPreview(hook),
     })),
     ...inventory.capabilities.flatMap((item) => {
-      const name = item.id.replace(/^component:/, '')
-      return item.kind === 'component' && !(inventory.dialect === 'claude' && name in DISPLAY_ONLY)
-        ? [{ id: item.id, kind: 'other' as const, name, supported: false }] : []
+      // A server the scanner refused has no declaration to show, only a reason.
+      if (item.kind !== 'component' && (item.kind !== 'mcp' || item.status === 'supported')) return []
+      const kind = item.kind === 'mcp' ? 'mcp' as const : 'other' as const
+      return [{ id: item.id, kind, name: item.id.replace(/^[a-z]+:/, ''), ...about(item.id) }]
     }),
   ]
   const fields = {
@@ -74,8 +62,19 @@ export function describePlugin(
     starters: [shown.defaultPrompt].flat().flatMap(value => string(value) ?? []),
     items,
     problems: [...new Set(inventory.diagnostics.flatMap(item => item.severity === 'error' ? [item.message] : []))],
-    fingerprint: inventory.fingerprint,
+    fingerprint: reviewedFingerprint(inventory),
   }
+}
+
+/**
+ * Identify every file that installing the plugin can activate.
+ * @param inventory - scan of the plugin directory.
+ * @returns one value that changes with any of them.
+ */
+export function reviewedFingerprint(
+  inventory: { readonly fingerprint: string; readonly documentsFingerprint?: string | undefined },
+): string {
+  return [inventory.fingerprint, inventory.documentsFingerprint].filter(Boolean).join('.')
 }
 
 /**
@@ -85,11 +84,6 @@ export function describePlugin(
  */
 export function httpsLink(value: string | undefined): string | undefined {
   return value !== undefined && URL.canParse(value) && new URL(value).protocol === 'https:' ? value : undefined
-}
-
-function frontMatter(header: string): Readonly<Record<string, unknown>> {
-  // A document with an unreadable header still has a useful body.
-  try { return record(parseYaml(header)) } catch (_error) { return {} }
 }
 
 function record(value: unknown): Readonly<Record<string, unknown>> {

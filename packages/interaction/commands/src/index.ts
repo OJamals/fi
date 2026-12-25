@@ -10,7 +10,7 @@ import { AttachmentError, admitEncodedImages } from '@deepseek-ai/dsh-attachment
 import type { EncodedImageAttachment, FileAttachmentRef, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment/types'
 import type { FileBlock, ImageBlock } from '@deepseek-ai/dsh-llm'
 import { NamedEntries, ScopedLayers } from '@deepseek-ai/dsh-scope'
-import type { ScopeKey, ScopeLayer } from '@deepseek-ai/dsh-scope'
+import type { OwnedContribution, ScopeKey, ScopeLayer, WithholdRule } from '@deepseek-ai/dsh-scope'
 import { SessionSeq } from '@deepseek-ai/dsh-session'
 import type { Session, SessionEvent, SessionEventMap } from '@deepseek-ai/dsh-session'
 import { TypertRemoteService, Remote } from '@deepseek-ai/dsh-typert-protocol'
@@ -90,9 +90,14 @@ interface RegisteredCommand {
   readonly descriptor: CommandDescriptor
 }
 
+/** A registration together with the context that made it. */
+interface OwnedCommand extends RegisteredCommand {
+  readonly owner: Context
+}
+
 /** All command registrations owned by one global or scoped layer. */
 class CommandLayer implements ScopeLayer {
-  readonly commands: NamedEntries<RegisteredCommand>
+  readonly commands: NamedEntries<OwnedCommand>
 
   /**
    * Create one command layer with diagnostics specific to its ownership scope.
@@ -283,12 +288,32 @@ export class CommandRuntime extends TypertRemoteService {
    * @returns the exact effect disposer that unregisters this definition.
    */
   register(definition: CommandDefinition): () => void {
-    const registered = normalizeDefinition(definition)
+    const owner = this.ctx
+    const registered = { ...normalizeDefinition(definition), owner }
     return this.layers.effect(
-      this.ctx,
+      owner,
       layer => layer.commands.insert(registered.definition.name, registered),
       { label: 'commands.register()' },
     )
+  }
+
+  /**
+   * List every registered command, including withheld ones. A command registered for several agents appears once for each.
+   * @returns names, descriptions and registering contexts, global commands first, then by agent.
+   */
+  contributions(): OwnedContribution[] {
+    return [...this.layers.all()].flatMap(layer => [...layer.commands.values()]
+      .map(({ definition: { name, description }, owner }) => ({ name, description, owner })))
+  }
+
+  /**
+   * Hide selected commands from discovery and execution for every agent until the calling context is disposed.
+   * An inherited command of the same name becomes visible instead.
+   * @param rule - selects commands by name and registering context.
+   * @returns the exact disposer that shows them again.
+   */
+  withhold(rule: WithholdRule): () => void {
+    return this.layers.withhold(this.ctx, rule, 'commands.withhold()')
   }
 
   /**
@@ -466,9 +491,15 @@ export class CommandRuntime extends TypertRemoteService {
     return appendLogOnly(type, data)
   }
 
-  /** Resolve global definitions followed by exact scoped shadows. */
+  /** Resolve global definitions followed by exact scoped shadows, without the withheld ones. */
   private view(agent: Agent): Map<string, RegisteredCommand> {
-    return this.layers.merge(agent, layer => layer.commands)
+    const commands = new Map<string, RegisteredCommand>()
+    for (const layer of [this.layers.global, ...this.layers.chainLayers(agent)]) {
+      for (const [name, command] of layer.commands.entries()) {
+        if (!this.layers.withholds(name, command.owner)) commands.set(name, command)
+      }
+    }
+    return commands
   }
 
   /** Notify every registry observer without making UI refresh load-bearing. */

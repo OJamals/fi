@@ -14,7 +14,7 @@ import { Context, Service } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-llm'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { NamedEntries, ScopedLayers, scopeChainOf, scopeOf } from '@deepseek-ai/dsh-scope'
-import type { ScopeKey, ScopeLayer } from '@deepseek-ai/dsh-scope'
+import type { OwnedContribution, ScopeKey, ScopeLayer, WithholdRule } from '@deepseek-ai/dsh-scope'
 import z from '@deepseek-ai/schemastery'
 import type Schema from '@deepseek-ai/schemastery'
 
@@ -304,6 +304,8 @@ interface IndexedCandidate {
   localOrder: number
   /** Owning layer, so a stale-definition invalidation can verify the exact registration is still live. */
   layer: SkillLayer
+  /** Context that registered the runtime skill or its provider. */
+  owner: Context
 }
 
 /** One provider registration retained by its layer. */
@@ -311,6 +313,7 @@ interface RegisteredProvider {
   provider: SkillProvider
   /** Service-wide monotonic registration order, the within-layer rank tiebreak. */
   order: number
+  owner: Context
 }
 
 interface LayerCollectResult {
@@ -328,7 +331,7 @@ class SkillLayer implements ScopeLayer {
   /** Providers registered through contexts carrying this scope, insertion-ordered. */
   readonly providers: NamedEntries<RegisteredProvider>
   /** Runtime skills registered through contexts carrying this scope. */
-  readonly runtime = new Map<string, SkillDefinition>()
+  readonly runtime = new Map<string, { readonly definition: SkillDefinition; readonly owner: Context }>()
 
   constructor(scope: ScopeKey | undefined) {
     this.providers = new NamedEntries(name => new Error(scope === undefined
@@ -408,10 +411,11 @@ export class SkillRegistry extends Service {
       }
       const order = this.nextProviderOrder
       this.nextProviderOrder += 1
+      const owner = this.ctx
       return this.layers.effect(
-        this.ctx,
+        owner,
         (layer) => {
-          const undo = layer.providers.insert(name, { provider, order })
+          const undo = layer.providers.insert(name, { provider, order, owner })
           registration = { layer, name }
           return () => {
             registration = undefined
@@ -449,14 +453,35 @@ export class SkillRegistry extends Service {
       invocation: skill.invocation ?? { modelInvocable: true, userInvocable: true },
       provider: skill.provider ?? RUNTIME_PROVIDER,
     }
+    const owner = this.ctx
     return this.layers.effect(
-      this.ctx,
+      owner,
       (layer) => {
-        layer.runtime.set(definition.name, definition)
+        layer.runtime.set(definition.name, { definition, owner })
         return () => { layer.runtime.delete(definition.name) }
       },
       { label: 'skills.register()' },
     )
+  }
+
+  /**
+   * List the skills that registrations and providers offer, including withheld and shadowed ones.
+   * @param options - lookup options passed to each provider.
+   * @returns names, descriptions and registering contexts by provider, global ones first, then by agent.
+   */
+  async contributions(options: SkillLookupOptions = {}): Promise<OwnedContribution[]> {
+    const layers = await Promise.all([...this.layers.all()].map(layer => this.listLayerCandidates(layer, options)))
+    return layers.flatMap(({ entries }) => entries).map(({ candidate: { name, description }, owner }) => ({ name, description, owner }))
+  }
+
+  /**
+   * Hide selected skills from every catalog and load until the calling context is disposed.
+   * A lower-ranked skill of the same name from another owner becomes visible instead.
+   * @param rule - selects skills by name and the context that registered the skill or its provider.
+   * @returns the exact disposer that shows them again.
+   */
+  withhold(rule: WithholdRule): () => void {
+    return this.layers.withhold(this.ctx, rule, 'skills.withhold()')
   }
 
   /**
@@ -571,6 +596,7 @@ export class SkillRegistry extends Service {
     const result: IndexedCandidate[] = []
     for (const entry of collected.entries) {
       const skill = entry.candidate
+      if (this.layers.withholds(skill.name, entry.owner)) continue
       if (seen.has(skill.name)) {
         this.ctx.logger.warn(`skill "${skill.name}" from ${skill.source} ignored because a higher-priority skill already exists`)
         continue
@@ -586,9 +612,11 @@ export class SkillRegistry extends Service {
     const candidates: IndexedCandidate[] = []
     let cacheable = true
     let runtimeOrder = 0
-    for (const skill of [...layer.runtime.values()].sort((a, b) => compareCodePoints(a.name, b.name))) {
+    const runtime = [...layer.runtime.values()].sort((a, b) => compareCodePoints(a.definition.name, b.definition.name))
+    for (const { definition, owner } of runtime) {
       candidates.push({
-        candidate: runtimeCandidate(skill),
+        candidate: runtimeCandidate(definition),
+        owner,
         provider: RUNTIME_SKILL_PROVIDER,
         providerOrder: -1,
         localOrder: runtimeOrder,
@@ -596,7 +624,7 @@ export class SkillRegistry extends Service {
       })
       runtimeOrder += 1
     }
-    for (const { provider, order } of [...layer.providers.values()]) {
+    for (const { provider, order, owner } of [...layer.providers.values()]) {
       let localOrder = 0
       let output: unknown
       try {
@@ -611,7 +639,7 @@ export class SkillRegistry extends Service {
       if (!observation.complete) cacheable = false
       for (const candidate of observation.candidates) {
         validateCandidate(candidate, provider.name)
-        candidates.push({ candidate, provider, providerOrder: order, localOrder, layer })
+        candidates.push({ candidate, provider, providerOrder: order, localOrder, layer, owner })
         localOrder += 1
       }
     }

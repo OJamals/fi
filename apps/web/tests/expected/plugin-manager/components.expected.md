@@ -1,0 +1,15 @@
+- heading "提供的组件" [level=4]
+- text: 已启用 2/2
+- paragraph: 关闭不需要的组件。更改立即适用于所有会话，包括正在运行的会话。
+- group "工具":
+  - paragraph: 工具
+  - list:
+    - listitem:
+      - text: fixture_search Search the fixture records.
+      - switch "启用 fixture_search" [checked]
+- group "命令":
+  - paragraph: 命令
+  - list:
+    - listitem:
+      - text: fixture-index Rebuild the fixture index.
+      - switch "启用 fixture-index" [checked]

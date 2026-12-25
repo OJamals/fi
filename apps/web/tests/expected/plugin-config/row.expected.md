@@ -11,6 +11,8 @@
   - text: 问候语
   - textbox "问候语": 你好
   - button "保存"
+- heading "提供的组件" [level=4]
+- paragraph: 此处暂无内容。部分插件只在会话运行时提供工具。
 - region "夹具区块":
   - heading "夹具区块" [level=4]
   - paragraph: 来自夹具的区块内容

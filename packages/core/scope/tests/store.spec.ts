@@ -286,4 +286,30 @@ describe('ScopedLayers', () => {
     expect(layers.peek(key)).toBeUndefined()
     await scope.dispose()
   })
+
+  it('applies withhold rules until their owner is disposed and rolls back when the change notification fails', async () => {
+    const ctx = new Context()
+    const onChange = vi.fn()
+    const layers = new ScopedLayers(selected => new TestLayer(selected), onChange)
+    const other = new Context()
+    const owner = ctx.plugin((child: Context) => {
+      layers.withhold(child, (name, source) => name === 'hidden' && source === ctx, 'store.withhold')
+    })
+    await owner
+    expect(onChange).toHaveBeenCalledOnce()
+    expect([layers.withholds('hidden', ctx), layers.withholds('hidden', other), layers.withholds('shown', ctx)]).toEqual([true, false, false])
+    await owner.dispose()
+    expect(onChange).toHaveBeenCalledTimes(2)
+    expect(layers.withholds('hidden', ctx)).toBe(false)
+
+    const scope = await mintScope(ctx, {})
+    const undo = layers.effect(scope.ctx, layer => layer.named.insert('own', 1), { label: 'store.own' })
+    expect([...layers.all()].map(layer => [...layer.named.keys()])).toEqual([[], ['own']])
+    undo()
+    expect([...layers.all()]).toEqual([layers.global])
+
+    onChange.mockImplementationOnce(() => { throw new Error('change failed') })
+    expect(() => layers.withhold(ctx, () => true, 'store.withhold')).toThrow('change failed')
+    expect(layers.withholds('any', ctx)).toBe(false)
+  })
 })

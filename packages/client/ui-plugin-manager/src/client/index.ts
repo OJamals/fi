@@ -21,6 +21,7 @@ import type {} from '@deepseek-ai/dsh-api-remotes/client'
 // through the owning package's client-safe types subpath).
 import type {} from '@deepseek-ai/dsh-plugin-manager/types'
 import { activityFace, ComputerActivity } from './ComputerActivity.tsx'
+import { Components, type ComponentsFace } from './Components.tsx'
 import { ComputerUseCard, type ComputerUseProps } from './ComputerUseCard.tsx'
 import { createMcpMonitor } from './mcp-monitor.ts'
 import type { DirectoryActions } from './Directory.tsx'
@@ -166,6 +167,20 @@ export function apply(ctx: ClientContext): void {
       inject: () => ({ kind, request, ...monitor }),
     }, IntegrationSection))
   }
+  const components: ComponentsFace = {
+    list: async (entries) => {
+      const result = await ctx.remote.pluginManager.listComponents(entries)
+      if (!result.ok) throw new Error(result.error.message)
+      return result.value
+    },
+    setEnabled: async (component, enabled) => {
+      const result = await ctx.remote.pluginManager.setComponentEnabled(component, enabled)
+      if (!result.ok) throw new Error(result.error.message)
+    },
+  }
+  ctx.slots.inject('plugins.detail.section', () => ctx.slots.register({
+    name: 'plugins.detail.section', id: 'components', locale: NS, inject: () => components,
+  }, Components))
   const directory: DirectoryActions = {
     list: async (source) => {
       const result = await ctx.remote.pluginRegistryProbe.directory(source)

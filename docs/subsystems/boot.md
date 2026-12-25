@@ -10,6 +10,8 @@ The [boot package group](../../packages/boot/README.md) owns launcher-provided p
 
 `BundleInfo` carries the package name, optional installed version, selected enablement, removal availability and optional resolution error. Its optional `meta` and each `BundleRowInfo.meta` contain display text or a metadata diagnostic; Clients select a language at render time.
 
+`ComponentInfo` is one tool, skill or command that a running entry registered, with its description and whether sessions can use it. `ComponentRef` identifies it by Loader entry, kind and name. A `setComponentEnabled` choice is saved in the manager entry's `disabledComponents` and applies to running sessions.
+
 `InstallBundleOptions.enabled` defaults to true. False installs without selecting the bundle layer. `approvedBuilds` grants persistent script permission to the supplied pending package names before installation. `registry` names the registry asked first; absent, the configured one.
 
 `ProfileMcpSettings` lists server names, transport, tool loading, enablement and removal availability. Each `ProfileMcpChange` names the reviewed entry by opaque key and requests enablement, disablement or removal. Only servers inserted directly into the current profile can be removed.
@@ -142,6 +144,18 @@ Manage profile files and apply their declared reload lifecycle.
  * @returns Saved and runtime outcomes, including higher-priority overrides.
  */
 @Remote setPluginEnabled(id: PluginEntryId, enabled: boolean): Promise<ChangeResult>
+
+/** List the tools, skills and commands that running entries registered, for every session or for a running one.
+ * @param entries Loader entry identities returned by listPlugins or listBundles.
+ * @returns Registered components and saved switch-offs. Components an agent preset mounts are not listed.
+ */
+@Remote listComponents(entries: PluginEntryId[]): Promise<ComponentInfo[]>
+
+/** Allow or refuse one registered component in every session, including running ones.
+ * @param component Component returned by listComponents.
+ * @param enabled Whether sessions can use it.
+ */
+@Remote setComponentEnabled(component: ComponentRef, enabled: boolean): Promise<void>
 
 /** Select or remove a bundle layer while retaining installed dependencies.
  * @param name Bundle package name.

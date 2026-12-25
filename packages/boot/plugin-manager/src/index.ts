@@ -5,7 +5,7 @@ import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
-import { Context } from '@deepseek-ai/cordis'
+import { Context, type Volatile } from '@deepseek-ai/cordis'
 import type { EntryOptions } from '@deepseek-ai/cordis-plugin-loader'
 import type { PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import z from '@deepseek-ai/schemastery'
@@ -28,8 +28,10 @@ import { MCP_CLIENT, removeMcpInsertion, writePluginEnabled } from './patch.ts'
 import { incompatiblePlugin, ManagementFailure } from './failure.ts'
 import { approveBuilds, recordPendingBuilds } from './build-approval.ts'
 import { checkGithubConnection } from './github-connection.ts'
+import { ComponentControls } from './components.ts'
 import type {
-  BundleInfo, BundleRowInfo, ChangeResult, InspectOptions, InstallBundleOptions, ManagementError, PackageResult, PluginChange,
+  BundleInfo, BundleRowInfo, ChangeResult, ComponentInfo, ComponentRef, DisabledComponent, InspectOptions, InstallBundleOptions,
+  ManagementError, PackageResult, PluginChange,
   PluginEntryId, PluginInfo, PluginInspectProblem, PluginInstallCancellation, PluginInstallProgress, PluginInstallRequestId,
   PluginRegistries, PluginSpecInspection, ProfileMcpChange, ProfileMcpKey, ProfileMcpServer, ProfileMcpSettings, Registry,
 } from './types.ts'
@@ -59,6 +61,8 @@ export interface Config {
    * unless that is npm's own registry or one of these.
    */
   fallbackRegistries?: string[]
+  /** Tools, skills and commands of profile entries that no session can use. Changes apply without a restart. */
+  disabledComponents: Volatile<DisabledComponent[]>
 }
 
 /** An http(s) URL, as pnpm's `--registry` takes it. */
@@ -176,7 +180,7 @@ declare module '@deepseek-ai/cordis' {
 /** Manage profile files and apply their declared reload lifecycle. */
 export class PluginManager extends TypertRemoteService {
   static inject = ['loader', 'profileContext']
-  static Config: z<Config> = z.object({
+  static Config: z<Omit<Config, 'disabledComponents'> & { disabledComponents?: DisabledComponent[] }, Config> = z.object({
     pnpmCommand: z.string().default('pnpm'),
     outputBytes: z.number().step(1).min(1).default(16384),
     lockWaitMs: z.number().step(1).min(0).default(120000),
@@ -185,6 +189,11 @@ export class PluginManager extends TypertRemoteService {
     idleTimeoutMs: z.number().step(1).min(1000).default(600000),
     registry: z.string().pattern(REGISTRY_URL),
     fallbackRegistries: z.array(z.string().pattern(REGISTRY_URL)).default([NPMMIRROR_REGISTRY]),
+    disabledComponents: z.array(z.object({
+      entry: z.string().required(),
+      kind: z.union(['tool', 'skill', 'command'] as const).required(),
+      name: z.string().required(),
+    })).default([]).volatile(),
   })
   /** Management bundles remain protected if their files become unreadable. */
   private readonly managementBundles = new Set<string>()
@@ -199,6 +208,7 @@ export class PluginManager extends TypertRemoteService {
   private readonly pnpmCommand: string
   private readonly configuredRegistries: Omit<PluginRegistries, 'resolved'>
   private readonly ownerContext: Context
+  private readonly components: ComponentControls
   private readonly abort = new AbortController()
   /** Installations by request id, from their call until it settles. */
   private readonly installs = new Map<PluginInstallRequestId, InstallControl>()
@@ -207,6 +217,7 @@ export class PluginManager extends TypertRemoteService {
     super(ctx, 'pluginManager')
     this.ownerEntryId = ctx.fiber.entry?.id
     this.ownerContext = ctx
+    this.components = new ComponentControls(ctx, config.disabledComponents)
     this.profile = ctx.profileContext
     for (const name of this.profile.startedBundles) this.protectsManager(name)
     this.outputBytes = (config as Required<Config>).outputBytes
@@ -490,6 +501,24 @@ export class PluginManager extends TypertRemoteService {
       const current = (await this.listPlugins()).find(item => item.entryId === id)
       return current?.enabled !== enabled && this.ownerContext.get('hmr') !== undefined ? 'overridden' : undefined
     }), { stage: 'enable', target: id, enabled }, 'plugin')
+  }
+
+  /** List the tools, skills and commands that running entries registered, for every session or for a running one.
+   * @param entries Loader entry identities returned by listPlugins or listBundles.
+   * @returns Registered components and saved switch-offs. Components an agent preset mounts are not listed.
+   */
+  @Remote
+  listComponents(entries: PluginEntryId[]): Promise<ComponentInfo[]> {
+    return this.components.list(entries)
+  }
+
+  /** Allow or refuse one registered component in every session, including running ones.
+   * @param component Component returned by listComponents.
+   * @param enabled Whether sessions can use it.
+   */
+  @Remote
+  setComponentEnabled(component: ComponentRef, enabled: boolean): Promise<void> {
+    return this.components.set(component, enabled)
   }
 
   /** Select or remove a bundle layer while retaining installed dependencies.

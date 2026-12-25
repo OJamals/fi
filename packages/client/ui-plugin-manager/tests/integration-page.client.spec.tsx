@@ -325,6 +325,14 @@ describe('server editor', () => {
     expect(page.request).toHaveBeenLastCalledWith(sent({ action: 'save', replace: true, server: stdio, ...values }))
   })
 
+  it('accepts an address whose host is a value the person enters', async () => {
+    const server = { ...http, url: '${HOST}/mcp' }
+    await open('mcp', state({ servers: [{ ...saved(server), variables: [{ name: 'HOST', required: true, set: true }] }] }))
+    await act(async () => { fireEvent.click(disclosure('web')) })
+    await click(en.edit)
+    expect(screen.getByLabelText<HTMLInputElement>(en.url).checkValidity()).toBe(true)
+  })
+
   it('edits a remote server without saved keys, then leaves on cancel', async () => {
     await open('mcp', state({ servers: [saved(http)] }))
     await act(async () => { fireEvent.click(disclosure('web')) })
@@ -391,7 +399,7 @@ describe('installed plugins', () => {
   const initial = state({ plugins: [
     plugin({
       items: [item('draft', 'skill', true), item('ready', 'hook', false, { command: 'echo ready' }), item('blind', 'hook', false), item('kept', 'hook', true)],
-      diagnostics: [{ code: 'unsupported-component', message: 'Agents are not supported' }],
+      diagnostics: [{ code: 'invalid-configuration', message: 'A hook file is empty' }],
     }),
     plugin({ id: 'p2' as ManagedPluginId, name: 'paused', origin: 'codex', enabled: false, items: [item('idle', 'skill', false)] }),
   ] })
@@ -400,7 +408,7 @@ describe('installed plugins', () => {
     const page = await openInstalled(initial)
     expect(page.contents.mock.calls).toEqual([[{ kind: 'installed', id: 'p1' }]])
     expect(screen.getByText('2 of 4 on')).toBeTruthy()
-    expect(screen.getByText('Agents are not supported')).toBeTruthy()
+    expect(screen.getByText('A hook file is empty')).toBeTruthy()
     const disabled = (name: string): boolean => screen.getByRole('switch', { name: `Enable ${name}` }).hasAttribute('disabled')
     expect(['draft', 'ready', 'blind', 'kept'].map(disabled)).toEqual([false, false, true, false])
     await expand('ready')
@@ -413,26 +421,33 @@ describe('installed plugins', () => {
     await expand('paused')
     expect(screen.getByText(en.pluginDisabled)).toBeTruthy()
     expect(disabled('idle')).toBe(true)
-    expect(screen.queryByText('Agents are not supported')).toBeNull()
+    expect(screen.queryByText('A hook file is empty')).toBeNull()
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^paused/, expanded: true })) })
     expect(screen.queryByText(en.pluginDisabled)).toBeNull()
   })
 
-  it('shows prompts, agents and removed components without a switch', async () => {
-    const diagnostics = [{ code: 'unsupported-component', message: 'skill field model is not honored' }] as const
+  it('explains unused, removed and newly usable components, and ignored settings', async () => {
+    const diagnostics = [{ code: 'unsupported-component', message: 'manifest declares unsupported apps' }] as const
     await openInstalled(state({ plugins: [plugin({ items: [item('read', 'skill', true)], diagnostics })] }), described({
       description: 'Helps with notes.', version: '1.2.0', publisher: 'Team', changed: true, items: [
-        shown('read', 'skill', { description: 'Reads notes', text: 'Read the note.' }), shown('gone', 'skill'),
-        shown('plan', 'prompt', { supported: false, text: 'Plan the day.' }), shown('reviewer', 'agent', { supported: false }),
+        shown('read', 'skill', { description: 'Reads notes', text: 'Read the note.', ignored: ['model', 'effort'] }), shown('gone', 'hook'),
+        shown('plan', 'prompt', { supported: false, text: 'Plan the day.' }), shown('reviewer', 'agent'),
+        shown('socket', 'mcp', { supported: false, reason: 'fi does not support its transport "sse"' }),
       ],
     }))
     expect(screen.getByText('Helps with notes.')).toBeTruthy()
-    expect(screen.getByText('skill field model is not honored')).toBeTruthy()
+    // The component's own row gives the reason.
+    expect(screen.queryByText('manifest declares unsupported apps')).toBeNull()
     expect(screen.getByText('1.2.0 · Team · /plugins/helper')).toBeTruthy()
     expect(screen.getByRole('alert').textContent).toBe(en.filesChanged)
     expect(screen.getAllByRole('switch').map(node => node.getAttribute('aria-label'))).toEqual(['Enable helper', 'Enable read'])
     expect(screen.getAllByText(en.notUsed)).toHaveLength(2)
     expect(screen.getByText(en.componentRemoved)).toBeTruthy()
+    expect(screen.getByText(en.componentNew)).toBeTruthy()
+    await expand('read')
+    expect(screen.getByText('These settings have no effect in fi: model, effort')).toBeTruthy()
+    await expand('socket')
+    expect(screen.getByText('Cannot be used: fi does not support its transport "sse"')).toBeTruthy()
     await expand('plan')
     expect(screen.getByText('Plan the day.')).toBeTruthy()
   })
@@ -443,6 +458,7 @@ describe('installed plugins', () => {
     }
     const page = setup('repositories', state({ plugins: [plugin({ items: [item('notes', 'mcp', true), item('bare', 'mcp', false)] })], servers: [notes, saved(http)] }),
       { inventory: { status: 'ready', rows: [{ ...connection('helper-notes'), tools: ['search', 'delete'] }] } })
+    page.contents.mockResolvedValue(described({ items: [shown('notes', 'mcp', { ignored: ['startup_timeout_sec'] }), shown('bare', 'mcp')] }))
     await act(async () => { page.mount() })
     expect(page.watchMcp).not.toHaveBeenCalled()
     await openTab(en.tabInstalled)
@@ -450,6 +466,7 @@ describe('installed plugins', () => {
     await expand('helper')
     expect(screen.queryByText('web')).toBeNull()
     expect(screen.getByRole('switch', { name: 'Enable bare' })).toBeTruthy()
+    expect(screen.getByText('These settings have no effect in fi: startup_timeout_sec')).toBeTruthy()
     await expand('notes')
     await act(async () => { fireEvent.click(screen.getByText('2 tools')) })
     await flip('Enable delete')

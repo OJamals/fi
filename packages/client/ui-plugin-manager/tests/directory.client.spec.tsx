@@ -297,7 +297,7 @@ describe('component list', () => {
   it('groups components with counts and opens the details each kind has', () => {
     render(<ContentList t={t} items={[
       part('read', 'skill', { description: 'Reads notes', text: 'Read the note.', truncated: true }),
-      part('files', 'mcp', { server: { transport: 'stdio', target: './run --fast', keys: ['NOTES_KEY', 'TEAM'] } }),
+      part('files', 'mcp', { server: { transport: 'stdio', target: './run --fast', keys: ['NOTES_KEY', 'TEAM'], variables: ['NOTES_KEY'] } }),
       part('web', 'mcp', { server: { transport: 'streamable-http', target: 'https://notes.example/mcp', keys: [] } }),
       part('Stop', 'hook', { hook: { command: 'echo done' } }),
       part('lspServers', 'other', { supported: false }), part('futureThing', 'other', { supported: false }),
@@ -310,6 +310,7 @@ describe('component list', () => {
     expect(screen.getByText(en.contentTruncated)).toBeTruthy()
     expect(screen.getByText('./run --fast')).toBeTruthy()
     expect(screen.getByText('Needs these variables: NOTES_KEY, TEAM')).toBeTruthy()
+    expect(screen.getByText('You enter these values after installing: NOTES_KEY')).toBeTruthy()
     expect(screen.getByText('https://notes.example/mcp')).toBeTruthy()
     expect(screen.getByText('echo done')).toBeTruthy()
     expect(screen.getByText(en.componentLsp)).toBeTruthy()

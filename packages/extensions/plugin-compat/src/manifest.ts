@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { closeSync, constants, existsSync, fstatSync, lstatSync, opendirSync, openSync, readSync, realpathSync, statSync, type Dir, type Dirent } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { parse as parseYaml } from 'yaml'
+import { readServer, type ServerDeclaration } from './server-manifest.ts'
 
 /** Plugin manifest dialect recognized by the local scanner. */
 export type PluginDialect = 'claude' | 'codex'
@@ -30,10 +31,13 @@ export interface PluginSourceFile {
 /** Supported or explicitly unsupported plugin contribution. */
 export interface PluginCapability {
   readonly id: string
-  readonly kind: 'skill' | 'mcp' | 'hook' | 'component'
+  readonly kind: 'skill' | 'prompt' | 'agent' | 'mcp' | 'hook' | 'component'
   readonly status: CapabilityStatus
   readonly path?: string
+  /** Why an unsupported component stays off. */
   readonly reason?: string
+  /** Declared settings of a supported component that have no effect in fi. */
+  readonly ignored?: readonly string[]
 }
 
 /** Parsed skill document and its relative resource paths. */
@@ -44,15 +48,32 @@ export interface PluginSkill {
   readonly description?: string
   readonly source: PluginSourceFile
   readonly resources: readonly string[]
-  /** True when frontmatter changes execution semantics the Harness cannot preserve. */
-  readonly unsupportedBehavior?: boolean
+  /** Who may load the skill, when the publisher limits it. */
+  readonly invocation?: { readonly modelInvocable: boolean; readonly userInvocable: boolean }
+  /** Why the skill stays off. */
+  readonly problem?: string
+  readonly ignored?: readonly string[]
+}
+
+/** A Claude command, which a person runs by name, or a Claude agent definition. */
+export interface PluginDocument {
+  readonly id: string
+  readonly kind: 'prompt' | 'agent'
+  readonly name: string
+  readonly path: string
+  readonly description?: string
+  readonly body: string
+  /** Tools an agent definition asks for. */
+  readonly tools?: string
+  /** Why the document stays off. */
+  readonly problem?: string
 }
 
 /** Validated MCP server configuration retained for activation. */
 export interface PluginMcpServer {
   readonly id: string
   readonly name: string
-  readonly config: unknown
+  readonly declaration: ServerDeclaration
   readonly sourcePath?: string
 }
 
@@ -78,6 +99,12 @@ export interface PluginInventory {
   readonly skills: readonly PluginSkill[]
   readonly mcpServers: readonly PluginMcpServer[]
   readonly hooks: readonly PluginHook[]
+  readonly documents: readonly PluginDocument[]
+  /**
+   * Digest of the documents, absent when there are none. It is separate from `fingerprint` because plugins
+   * installed before fi could activate documents have a fingerprint that does not cover them.
+   */
+  readonly documentsFingerprint?: string
   readonly capabilities: readonly PluginCapability[]
   readonly diagnostics: readonly PluginDiagnostic[]
   readonly sources: readonly PluginSourceFile[]
@@ -99,6 +126,9 @@ export interface ScanPluginOptions {
   /** Maximum number of directory entries inspected across the complete scan. */
   readonly maxEntries?: number
 }
+
+/** Limits for one scan unless the deployment sets its own. Every new session scans each enabled plugin. */
+const SCAN_LIMITS = { maxFiles: 2048, maxFileBytes: 2_097_152, maxTotalBytes: 33_554_432, maxEntries: 16_384 } as const
 
 const CLAUDE_SUPPORTED_EVENTS = new Set([
   'SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop', 'SubagentStart', 'SubagentStop',
@@ -139,7 +169,7 @@ interface ScanState {
 function boundedSource(state: ScanState, path: string): PluginSourceFile | undefined {
   const existing = state.files.get(path)
   if (existing !== undefined) return existing
-  const maxFiles = state.options.maxFiles ?? 256
+  const maxFiles = state.options.maxFiles ?? SCAN_LIMITS.maxFiles
   if (state.files.size >= maxFiles) {
     state.diagnostics.push({ code: 'scan-file-limit', severity: 'error', path, message: `plugin scan exceeds ${maxFiles} files` })
     return undefined
@@ -159,14 +189,14 @@ function boundedSource(state: ScanState, path: string): PluginSourceFile | undef
       // Compare the opened file with the inspected regular file; this is not an ancestor-mutation sandbox.
       if (!stat.isFile()) throw new Error('not a regular file')
       if (stat.dev !== initial.dev || stat.ino !== initial.ino) throw new Error('plugin source changed while opening')
-      const maxFileBytes = state.options.maxFileBytes ?? 1_048_576
-      const maxTotalBytes = state.options.maxTotalBytes ?? 8_388_608
+      const maxFileBytes = state.options.maxFileBytes ?? SCAN_LIMITS.maxFileBytes
+      const maxTotalBytes = state.options.maxTotalBytes ?? SCAN_LIMITS.maxTotalBytes
       if (stat.size > maxFileBytes || state.totalBytes + stat.size > maxTotalBytes) {
         state.diagnostics.push({ code: 'scan-byte-limit', severity: 'error', path, message: 'plugin scan exceeds configured byte limits' })
         return undefined
       }
       const remaining = maxTotalBytes - state.totalBytes
-      const limit = Math.min(maxFileBytes, remaining)
+      const limit = Math.min(maxFileBytes, remaining, stat.size)
       const buffer = Buffer.alloc(limit + 1)
       let bytesRead = 0
       while (bytesRead < buffer.length) {
@@ -175,7 +205,7 @@ function boundedSource(state: ScanState, path: string): PluginSourceFile | undef
         bytesRead += read
       }
       if (bytesRead > limit) {
-        state.diagnostics.push({ code: 'scan-byte-limit', severity: 'error', path, message: 'plugin source grew beyond configured byte limits while reading' })
+        state.diagnostics.push({ code: 'scan-byte-limit', severity: 'error', path, message: 'plugin source grew while it was read' })
         return undefined
       }
       const bytes = buffer.subarray(0, bytesRead)
@@ -245,10 +275,23 @@ function substitute(value: unknown, vars: Readonly<Record<string, string | undef
   return Object.fromEntries(Object.entries(record).map(([key, item]) => [key, substitute(item, vars)]))
 }
 
-function addCapability(capabilities: PluginCapability[], ids: Set<string>, item: PluginCapability, diagnostics: PluginDiagnostic[]): void {
-  if (ids.has(item.id)) diagnostics.push({ code: 'duplicate-capability-id', severity: 'error', message: `duplicate capability id ${item.id}` })
+/** Keep the first component with an id. A repeated MCP server is the only later one that can occur. */
+function addCapability(
+  capabilities: PluginCapability[], ids: Set<string>, item: PluginCapability, diagnostics: PluginDiagnostic[],
+): boolean {
+  if (ids.has(item.id)) {
+    diagnostics.push({ code: 'duplicate-capability-id', severity: 'warning', message: `${item.id} is declared more than once, so fi uses the first` })
+    return false
+  }
   ids.add(item.id)
   capabilities.push(item)
+  return true
+}
+
+/** Reasons a person can act on. Other kinds only say that fi does not use them. */
+const COMPONENT_REASONS: Readonly<Record<string, string>> = {
+  'component:apps': 'these connectors run inside ChatGPT, which other apps cannot use',
+  'component:lspServers': 'fi does not start language servers for plugins',
 }
 
 function addUnsupportedComponent(
@@ -264,7 +307,7 @@ function addUnsupportedComponent(
     kind: 'component',
     status: 'unsupported',
     path,
-    reason: `${name} is not imported by the compatibility layer`,
+    reason: COMPONENT_REASONS[id] ?? `fi does not use ${name}`,
   }, diagnostics)
 }
 
@@ -273,7 +316,7 @@ function listFiles(state: ScanState, root: string): string[] {
   const files: string[] = []
   const discovered = new Set<string>()
   let totalBytes = 0
-  const maxEntries = options.maxEntries ?? 4096
+  const maxEntries = options.maxEntries ?? SCAN_LIMITS.maxEntries
   const pending = [root]
   while (pending.length > 0 && !state.traversalStopped) {
     const dir = pending.pop() as string
@@ -302,9 +345,9 @@ function listFiles(state: ScanState, root: string): string[] {
             else diagnostics.push({ code: 'symlink-skipped', severity: 'warning', path, message: 'symlinked plugin content is not scanned' })
           } else if (stat.isDirectory()) pending.push(path)
           else if (stat.isFile()) {
-            const maxFiles = options.maxFiles ?? 256
-            const maxFileBytes = options.maxFileBytes ?? 1_048_576
-            const maxTotalBytes = options.maxTotalBytes ?? 8_388_608
+            const maxFiles = options.maxFiles ?? SCAN_LIMITS.maxFiles
+            const maxFileBytes = options.maxFileBytes ?? SCAN_LIMITS.maxFileBytes
+            const maxTotalBytes = options.maxTotalBytes ?? SCAN_LIMITS.maxTotalBytes
             const alreadyDiscovered = state.files.has(path) || discovered.has(path)
             if (!alreadyDiscovered) {
               if (state.files.size + discovered.size >= maxFiles) {
@@ -341,6 +384,23 @@ export function splitFrontMatter(text: string): { header: string; body: string }
   return { header: match?.[1] ?? '', body: text.slice(match?.[0].length ?? 0).trim() }
 }
 
+/** `allowed-tools` pre-approves tools in Claude Code. fi asks for approval as usual, so ignoring it grants nothing. */
+const IGNORED_SKILL_FIELDS = ['allowed-tools', 'context', 'agent', 'model', 'argument-hint']
+
+/** Keep one skill per name: a usable one before an unusable one, then the one nearest the plugin root. */
+function uniqueSkills(root: string, skills: readonly PluginSkill[]): PluginSkill[] {
+  const rank = (skill: PluginSkill): number => (skill.problem === undefined ? 0 : 1_000_000) + skill.path.split(sep).length
+  const chosen = new Map<string, PluginSkill>()
+  for (const skill of skills) {
+    const current = chosen.get(skill.id)
+    if (current === undefined || rank(skill) < rank(current)) chosen.set(skill.id, skill)
+  }
+  return skills.map(skill => chosen.get(skill.id) === skill ? skill : {
+    ...skill, id: `skill:./${relative(root, dirname(skill.path)).split(sep).join('/')}`,
+    problem: skill.problem ?? 'another skill in this plugin has the same name',
+  })
+}
+
 function parseSkill(path: string, state: ScanState): PluginSkill | undefined {
   const { diagnostics } = state
   try {
@@ -349,22 +409,20 @@ function parseSkill(path: string, state: ScanState): PluginSkill | undefined {
     const dir = dirname(path)
     const resources = listFiles(state, dir).filter(file => file !== path)
     for (const resource of resources) boundedSource(state, resource)
-    const front = splitFrontMatter(raw.text).header
     let metadata: Record<string, unknown> = {}
-    try { metadata = object(parseYaml(front)) ?? {} } catch (error) {
-      diagnostics.push({ code: 'invalid-skill-frontmatter', severity: 'error', path, message: String(error) })
+    let problem: string | undefined
+    try { metadata = object(parseYaml(splitFrontMatter(raw.text).header)) ?? {} } catch (_invalidYaml) {
+      problem = 'its header is not valid YAML'
     }
-    let unsupportedBehavior = false
-    for (const key of ['allowed-tools', 'context', 'agent', 'hooks', 'disable-model-invocation', 'user-invocable', 'model', 'argument-hint']) {
-      if (metadata[key] !== undefined) {
-        unsupportedBehavior = true
-        diagnostics.push({ code: 'unsupported-skill-field', severity: 'warning', path, message: `skill field ${key} is not honored by the compatibility layer` })
-      }
-    }
-    const name = typeof metadata.name === 'string' && metadata.name.trim() !== '' ? metadata.name.trim() : undefined
-    const description = typeof metadata.description === 'string' && metadata.description.trim() !== '' ? metadata.description.trim() : undefined
-    if (name === undefined) diagnostics.push({ code: 'missing-skill-name', severity: 'error', path, message: 'SKILL.md frontmatter requires a non-empty name' })
-    if (description === undefined) diagnostics.push({ code: 'missing-skill-description', severity: 'error', path, message: 'SKILL.md frontmatter requires a non-empty description' })
+    const text = (value: unknown): string | undefined => typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
+    const description = text(metadata.description)
+    // Both formats let a skill take its name from its directory.
+    const name = text(metadata.name) ?? (description === undefined ? undefined : basename(dir))
+    if (description === undefined) problem ??= 'it has no description'
+    if (metadata.hooks !== undefined) problem ??= 'it declares its own hooks, which fi cannot limit to one skill'
+    const ignored = IGNORED_SKILL_FIELDS.filter(key => metadata[key] !== undefined)
+    const modelInvocable = metadata['disable-model-invocation'] !== true
+    const userInvocable = metadata['user-invocable'] !== false
     return {
       id: `skill:${name ?? basename(dir)}`,
       path,
@@ -372,7 +430,9 @@ function parseSkill(path: string, state: ScanState): PluginSkill | undefined {
       ...(description === undefined ? {} : { description }),
       source: raw,
       resources,
-      ...(unsupportedBehavior ? { unsupportedBehavior: true } : {}),
+      ...(modelInvocable && userInvocable ? {} : { invocation: { modelInvocable, userInvocable } }),
+      ...(problem === undefined ? {} : { problem }),
+      ...(ignored.length === 0 ? {} : { ignored }),
     }
   } catch (error) {
     diagnostics.push({ code: 'invalid-skill', severity: 'error', path, message: String(error) })
@@ -385,7 +445,7 @@ function parseMcp(
   state: ScanState,
   sourcePath: string,
   vars: Readonly<Record<string, string | undefined>>,
-): PluginMcpServer[] {
+): (PluginMcpServer | { readonly id: string; readonly problem: string })[] {
   const { root, diagnostics } = state
   if (Array.isArray(value)) return value.flatMap((item, index) => parseMcp(item, state, `${sourcePath}[${index}]`, vars))
   let config = value
@@ -397,40 +457,12 @@ function parseMcp(
   const record = object(config)
   const servers = object(record?.mcpServers) ?? object(record?.mcp_servers) ?? record
   if (servers === undefined) { diagnostics.push({ code: 'invalid-mcp', severity: 'error', path: sourcePath, message: 'MCP configuration must be an object or mcpServers wrapper' }); return [] }
-  return Object.entries(servers).flatMap(([name, item]) => {
-    const config = substitute(item, vars)
-    const entry = object(config)
-    if (entry === undefined) { diagnostics.push({ code: 'invalid-mcp-server', severity: 'error', path: sourcePath, message: `MCP server ${name} must be an object` }); return [] }
-    const hasCommand = typeof entry.command === 'string' && entry.command.trim() !== ''
-    const hasUrl = typeof entry.url === 'string' && entry.url.trim() !== ''
-    if (hasCommand === hasUrl) { diagnostics.push({ code: 'unsupported-mcp-transport', severity: 'error', path: sourcePath, message: `MCP server ${name} must define exactly one stdio command or HTTP url` }); return [] }
-    if (entry.type !== undefined && entry.type !== 'stdio' && entry.type !== 'http' && entry.type !== 'streamable-http') { diagnostics.push({ code: 'unsupported-mcp-transport', severity: 'error', path: sourcePath, message: `MCP server ${name} declares unsupported transport ${JSON.stringify(entry.type)}` }); return [] }
-    if (entry.transport !== undefined && entry.transport !== 'stdio' && entry.transport !== 'http' && entry.transport !== 'streamable-http') { diagnostics.push({ code: 'unsupported-mcp-transport', severity: 'error', path: sourcePath, message: `MCP server ${name} declares unsupported transport ${JSON.stringify(entry.transport)}` }); return [] }
-    if (entry.type !== undefined && entry.transport !== undefined && entry.type !== entry.transport) { diagnostics.push({ code: 'unsupported-mcp-transport', severity: 'error', path: sourcePath, message: `MCP server ${name} declares contradictory type and transport` }); return [] }
-    const declaredTransport = entry.type ?? entry.transport
-    const transportMatches = hasCommand ? declaredTransport === undefined || declaredTransport === 'stdio' : declaredTransport === undefined || declaredTransport === 'http' || declaredTransport === 'streamable-http'
-    if (!transportMatches) { diagnostics.push({ code: 'unsupported-mcp-transport', severity: 'error', path: sourcePath, message: `MCP server ${name} transport does not match its command or url fields` }); return [] }
-    if (entry.auth !== undefined || (entry.oauth !== undefined && (!hasUrl || !object(entry.oauth)))
-      || (entry.oauth_resource !== undefined && (!hasUrl || entry.oauth_resource !== entry.url))) { diagnostics.push({ code: 'unsupported-mcp-auth', severity: 'error', path: sourcePath, message: `MCP server ${name} declares unsupported authentication` }); return [] }
-    const allowed = hasCommand ? new Set(['command', 'args', 'env', 'cwd', 'transport', 'type']) : new Set(['url', 'headers', 'transport', 'type', 'oauth', 'oauth_resource'])
-    const unsupported = Object.keys(entry).filter(key => !allowed.has(key))
-    if (unsupported.length > 0) { diagnostics.push({ code: 'unsupported-mcp-field', severity: 'error', path: sourcePath, message: `MCP server ${name} declares unsupported fields: ${unsupported.join(', ')}` }); return [] }
-    if (hasUrl) {
-      try {
-        const url = new URL(entry.url as string)
-        if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('URL scheme must be http or https')
-      } catch (error) {
-        diagnostics.push({ code: 'invalid-mcp-url', severity: 'error', path: sourcePath, message: `MCP server ${name} url is invalid: ${String(error)}` })
-        return []
-      }
-    }
-    if (hasCommand && entry.cwd !== undefined && (typeof entry.cwd !== 'string' || entry.cwd.trim() === '')) { diagnostics.push({ code: 'invalid-mcp-cwd', severity: 'error', path: sourcePath, message: `MCP server ${name} cwd must be a non-empty string` }); return [] }
-    if (hasCommand && entry.args !== undefined && (!Array.isArray(entry.args) || entry.args.some(arg => typeof arg !== 'string'))) { diagnostics.push({ code: 'invalid-mcp-args', severity: 'error', path: sourcePath, message: `MCP server ${name} args must be an array of strings` }); return [] }
-    for (const key of ['env', 'headers']) {
-      const value = entry[key]
-      if (value !== undefined && (object(value) === undefined || Object.values(value as Record<string, unknown>).some(item => typeof item !== 'string'))) { diagnostics.push({ code: 'invalid-mcp-fields', severity: 'error', path: sourcePath, message: `MCP server ${name} ${key} must be a string map` }); return [] }
-    }
-    return [{ id: `mcp:${name}`, name, config, sourcePath }]
+  return Object.entries(servers).map(([name, item]) => {
+    const id = `mcp:${name}`
+    const entry = object(substitute(item, vars))
+    if (entry === undefined) return { id, problem: 'its settings must be an object' }
+    const declaration = readServer(entry)
+    return 'problem' in declaration ? { id, problem: declaration.problem } : { id, name, declaration, sourcePath }
   })
 }
 
@@ -568,19 +600,29 @@ export function scanPluginRoot(options: ScanPluginOptions): PluginInventory {
     if (dir === undefined) continue
     for (const file of listFiles(state, dir)) if (file.endsWith(`${sep}SKILL.md`)) skillPaths.push(file)
   }
-  const skills = [...new Map(skillPaths.map(path => [path, parseSkill(path, state)] as const)
-    .filter((entry): entry is [string, PluginSkill] => entry[1] !== undefined)).values()]
-  for (const skill of skills) addCapability(capabilities, ids, {
-    id: skill.id,
-    kind: 'skill',
-    status: skill.unsupportedBehavior === true ? 'unsupported' : 'supported',
-    path: skill.path,
-    ...(skill.unsupportedBehavior === true ? { reason: 'skill frontmatter declares unsupported execution behavior' } : {}),
-  }, diagnostics)
+  const skills = uniqueSkills(root, [...new Set(skillPaths)].flatMap(path => parseSkill(path, state) ?? []))
+  const report = (id: string, reason: string, path?: string): void => {
+    diagnostics.push({ code: 'unsupported-component', severity: 'warning', ...path !== undefined && { path }, message: `${id} stays off because ${reason}` })
+  }
+  for (const { id, path, problem, ignored } of skills) {
+    if (problem !== undefined) report(id, problem, path)
+    addCapability(capabilities, ids, {
+      id, kind: 'skill', path, status: problem === undefined ? 'supported' : 'unsupported',
+      ...problem !== undefined && { reason: problem }, ...ignored && { ignored },
+    }, diagnostics)
+  }
   const mcpServers: PluginMcpServer[] = []
   const mcpValue = manifest?.mcpServers ?? (() => { const path = join(root, '.mcp.json'); try { realpathSync(path); const checked = safePath(root, './.mcp.json', diagnostics, '.mcp.json'); return checked === undefined ? undefined : jsonFile(state, checked).value } catch {} return undefined })()
-  if (mcpValue !== undefined) mcpServers.push(...parseMcp(mcpValue, state, manifestPath ?? '.mcp.json', vars))
-  for (const server of mcpServers) addCapability(capabilities, ids, { id: server.id, kind: 'mcp', status: 'supported' }, diagnostics)
+  for (const server of mcpValue === undefined ? [] : parseMcp(mcpValue, state, manifestPath ?? '.mcp.json', vars)) {
+    if ('problem' in server) {
+      report(server.id, server.problem)
+      addCapability(capabilities, ids, { id: server.id, kind: 'mcp', status: 'unsupported', reason: server.problem }, diagnostics)
+    } else {
+      const { ignored } = server.declaration
+      const added = addCapability(capabilities, ids, { id: server.id, kind: 'mcp', status: 'supported', ...ignored.length > 0 && { ignored } }, diagnostics)
+      if (added) mcpServers.push(server)
+    }
+  }
   const hooks: PluginHook[] = []
   const hookFiles = new Set<string>()
   if (manifest?.hooks !== undefined && manifestPath !== undefined) {
@@ -604,14 +646,23 @@ export function scanPluginRoot(options: ScanPluginOptions): PluginInventory {
     if (count) hooks[index] = { ...hook, id: `${hook.id}:${count}` }
   }
   for (const hook of hooks) addCapability(capabilities, ids, { id: hook.id, kind: 'hook', status: 'supported', path: hook.sourcePath }, diagnostics)
+  const documents = options.dialect === 'claude' ? readDocuments(options, manifest ?? {}) : []
+  const documented = new Set<string>(documents.map(document => document.kind === 'prompt' ? 'commands' : 'agents'))
+  for (const { id, kind, path, problem, tools } of documents) {
+    if (problem !== undefined) report(id, problem, path)
+    addCapability(capabilities, ids, {
+      id, kind, path, status: problem === undefined ? 'supported' : 'unsupported',
+      ...problem !== undefined && { reason: problem }, ...tools !== undefined && { ignored: ['tools'] },
+    }, diagnostics)
+  }
   for (const [key, kind] of [['agents', 'component'], ['commands', 'component'], ['lspServers', 'component'], ['apps', 'component'], ['workflows', 'component'], ['outputStyles', 'component'], ['channels', 'component'], ['dependencies', 'component'], ['userConfig', 'component'], ['defaultEnabled', 'component'], ['experimental', 'component']] as const) {
-    if (manifest?.[key] !== undefined) {
+    if (manifest?.[key] !== undefined && !documented.has(key)) {
       addUnsupportedComponent(capabilities, ids, `${kind}:${key}`, candidate, key, diagnostics)
       diagnostics.push({ code: 'unsupported-component', severity: 'warning', path: candidate, message: `manifest declares unsupported ${key}` })
     }
   }
   for (const [name, id] of [['agents', 'component:agents'], ['commands', 'component:commands'], ['.lsp.json', 'component:lspServers'], ['.app.json', 'component:apps']] as const) {
-    if (ids.has(id)) continue
+    if (ids.has(id) || documented.has(name)) continue
     const path = join(root, name)
     try {
       if (lstatSync(path).isDirectory() || lstatSync(path).isFile()) {
@@ -622,27 +673,46 @@ export function scanPluginRoot(options: ScanPluginOptions): PluginInventory {
   }
   const sources = [...state.files.values()].sort((a, b) => a.path.localeCompare(b.path))
   const fingerprint = sha256(sources.map(item => `${relative(root, item.path)}\0${item.sha256}`).join('\n'))
+  const documentsFingerprint = documents.length === 0 ? undefined
+    : sha256(documents.map(item => `${relative(root, item.path)}\0${item.sha256}`).sort().join('\n'))
   const id = typeof manifest?.name === 'string' ? `${options.dialect}:${manifest.name}` : `${options.dialect}:${root}`
   const scanBounds = Object.fromEntries(Object.entries({ maxFiles: options.maxFiles, maxFileBytes: options.maxFileBytes, maxTotalBytes: options.maxTotalBytes, maxEntries: options.maxEntries }).filter((entry): entry is [string, number] => entry[1] !== undefined)) as Pick<ScanPluginOptions, 'maxFiles' | 'maxFileBytes' | 'maxTotalBytes' | 'maxEntries'>
-  return { id, dialect: options.dialect, root, ...(manifestPath === undefined ? {} : { manifestPath }), ...(manifest === undefined ? {} : { manifest }), skills, mcpServers, hooks, capabilities, diagnostics, sources, fingerprint, valid: !diagnostics.some(item => item.severity === 'error'), ...(Object.keys(scanBounds).length === 0 ? {} : { scanBounds }) }
+  return { id, dialect: options.dialect, root, ...(manifestPath === undefined ? {} : { manifestPath }), ...(manifest === undefined ? {} : { manifest }), skills, mcpServers, hooks, documents, ...(documentsFingerprint === undefined ? {} : { documentsFingerprint }), capabilities, diagnostics, sources, fingerprint, valid: !diagnostics.some(item => item.severity === 'error'), ...(Object.keys(scanBounds).length === 0 ? {} : { scanBounds }) }
 }
 
 /**
- * Read Markdown that fi displays but never activates. These files stay outside the activation fingerprint, so
- * reading them cannot invalidate a plugin that is already installed.
- * @param options - root, dialect and scan bounds.
- * @param paths - files or directories relative to the plugin root, each starting with `./`.
- * @returns readable Markdown files in path order. Unsafe, missing and oversized files are omitted.
+ * Read commands and agents. They are read apart from the other files so that `fingerprint` keeps its meaning for
+ * plugins that are already installed. Unsafe, missing and oversized files are omitted.
  */
-export function readPluginDocuments(options: ScanPluginOptions, paths: readonly string[]): PluginSourceFile[] {
+function readDocuments(options: ScanPluginOptions, manifest: Readonly<Record<string, unknown>>): (PluginDocument & { sha256: string })[] {
+  if (!existsSync(options.root)) return []
   const root = realpathSync(options.root)
   const state: ScanState = { root, options, diagnostics: [], files: new Map(), entriesVisited: 0, traversalStopped: false, totalBytes: 0 }
-  const files = new Set(paths.flatMap((value) => {
-    const path = safePath(root, value, state.diagnostics, value)
-    if (path === undefined) return []
-    return statSync(path).isDirectory() ? listFiles(state, path) : [path]
-  }).filter(path => path.endsWith('.md')))
-  return [...files].flatMap(path => boundedSource(state, path) ?? [])
+  return ([['commands', 'prompt'], ['agents', 'agent']] as const).flatMap(([key, kind]) => {
+    const declared = manifest[key]
+    const paths = [declared === undefined ? './' + key : declared].flat().flatMap(value =>
+      typeof value === 'string' ? safePath(root, value, state.diagnostics, key) ?? [] : [])
+    const directories = paths.filter(path => statSync(path).isDirectory())
+    const files = new Set(paths.flatMap(path => directories.includes(path) ? listFiles(state, path) : [path]).filter(path => path.endsWith('.md')))
+    return [...files].flatMap((path) => {
+      const source = boundedSource(state, path)
+      if (source === undefined) return []
+      const { header, body } = splitFrontMatter(source.text)
+      let metadata: Record<string, unknown> = {}
+      // A document with an unreadable header still has a useful body.
+      try { metadata = object(parseYaml(header)) ?? {} } catch (_invalidYaml) { /* no metadata */ }
+      const text = (value: unknown): string | undefined => typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
+      const base = directories.find(directory => isContained(directory, path)) ?? dirname(path)
+      const description = text(metadata.description)
+      const tools = kind === 'agent' ? [metadata.tools].flat().flatMap(value => text(value) ?? []).join(', ') : ''
+      const problem = body === '' ? 'it is empty' : kind === 'agent' && description === undefined ? 'it has no description' : undefined
+      return [{
+        id: `${kind}:${relative(root, path).split(sep).join('/')}`, kind, path, body, sha256: source.sha256,
+        name: relative(base, path).split(sep).join(':').replace(/\.md$/, ''),
+        ...description !== undefined && { description }, ...tools !== '' && { tools }, ...problem !== undefined && { problem },
+      }]
+    })
+  })
 }
 
 /** Recompute the file-boundary fingerprint before activating an imported plugin.

@@ -4,7 +4,7 @@ import z from 'zod'
 import type { HookChange } from './types.ts'
 import { manualServers, storedServer } from './servers.ts'
 
-export { updateServers } from './servers.ts'
+export { requireInputs, updateServers } from './servers.ts'
 
 const diagnostic = z.object({
   code: z.enum(['unsupported-component', 'unsupported-hook', 'invalid-configuration', 'activation-failed']),
@@ -95,7 +95,7 @@ const item = z.object({
   hook: command.optional(),
   mcp: storedServer.optional(),
   id: z.string().min(1),
-  kind: z.enum(['skill', 'mcp', 'hook']),
+  kind: z.enum(['skill', 'prompt', 'agent', 'mcp', 'hook']),
   name: z.string(),
   enabled: z.boolean(),
   diagnostics: z.array(diagnostic),
@@ -107,6 +107,8 @@ const plugin = z.object({
   origin: z.enum(['claude', 'codex']),
   path: z.string(),
   fingerprint: z.string(),
+  /** Digest of the reviewed commands and agents. Absent for plugins installed before fi could activate them. */
+  documentsFingerprint: z.string().optional(),
   enabled: z.boolean(),
   items: z.array(item),
   diagnostics: z.array(diagnostic),

@@ -17,6 +17,7 @@
  */
 
 import type {} from '@deepseek-ai/dsh-client-ui-slots'
+import type { PluginEntryId } from '@deepseek-ai/dsh-plugin-manager/types'
 import type { ConfigForm, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
 
 /** The view the page asks a configuration entry for. */
@@ -35,6 +36,8 @@ export interface PluginRowRef {
   readonly moduleName: string
   /** Whether the row's entry runs. */
   readonly enabled: boolean
+  /** The Loader entry carrying the row, when exactly one live entry has its id. */
+  readonly entryId?: PluginEntryId
 }
 
 /** One bundle as a detail contribution sees it: the facts a contribution decides on, never the page's own state. */

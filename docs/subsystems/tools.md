@@ -526,9 +526,26 @@ presentAs(mode: ToolPresentationMode, select?: SdkSelection): () => void
  * Register globally or in the calling agent scope. Scoped tools shadow
  * globals; duplicates within one layer and the reserved `run_code` name fail.
  * @param definition - tool schema and callbacks. Keep schema fields stable until disposal. Re-register to publish changes.
+ * @param owner - plugin context the tool belongs to. A plugin that registers through an agent's context passes its own,
+ *   because the Plugins page lists and switches tools by plugin.
  * @returns the exact disposer that unregisters the tool.
  */
-register(definition: ToolDefinition): () => void
+register(definition: ToolDefinition, owner: Context = this.ctx): () => void
+
+/**
+ * List every registered tool, including withheld ones. A tool registered for several agents appears once for each.
+ * @returns names, descriptions and owning contexts, global tools first, then by agent.
+ */
+contributions(): OwnedContribution[]
+
+/**
+ * Hide selected tools from every agent, in schemas and in execution, until the calling context is disposed.
+ * An inherited tool of the same name becomes visible instead. Without one, the tools that name the hidden tool in
+ * `deniedWith` are hidden too. The name stays valid in {@link restrict}.
+ * @param rule - selects tools by name and owning context.
+ * @returns the exact disposer that shows them again.
+ */
+withhold(rule: WithholdRule): () => void
 
 /**
  * Restrict global tools for the calling agent scope. Empty filters, unknown
@@ -596,7 +613,7 @@ executionMode(exec: ToolExecutionInput): ToolExecutionMode
 async execute(exec: ToolExecutionInput): Promise<ToolExecutionResult>
 ```
 
-Types: [ScopeKey](scope.md)
+Types: [OwnedContribution](scope.md) · [ScopeKey](scope.md) · [WithholdRule](scope.md)
 
 Source: [`packages/core/tools/src/index.ts`](../../packages/core/tools/src/index.ts)
 

@@ -304,7 +304,9 @@ describe('web e2e: plugin configuration pages', () => {
       const switches = panel.getByRole('switch')
       await expect.poll(() => switches.count()).toBe(1)
       await panel.getByRole('button', { name: new RegExp('^' + origin) }).click()
-      await expect.poll(() => switches.count()).toBe(3)
+      // A Claude command is offered as a skill with its own switch. Codex plugins do not have commands.
+      const checked = ['true', 'true', ...origin === 'claude' ? ['true'] : [], 'false']
+      await expect.poll(() => switches.count()).toBe(checked.length)
       await panel.getByText('Greet a visitor.').waitFor()
       if (origin === 'claude') {
         await panel.getByText('daily', { exact: true }).click()
@@ -312,7 +314,7 @@ describe('web e2e: plugin configuration pages', () => {
         const snapshot = await captureStableAria(page, '[data-installed-plugin]', scaffold.workspaceCwd)
         await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'installed.expected.md'), snapshot.replaceAll(path, '<plugin>'), MODE)
       }
-      expect(await switches.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-checked')))).toEqual(['true', 'true', 'false'])
+      expect(await switches.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-checked')))).toEqual(checked)
       await switches.last().click()
       await expect.poll(() => switches.last().getAttribute('aria-checked')).toBe('true')
       const rescan = async () => {
@@ -325,7 +327,7 @@ describe('web e2e: plugin configuration pages', () => {
       await writeFile(join(skill, 'SKILL.md'), '---\nname: greet\ndescription: A changed greeting.\n---\nWelcome.\n')
       await rescan()
       await panel.getByText('插件已更新。请查看并启用所需组件。').waitFor()
-      expect(await switches.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-checked')))).toEqual(['true', 'false', 'false'])
+      expect(await switches.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-checked')))).toEqual(checked.map((_, index) => String(index === 0)))
       await panel.getByRole('button', { name: '移除', exact: true }).click()
       await panel.getByRole('button', { name: '确认移除' }).click()
       await panel.getByText('尚未从仓库或本地目录安装插件。').waitFor()

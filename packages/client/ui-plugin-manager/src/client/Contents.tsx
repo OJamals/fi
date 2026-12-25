@@ -77,9 +77,18 @@ export function ContentList({ t, items, control, row }: {
   </div>
 }
 
+/**
+ * Name declared settings that have no effect, so a person does not rely on them.
+ * @param props - localized copy and setting names.
+ * @returns one line of text.
+ */
+export function IgnoredSettings({ t, names }: { t: Translate; names: readonly string[] }): ReactNode {
+  return <div className={css.hint}>{t('contentIgnored', { names: names.join(', ') })}</div>
+}
+
 function ContentRow({ t, item, control }: { t: Translate; item: PluginContentItem; control: ReactNode }): ReactNode {
   const [open, setOpen] = useState(false)
-  const { kind, name, description, supported, text, truncated, hook, server } = item
+  const { kind, name, description, supported, reason, ignored, text, truncated, hook, server } = item
   const label = kind === 'other' ? COMPONENT_LABELS[name] : undefined
   const head = <>
     <span className={css.contentName}>
@@ -90,7 +99,7 @@ function ContentRow({ t, item, control }: { t: Translate; item: PluginContentIte
   </>
   return <div className={css.server}>
     <div className={css.serverHeader}>
-      {text || hook || server
+      {text || hook || server || reason || ignored
         ? <button type="button" className={css.disclosure} aria-expanded={open} onClick={() => { setOpen(!open) }}>
           {head}<IconChevronRightOutlineRegular size={14} aria-hidden="true" />
         </button>
@@ -98,11 +107,14 @@ function ContentRow({ t, item, control }: { t: Translate; item: PluginContentIte
       {control}
     </div>
     {open && <div className={css.body}>
+      {reason && <div className={css.hint}>{t('contentReason', { reason })}</div>}
+      {ignored && <IgnoredSettings t={t} names={ignored} />}
       {hook && <HookDetails t={t} hook={hook} />}
       {server && <>
         <div>{t(server.transport === 'stdio' ? 'localProcess' : 'remoteHttp')}</div>
         <code className={css.command}>{server.target}</code>
         {server.keys.length > 0 && <div className={css.hint}>{t('contentKeys', { keys: server.keys.join(', ') })}</div>}
+        {server.variables && <div className={css.hint}>{t('contentValues', { names: server.variables.join(', ') })}</div>}
       </>}
       {text && <pre className={`${css.command} ${css.document}`} tabIndex={0} aria-label={name}>{text}</pre>}
       {truncated && <div className={css.hint}>{t('contentTruncated')}</div>}
