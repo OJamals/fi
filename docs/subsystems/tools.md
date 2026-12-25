@@ -527,7 +527,7 @@ presentAs(mode: ToolPresentationMode, select?: SdkSelection): () => void
  * globals; duplicates within one layer and the reserved `run_code` name fail.
  * @param definition - tool schema and callbacks. Keep schema fields stable until disposal. Re-register to publish changes.
  * @param owner - plugin context the tool belongs to. A plugin that registers through an agent's context passes its own,
- *   because the Plugins page lists and switches tools by plugin.
+ *   because the agent's context does not identify the plugin's Loader entry.
  * @returns the exact disposer that unregisters the tool.
  */
 register(definition: ToolDefinition, owner: Context = this.ctx): () => void

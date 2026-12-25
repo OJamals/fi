@@ -133,7 +133,8 @@ Tool results append to the transcript. Enabling or disabling other tools, by ent
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- Component switches show what is registered now. Tools that a plugin adds to each session, such as those of Agent Teams, are listed only while a session is running. A plugin that registers through an agent's context must name itself as the owner; otherwise its tools are not listed. Components that an agent preset mounts are not listed either.
+- Component switches show what is registered now. Tools that a plugin adds to each session, such as those of Agent Teams, are listed only while a session is running. A plugin that registers through an agent's context must name itself as the owner; otherwise its tools are not listed. Only `ctx.tools.register()` accepts an owner, so commands and skills registered that way are never listed. Components that an agent preset mounts are not listed either.
+- Switching off every tool of a plugin leaves its system prompt text in place. Turn off the plugin to remove both.
 - Saved component choices apply only in profiles that mount the plugin manager.
 - Web approves the entire displayed pending group; it has no per-package selection.
 - Package replacements require restarting the process to load a fresh JavaScript module generation.

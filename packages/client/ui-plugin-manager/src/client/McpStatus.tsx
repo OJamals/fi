@@ -217,7 +217,9 @@ export function ServerRow({ t, rows, entry, profile, request, revision, test, bu
       </div>}
       {testing && <span role="status">{t('testing')}</span>}
       {!testing && value && (!rows.length || test) && (typeof value.result === 'string'
-        ? <div role="alert" className={css.error}>{t(failures[value.result])}</div>
+        ? <div role="alert" className={css.error}>
+          {t(value.result === 'access' && showOAuth && entry.oauth !== 'connected' ? 'testSignIn' : failures[value.result])}
+        </div>
         : <div className={css.status}><span>{t('mcpLastCheck')}</span>
           <span>{value.result === 1 ? t('connectedOne') : t('connected', { count: value.result })}</span></div>)}
       {entry?.variables && <Values key={revision} t={t} variables={entry.variables} busy={busy}

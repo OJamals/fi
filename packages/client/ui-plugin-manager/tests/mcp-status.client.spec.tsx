@@ -98,6 +98,15 @@ describe('saved server', () => {
     expect(screen.getByRole('switch', { name: 'Enable drop' }).getAttribute('aria-checked')).toBe('false')
   })
 
+  it.each([
+    ['offers sign-in', saved({ server: http }), true, en.testSignIn],
+    ['is signed in', saved({ server: http, oauth: 'connected' }), true, en.testAccess],
+    ['uses headers only', saved({ server: http }), false, en.testAccess],
+  ])('explains a refused test when the server %s', (_case, entry, oauth, message) => {
+    render(<ServerRow {...common()} entry={entry} rows={[]} test={{ serverName: 'notes', result: 'access', oauth }} />)
+    expect(screen.getByRole('alert').textContent).toBe(message)
+  })
+
   it('stays on sign-in when the authorization reply has no link and omits a blank client id', async () => {
     const props = common()
     render(<ServerRow {...props} entry={saved({ server: http })} rows={[]} test={{ serverName: 'notes', result: 'access', oauth: true }} />)

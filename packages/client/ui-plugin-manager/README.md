@@ -69,7 +69,7 @@ A row's switch on the bundle's page calls `pluginManager.setPluginEnabled`, whic
 
 ### Switching what a plugin provides
 
-Under the rows, **Provides** lists the tools, skills and commands that the running rows registered, each with a switch. A row's own page lists only that row's. A switch applies at once to every session, including running ones. If the Host cannot save it, the switch keeps its position and the section says so. A list longer than ten entries gets a filter. An empty list says that some plugins add tools only while a session is running. A bundle without a running row shows no section. The [plugin manager](../../boot/plugin-manager/README.md) owns the saved choices and their limits.
+Under the rows, **Provides** lists the tools, skills and commands that the running rows registered, each with a switch. A row's own page lists only that row's. A switch applies at once to every session, including running ones. If the Host cannot save it, the switch keeps its position and the section says so. A list longer than ten entries gets a filter. A plugin that registers none of these shows no section. The [plugin manager](../../boot/plugin-manager/README.md) owns the saved choices and their limits.
 
 ### Configuration pages
 

@@ -76,7 +76,8 @@ export class ComponentControls {
    * @param component - entry, kind and registered name.
    * @param enabled - whether sessions can use the component.
    */
-  async set({ entry, kind, name }: ComponentRef, enabled: boolean): Promise<void> {
+  async set(component: ComponentRef, enabled: boolean): Promise<void> {
+    const { entry, kind, name } = component
     const editor = this.ctx.get('configEditor')
     const own = this.ctx.fiber.entry
     if (!editor || !own) throw new Error('This profile cannot save component settings')

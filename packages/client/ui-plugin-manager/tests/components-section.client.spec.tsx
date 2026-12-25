@@ -73,11 +73,7 @@ it('reports a failed read and reads again on request', async () => {
   expect(screen.queryByRole('alert')).toBeNull()
 })
 
-it('explains an empty list and names a switched-off component that nothing registers now', async () => {
-  setup(async () => [])
-  expect(await screen.findByText(en.componentsEmpty)).toBeTruthy()
-  expect(screen.queryByText(en.componentsInfo)).toBeNull()
-  cleanup()
+it('names a switched-off component that nothing registers now', async () => {
   setup(async () => [{ ...item('tool', 'claim', false), description: '' }])
   expect((await screen.findByRole('listitem')).textContent).toBe('claim')
   expect(isOn('claim')).toBe(false)

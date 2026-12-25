@@ -20,7 +20,7 @@ export interface ComponentsFace {
 }
 
 /**
- * List the components of the open plugin or row. A page without a running row gets no section.
+ * List the components of the open plugin or row. A plugin without components adds nothing to its page.
  * @param props - localized copy, the open page's subject and Host requests.
  * @returns the section, a read failure with its retry action, or null.
  */
@@ -28,7 +28,6 @@ export function Components({ t, subject, list, setEnabled }: ComponentsFace & Pl
   const rows = subject.kind === 'bundle' ? subject.pkg.rows : subject.kind === 'row' ? [subject.row] : []
   const key = JSON.stringify(rows.flatMap(({ entryId, enabled }) => entryId && enabled ? [entryId] : []))
   const [components, setComponents] = useState<readonly ComponentInfo[]>([])
-  const [loaded, setLoaded] = useState(false)
   const [failure, setFailure] = useState<'read' | 'save'>()
   const [attempt, setAttempt] = useState(0)
   const [pending, setPending] = useState<string>()
@@ -36,18 +35,10 @@ export function Components({ t, subject, list, setEnabled }: ComponentsFace & Pl
   useEffect(() => {
     const entries = JSON.parse(key) as PluginEntryId[]
     setFailure(undefined)
-    if (entries.length === 0) {
-      setComponents([])
-      setLoaded(false)
-      return
-    }
+    if (entries.length === 0) { setComponents([]); return }
     let current = true
     list(entries).then(
-      (value) => {
-        if (!current) return
-        setComponents(value)
-        setLoaded(true)
-      },
+      (value) => { if (current) setComponents(value) },
       () => { if (current) setFailure('read') },
     )
     return () => { current = false }
@@ -70,8 +61,8 @@ export function Components({ t, subject, list, setEnabled }: ComponentsFace & Pl
       setPending(undefined)
     }
   }
-  if (!loaded && failure === undefined) return null
   const total = components.length
+  if (total === 0 && failure === undefined) return null
   return <section className={css.detailSection} data-plugin-components>
     <div className={css.sectionHead}>
       <h4 className={css.sectionTitle}>{t('componentsLabel')}</h4>
@@ -79,7 +70,7 @@ export function Components({ t, subject, list, setEnabled }: ComponentsFace & Pl
         {t('activeParts', { enabled: components.filter(item => item.enabled).length, total })}
       </span>}
     </div>
-    {loaded && <p className={css.status}>{t(total > 0 ? 'componentsInfo' : 'componentsEmpty')}</p>}
+    {total > 0 && <p className={css.status}>{t('componentsInfo')}</p>}
     {failure && <p className={css.reason} role="alert">
       {t(failure === 'read' ? 'componentsFailed' : 'componentSaveFailed')}
       {failure === 'read' && <> <Button size="sm" variant="outline" onClick={() => { setAttempt(value => value + 1) }}>{t('retry')}</Button></>}
