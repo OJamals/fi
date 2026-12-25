@@ -510,8 +510,9 @@ describe('dsh web keyless CLI smoke', () => {
         await expect.poll(() => requests.length, { timeout: 10_000 }).toBe(previous + 1)
       }
       for (const request of requests) expect(request.tools?.map(tool => tool.name)).toEqual(['run_code'])
-      for (const request of requests) expect(request.messages?.filter(message => message.role === 'system')).toEqual([])
-      const prompts = requests.map(request => request.system)
+      // The adapter appends each changed prompt as a system message; the latest one applies.
+      const prompts = requests.map(request => request.messages?.findLast(message => message.role === 'system')
+        ?.content?.map(block => block.text ?? '').join('') ?? request.system)
       expect(prompts[6]).not.toMatch(/Track every background job|Use the glob tool|Start independent subagent|web_search results/u)
       expect(prompts[15]).not.toContain('  read: {')
       expect(prompts[16]).toContain('  read: {')
