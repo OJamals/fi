@@ -28,6 +28,8 @@ The Provider ID is permanent because requests, saved sessions, model defaults, a
 
 Under **Model catalog**, choose **Fetch available models** to ask the endpoint which models it serves. The request uses the base URL, protocol, and key currently in the form, or a saved provider's stored key, and the reply opens a searchable picker: search, tick the models you want, and choose **Add selected**. Nothing is stored until you save or create the provider.
 
+Adding every model keeps the list automatic, so models the provider releases later appear on their own. Adding only some of them, or turning off **Automatically include new models from this API**, keeps the list as you saved it. Claude, Codex, and Grok lists also stay as saved when they hold models you edited, typed by hand, or saved before the provider's details changed; choose **Restore defaults** to make them automatic.
+
 Discovery reads the listing formats common gateways publish, but not every endpoint answers in one of them, so treat it as a convenience rather than a guarantee: when it fails or lists nothing, add the model ids by hand and they work just the same. A built-in provider is always answered from the installed catalog, even when its base URL points at a gateway, so fetch through a custom provider to see what the gateway really serves.
 
 ## Select a model

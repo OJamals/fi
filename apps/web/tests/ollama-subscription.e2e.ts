@@ -22,7 +22,7 @@ describe('web e2e: Ollama Cloud subscription', () => {
       if (url.hostname !== 'ollama.com') return originalFetch(input, init)
       expect(request.headers.get('authorization')).toMatch(/^[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+$/)
       if (url.pathname === '/api/me') return Promise.resolve(Response.json({ name: 'browser-user' }))
-      if (url.pathname === '/api/tags') return Promise.resolve(Response.json({ models: [{ model: 'test-model', capabilities: ['completion', 'tools'] }] }))
+      if (url.pathname === '/api/tags') return Promise.resolve(Response.json({ models: [{ model: 'test-model', capabilities: ['completion', 'tools'] }, { model: 'other-model', capabilities: ['completion'] }] }))
       if (url.pathname === '/api/show') return Promise.resolve(Response.json({ capabilities: ['completion', 'tools'], model_info: {} }))
       throw new Error('Unexpected Ollama browser fixture endpoint')
     }
@@ -56,6 +56,7 @@ describe('web e2e: Ollama Cloud subscription', () => {
     await dialog.getByLabel('Display name', { exact: true }).fill('My Ollama')
     await dialog.getByRole('button', { name: 'Fetch available models', exact: true }).click()
     const picker = page.getByRole('dialog', { name: 'Choose models to add', exact: true })
+    await picker.getByRole('button', { name: 'Deselect all', exact: true }).click()
     await picker.getByRole('checkbox').first().check()
     await picker.getByRole('button', { name: 'Add selected', exact: true }).click()
     expect(await dialog.getByLabel('API key', { exact: true }).count()).toBe(0)
@@ -65,6 +66,7 @@ describe('web e2e: Ollama Cloud subscription', () => {
     expect(profile).toContain('fi-ollama')
     expect(profile).toContain('displayName: My Ollama')
     expect(profile).toContain('test-model')
+    expect(profile).not.toContain('other-model')
     expect(profile).not.toContain('PRIVATE KEY')
     expect(await page.content()).not.toContain('PRIVATE KEY')
     for (const width of [1440, 390]) {

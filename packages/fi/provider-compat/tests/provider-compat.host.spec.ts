@@ -27,6 +27,7 @@ afterEach(() => { vi.unstubAllGlobals() })
  * stays mounted.
  */
 interface LiveModelsSession {
+  ctx: Context
   request(request: PiAiLiveModelsContext): Promise<readonly { id: string; name?: string }[]>
   dispose(): Promise<void>
 }
@@ -35,6 +36,7 @@ function mountLiveModels(config: Config = {}): LiveModelsSession {
   const ctx = new Context()
   apply(ctx, config)
   return {
+    ctx,
     request: request => ctx.waterfall('llm-pi-ai/live-models', request, () => Promise.resolve([])),
     dispose: () => ctx.fiber.dispose(),
   }
@@ -483,6 +485,18 @@ describe('live subscription model discovery', () => {
     expect(models).toEqual([{ id: 'claude-sonnet-4-7' }])
   })
 
+  it('keeps the display name Anthropic lists and leaves an unnamed or blank entry to its id', async () => {
+    stubFetch([() => Response.json({ data: [
+      { id: 'claude-opus-9', display_name: 'Claude Opus 9' },
+      { id: 'claude-blank', display_name: '' },
+      { id: 'claude-unnamed' },
+    ] })])
+
+    expect(await liveModelRequest({ provider: 'anthropic', apiKey: ANTHROPIC_OAUTH_TOKEN })).toEqual([
+      { id: 'claude-opus-9', name: 'Claude Opus 9' }, { id: 'claude-blank' }, { id: 'claude-unnamed' },
+    ])
+  })
+
   it('reads Codex\'s model manifest with account headers, dropping hidden entries', async () => {
     const settings = providerSettingsFor('codexCli')
     const requests = stubFetch([() => new Response(JSON.stringify({
@@ -585,6 +599,50 @@ describe('live subscription model discovery', () => {
     stubFetch([() => new Response(JSON.stringify({ unexpected: true }), { status: 200 })])
 
     await expect(liveModelRequest({ provider: 'anthropic', apiKey: ANTHROPIC_OAUTH_TOKEN })).resolves.toEqual([])
+  })
+
+  it.each([
+    ['anthropic', ANTHROPIC_OAUTH_TOKEN, { data: [{ id: 'claude-new' }] }],
+    ['openai-codex', CODEX_OAUTH_TOKEN, { models: [{ slug: 'gpt-new' }] }],
+    ['xai', GROK_OAUTH_TOKEN, { data: [{ id: 'grok-new' }] }],
+  ] as const)('warns once per distinct %s listing failure, again after a recovery, and never logs the token', async (provider, apiKey, listing) => {
+    stubFetch([
+      () => new Response('denied', { status: 403 }),
+      () => new Response('denied', { status: 403 }),
+      () => Response.json({ unexpected: true }),
+      () => { throw new TypeError(`"Bearer ${apiKey}" is an invalid header value`) },
+      () => Response.json(listing),
+      () => new Response('denied', { status: 403 }),
+    ])
+    const session = mountLiveModels({ liveModelDiscoveryCacheTtlMs: 1_000 })
+    const warn = vi.spyOn(session.ctx.logger, 'warn').mockImplementation(() => undefined)
+    vi.useFakeTimers()
+    try {
+      for (let attempt = 0; attempt < 6; attempt += 1) {
+        await session.request({ provider, apiKey })
+        vi.advanceTimersByTime(1_001)
+      }
+      const messages = warn.mock.calls.map(call => String(call[0]))
+      expect(messages.map(message => /\(([^)]+)\)$/.exec(message)?.[1]))
+        .toEqual(['HTTP 403', 'unrecognized reply', 'TypeError', 'HTTP 403'])
+      expect(messages.every(message => message.includes(`"${provider}"`))).toBe(true)
+      expect(messages.join('\n')).not.toContain(apiKey)
+    } finally {
+      vi.useRealTimers()
+      await session.dispose()
+    }
+  })
+
+  it.each([
+    ['anthropic', ANTHROPIC_OAUTH_TOKEN], ['openai-codex', CODEX_OAUTH_TOKEN], ['xai', GROK_OAUTH_TOKEN],
+  ] as const)('does not report a %s listing its caller cancelled', async (provider, apiKey) => {
+    vi.stubGlobal('fetch', () => Promise.reject(new Error('cancelled')))
+    const session = mountLiveModels()
+    const warn = vi.spyOn(session.ctx.logger, 'warn').mockImplementation(() => undefined)
+    try {
+      expect(await session.request({ provider, apiKey, signal: AbortSignal.abort() })).toEqual([])
+      expect(warn).not.toHaveBeenCalled()
+    } finally { await session.dispose() }
   })
 
   it('caches a successful listing for the configured TTL, then refreshes once it elapses', async () => {

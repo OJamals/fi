@@ -26,7 +26,7 @@ Re-listing after a fresh sign-in reuses the existing `llm/adapters-updated` anno
 
 ## Consequences
 
-A subscription account gains new models the moment pi-ai's installed catalog has not caught up, without a package release. An ambient or API-key route, and a curated `models` list, are never touched — the gate that decides whether a route may be augmented lives entirely in `llm-pi-ai`, never in the listener. A live-listing outage degrades to the installed catalog only: it cannot break `listModels`, `resolveModel`, a request, or discovery, because every failure path resolves to an empty live list rather than propagating.
+A subscription account gains new models the moment pi-ai's installed catalog has not caught up, without a package release. An ambient or API-key route, and a curated `models` list, are never touched — the gate that decides whether a route may be augmented lives entirely in `llm-pi-ai`, never in the listener. A live-listing outage degrades to the installed catalog only: it cannot break `listModels`, `resolveModel`, a request, or discovery, because every failure path resolves to an empty live list rather than propagating. The adapter logs a sign-in it cannot read or renew, and the listener logs a refused listing, once per route until it recovers. Without those warnings an expired sign-in looks the same as an up-to-date catalog.
 
 `@fi/provider-compat`'s cache is per plugin instance and per provider, not per account: a deployment routing more than one account through the same provider route sees whichever account's listing last refreshed until the next TTL boundary. Nothing here polls in the background; a cache only refreshes when `listModels`, discovery, or a request actually reaches that path after the TTL elapses.
 

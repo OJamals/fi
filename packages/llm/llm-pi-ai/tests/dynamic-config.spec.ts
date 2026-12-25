@@ -57,6 +57,29 @@ async function boot(
 }
 
 describe('login flows in a real composition', () => {
+  it('lists bundled models and logs an expired sign-in the provider refuses to renew', async () => {
+    const ctx = await boot(await home(), { providers: { anthropic: {} } })
+    const listener = vi.fn(() => Promise.resolve([{ id: 'claude-live' }]))
+    ctx.on('llm-pi-ai/live-models', listener)
+    const warn = vi.spyOn(Object.getPrototypeOf(ctx.logger) as typeof ctx.logger, 'warn').mockImplementation(() => undefined)
+    cleanups.push(() => { warn.mockRestore(); return Promise.resolve() })
+    await ctx.credentials.modifyRecord(LlmPiAi.recordKeyFor('anthropic'), () => Promise.resolve({
+      kind: 'grant',
+      payload: { type: 'oauth', access: 'expired-access-fixture', refresh: 'revoked-refresh-fixture', expires: 0 },
+    }))
+    vi.stubGlobal('fetch', () => Promise.resolve(new Response('{"error":"invalid_grant"}', { status: 400 })))
+
+    const models = (await ctx.llm.listModels('anthropic')).map(model => model.id)
+
+    expect(models).toEqual(getBuiltinModels('anthropic').map(model => model.id))
+    expect(models).toEqual(expect.arrayContaining(['claude-opus-5-6', 'claude-sonnet-5-6']))
+    expect(listener).not.toHaveBeenCalled()
+    expect(warn.mock.calls.map(call => String(call[0]))).toEqual([
+      'llm-pi-ai: the stored sign-in for route "anthropic" could not be used (oauth), so only bundled models'
+      + ' are listed; if this persists, sign in again on the Models page',
+    ])
+  })
+
   it.each([false, true])('announces a saved sign-in with configured routes: %s', async (configured) => {
     const ctx = await boot(await home(), configured ? { providers: { deepseek: {} } } : {}, { authorization: true })
     const changed = vi.fn()

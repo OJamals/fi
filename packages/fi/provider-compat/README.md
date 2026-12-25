@@ -41,11 +41,11 @@ This plugin also answers `@deepseek-ai/dsh-llm-pi-ai`'s optional `llm-pi-ai/live
 
 | Provider | Request | Kept |
 |---|---|---|
-| `anthropic` | `GET https://api.anthropic.com/v1/models?limit=1000` with the Claude Code OAuth header set | `data[].id` starting with `claude-` |
+| `anthropic` | `GET https://api.anthropic.com/v1/models?limit=1000` with the Claude Code OAuth header set | `data[].id` starting with `claude-`, with `display_name` |
 | `openai-codex` | `GET {codexCli.baseUrl}{codexCli.modelsPath}?client_version={codexCli.version}` with Codex account headers, `Accept: application/json`, and `If-None-Match` reuse of the previous ETag | `models[]` with usable `slug`/`display_name`, dropping `visibility: "hide"` |
 | `xai` | `GET {grokCode.cliBaseUrl}/models` with Grok CLI headers | `data[].id` |
 
-Every fetch runs against a 10-second timeout and a bounded response size, and any failure at any stage — network, non-2xx, a 304 with no cached list yet, a malformed body — resolves to the last cached list, or an empty list before any fetch has ever succeeded; the caller merges that into the installed catalog unchanged, so an outage never breaks listing or requests. Nothing here logs the resolved token, and nothing here polls in the background — each provider's cache is checked (and, once its TTL elapses, refreshed) only when `listModels`, discovery, or a request actually reaches this path.
+Every fetch runs against a 10-second timeout and a bounded response size, and any failure at any stage — network, non-2xx, a 304 with no cached list yet, a malformed body — resolves to the last cached list, or an empty list before any fetch has ever succeeded; the caller merges that into the installed catalog unchanged, so an outage never breaks listing or requests. A failed listing logs one warning per route with the HTTP status or error name, then stays quiet until the failure changes or a listing succeeds; cancelled requests are not logged. Error messages are omitted because an invalid-header error quotes the bearer token. Nothing here polls in the background — each provider's cache is checked (and, once its TTL elapses, refreshed) only when `listModels`, discovery, or a request actually reaches this path.
 
 ### Synchronize an existing canonical snapshot
 
@@ -65,7 +65,7 @@ The update command imports auth2api's updater module instead of copying its rele
 node scripts/fi-provider-settings-update.mjs --check
 ```
 
-Remove `--check` to atomically update FI's snapshot with the hash-pinned vendored updater. The daily [FI provider settings workflow](../../../.github/workflows/fi-provider-settings-update.yml) opens or updates a review when public metadata changes. A newer public release does not advance `fingerprintCapturedVersion`; a fresh redacted capture remains a separate review action.
+Remove `--check` to atomically update FI's snapshot with the hash-pinned vendored updater. The daily [FI provider settings workflow](../../../.github/workflows/fi-provider-settings-update.yml) opens or updates a review when public metadata changes. It runs only where GitHub Actions is enabled; elsewhere, run the command locally. A newer public release does not advance `fingerprintCapturedVersion`; a fresh redacted capture remains a separate review action.
 
 -----
 
@@ -81,7 +81,7 @@ Each plugin instance owns a stable connector. The patched pi-ai cache partitions
 
 The maintained `ws` connector uses pi-ai's existing HTTP/HTTPS/ALL_PROXY and NO_PROXY resolution, including provider environment overrides, and a maintained HTTPS proxy agent. It disables redirects and compression, enforces the configured message bound, and preserves SDK connect timeout and request cancellation. Socket closure removes its ownership registration synchronously. Plugin disposal retires only its connector's cache and fallback entries, terminates pending and open sockets, and awaits closure. Already dispatched HTTP requests remain owned by their caller's request signal.
 
-The [pinned patch record](pi-ai-patch.pin.json) records the npm version, integrity, pristine dist-file hashes, patch hash, and retirement condition. The patch adds no Node imports to pi-ai and leaves its factory-absent constructor path unchanged. The generated metadata and vendored updater remain byte-stable auth2api projections; release updates never imply a new fingerprint capture. The pi-ai 1.10.0 patch also carries Gemini tool signatures through OpenAI-compatible Completions replay. The SDK parses streamed tool arguments incrementally.
+The [pinned patch record](pi-ai-patch.pin.json) records the npm version, integrity, pristine dist-file hashes, patch hash, and retirement condition. The patch adds no Node imports to pi-ai and leaves its factory-absent constructor path unchanged. The generated metadata and vendored updater remain byte-stable auth2api projections; release updates never imply a new fingerprint capture. The pi-ai 1.11.0 patch also carries Gemini tool signatures through OpenAI-compatible Completions replay. The SDK parses streamed tool arguments incrementally.
 
 </details>
 

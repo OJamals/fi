@@ -4,7 +4,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { SubscriptionProvider } from './headers.ts'
 import { subscriptionFetch } from './fetch.ts'
-import { createLiveModelCaches, fetchLiveModels } from './live-models.ts'
+import { createLiveModelCaches, fetchLiveModels, type LiveListingObserver } from './live-models.ts'
 import { subscriptionWebSocket, subscriptionWebSocketConnector } from './websocket.ts'
 
 export * from './fetch.ts'
@@ -86,10 +86,21 @@ export function apply(ctx: Context, config: Config = {}): void {
   // One set of caches per plugin instance: two mounts (or two tests) never
   // share a cached listing, and a mount's caches disappear with it.
   const caches = createLiveModelCaches(resolved.liveModelDiscoveryCacheTtlMs)
+  const failing = new Map<SubscriptionProvider, string>()
+  const observe: LiveListingObserver = (provider, failure) => {
+    if (failure === undefined) {
+      failing.delete(provider)
+      return
+    }
+    // The picker re-lists every few minutes, so an unchanged failure is logged once.
+    if (failing.get(provider) === failure) return
+    failing.set(provider, failure)
+    ctx.logger.warn(`fi-provider-compat: could not refresh the live model list for "${provider}"; new models may be missing (${failure})`)
+  }
   ctx.on('llm-pi-ai/live-models', async (request, next) => {
     const downstream = await next()
     if (!subscriptionProvider(request.provider)) return downstream
-    const live = await fetchLiveModels({ ...request, provider: request.provider }, caches)
+    const live = await fetchLiveModels({ ...request, provider: request.provider }, caches, observe)
     return [...downstream, ...live]
   })
 }

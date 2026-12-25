@@ -82,6 +82,17 @@ export interface ModelListEditorProps {
   onChange: (models: ModelDraft[]) => void
   /** Remove the user-owned array and return to inheritance; absent on a create. */
   onReset?: () => void
+  /**
+   * Whether the route serves every fetched model without a list. Adding all of
+   * them then calls {@link onReset}, unless a row holds something the provider
+   * did not list.
+   */
+  automaticWhenUnset?: boolean
+  /**
+   * Called with the fetched ids when the rows cover all of them and the list
+   * is kept; absent when the route cannot include new models beside a list.
+   */
+  onAdoptAll?: ((ids: readonly string[]) => void) | undefined
   /** Endpoint facts for the fetch action. */
   probe: ProbeTarget
   /**
@@ -150,6 +161,23 @@ export function adopt(candidate: LlmDiscoveredModel, inputField: 'input' | 'inpu
     ...candidate.maxTokens === undefined ? {} : { maxTokens: candidate.maxTokens },
     ...candidate.inputModalities === undefined ? {} : { [inputField]: [...candidate.inputModalities] },
   }
+}
+
+/** Compare two rows field by field, regardless of field order. */
+function sameModel(left: ModelDraft, right: ModelDraft): boolean {
+  const fields = (model: ModelDraft): string => JSON.stringify(Object.keys(model).sort().map(key => [key, model[key]]))
+  return fields(left) === fields(right)
+}
+
+/**
+ * Whether the rows still hold every model of a complete adoption. Deleting one
+ * makes the list a selection again.
+ * @param models - drafted rows.
+ * @param adopted - ids reported by {@link ModelListEditorProps.onAdoptAll}, if any.
+ * @returns whether new models should join the list automatically.
+ */
+export function coversAdopted(models: readonly ModelDraft[], adopted: readonly string[] | undefined): boolean {
+  return adopted !== undefined && adopted.every(id => models.some(model => model['id'] === id))
 }
 
 /**
@@ -293,6 +321,20 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
     }
   }
 
+  const resetModels = (): void => {
+    setEditing(new Map())
+    setExpanded(new Set())
+    props.onReset?.()
+  }
+
+  // ID-only adapters intersect the list with their catalog, so an id the
+  // provider no longer offers has no effect there and cannot be lost.
+  const fetchedRows = new Map(candidates?.map(candidate => [candidate.id, adopt(candidate, inputField)]))
+  const resetsWhenComplete = props.automaticWhenUnset === true && (props.idsOnly === true || models.every((model) => {
+    const fetched = fetchedRows.get(textOf(model, 'id'))
+    return fetched !== undefined && sameModel(model, fetched)
+  }))
+
   const closePicker = (): void => {
     setCandidates(undefined)
     setPicked(new Set())
@@ -311,8 +353,15 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
       // without an id is not yet a model and the create/apply gates refuse it.
       byId.set(candidate.id, byId.get(candidate.id) ?? adopt(candidate, inputField))
     }
-    onChange([...byId.values()])
     closePicker()
+    if (picked.size > 0 && candidates.every(candidate => byId.has(candidate.id))) {
+      if (resetsWhenComplete) {
+        resetModels()
+        return
+      }
+      props.onAdoptAll?.(candidates.map(candidate => candidate.id))
+    }
+    onChange([...byId.values()])
   }
 
   const toggle = (id: string): void => {
@@ -365,11 +414,7 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
               type="button"
               className={styles['linkButton']}
               disabled={disabled}
-              onClick={() => {
-                setEditing(new Map())
-                setExpanded(new Set())
-                props.onReset?.()
-              }}
+              onClick={resetModels}
             >
               {t('resetModels')}
             </button>
@@ -447,7 +492,7 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
         onClose={closePicker}
         title={t('fetchTitle')}
         closeLabel={t('close')}
-        description={t('fetchDescription')}
+        description={t(resetsWhenComplete || props.onAdoptAll !== undefined ? 'fetchDescriptionAutomatic' : 'fetchDescription')}
         className={styles['fetchDialog'] as string}
         footer={(
           <>

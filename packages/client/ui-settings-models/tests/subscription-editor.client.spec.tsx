@@ -54,7 +54,7 @@ it('ignores an unexpected save failure after unmount', async () => {
   expect(onClose).not.toHaveBeenCalled()
 })
 
-function mount(provider: string, models?: JsonValue, readOnly = false) {
+function mount(provider: string, models?: JsonValue, readOnly = false, pinned?: JsonValue) {
   const idsOnly = provider === 'antigravity' || provider === 'opencode-console'
   const ns = provider === 'antigravity' ? 'fi-antigravity' : idsOnly ? 'fi-opencode' : 'llm-pi-ai'
   const profile = { reasoning: 'high', ...(models === undefined ? {} : { models }) }
@@ -64,6 +64,7 @@ function mount(provider: string, models?: JsonValue, readOnly = false) {
       displayName: Schema.string(), models: Schema.array(idsOnly ? Schema.string() : Schema.object({ id: Schema.string() })),
     })) }).toJSON())) as JsonValue,
     value: { providers: { [provider]: profile } }, user: { providers: { [provider]: profile } },
+    ...pinned === undefined ? {} : { base: { providers: { [provider]: { models: pinned } } } },
   }
   const operations = {
     describeCredential: vi.fn<ModelsOperations['describeCredential']>(),
@@ -117,6 +118,83 @@ describe.each(['antigravity', 'opencode-console', 'anthropic', 'openai-codex', '
     await screen.findByText(en.conflict)
     expect(onClose).not.toHaveBeenCalled()
   })
+})
+
+/** Fetch the two scripted models and add whatever the picker has ticked. */
+async function addFetched(): Promise<void> {
+  fireEvent.click(screen.getByRole('button', { name: en.fetchModels }))
+  await screen.findByRole('checkbox', { name: 'second' })
+  fireEvent.click(screen.getByRole('button', { name: en.fetchAdopt }))
+}
+
+describe.each(['antigravity', 'opencode-console', 'anthropic', 'openai-codex', 'xai'])('%s automatic model list', (provider) => {
+  const idsOnly = provider === 'antigravity' || provider === 'opencode-console'
+
+  it('stays automatic when every fetched model is added', async () => {
+    const { operations, onClose } = mount(provider)
+    fireEvent.click(screen.getByRole('button', { name: en.fetchModels }))
+    await screen.findByText(en.fetchDescriptionAutomatic)
+    fireEvent.click(screen.getByRole('button', { name: en.fetchAdopt }))
+    expect(screen.queryByLabelText(`${en.modelId} 1`)).toBeNull()
+    expect(screen.getByText(en.modelsAutomatic)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: en.apply }))
+    await waitFor(() => { expect(onClose).toHaveBeenCalledWith(true) })
+    expect(operations.writeSettings).not.toHaveBeenCalled()
+  })
+
+  it('returns a saved list to automatic once the missing models are added', async () => {
+    const { operations, ns } = mount(provider, idsOnly ? ['first'] : [{ contextWindow: 100_000, name: 'First', id: 'first' }])
+    await addFetched()
+    fireEvent.click(screen.getByRole('button', { name: en.apply }))
+    await waitFor(() => { expect(operations.writeSettings).toHaveBeenCalledWith(ns, [
+      { op: 'unset', path: ['providers', provider, 'models'] },
+    ], 7) })
+  })
+
+  it('saves the full list over one pinned by the composition', async () => {
+    const { operations, ns } = mount(provider, undefined, false, idsOnly ? ['first'] : [{ id: 'first' }])
+    fireEvent.click(screen.getByRole('button', { name: en.fetchModels }))
+    await screen.findByText(en.fetchDescription)
+    fireEvent.click(screen.getByRole('button', { name: en.fetchAdopt }))
+    fireEvent.click(screen.getByRole('button', { name: en.apply }))
+    await waitFor(() => { expect(operations.writeSettings).toHaveBeenCalledWith(ns, [
+      { op: 'set', path: ['providers', provider, 'models'],
+        value: idsOnly ? ['first', 'second'] : [{ id: 'first' }, { id: 'second', name: 'Second' }] },
+    ], 7) })
+  })
+})
+
+it('leaves a complete saved list alone until a model is ticked', async () => {
+  const { operations, onClose } = mount('antigravity', ['first', 'second'])
+  await addFetched()
+  fireEvent.click(screen.getByRole('button', { name: en.apply }))
+  await waitFor(() => { expect(onClose).toHaveBeenCalledWith(true) })
+  expect(operations.writeSettings).not.toHaveBeenCalled()
+})
+
+it('ignores saved ids the subscription no longer offers', async () => {
+  const { operations } = mount('antigravity', ['retired', 'first'])
+  await addFetched()
+  fireEvent.click(screen.getByRole('button', { name: en.apply }))
+  await waitFor(() => { expect(operations.writeSettings).toHaveBeenCalledWith('fi-antigravity', [
+    { op: 'unset', path: ['providers', 'antigravity', 'models'] },
+  ], 7) })
+})
+
+it.each([
+  ['an edited row', { id: 'first', name: 'Mine', contextWindow: 100_000 }],
+  ['a row the provider did not list', { id: 'by-hand' }],
+])('keeps a subscription list holding %s', async (_label, row) => {
+  const { operations } = mount('anthropic', [row])
+  fireEvent.click(screen.getByRole('button', { name: en.fetchModels }))
+  await screen.findByText(en.fetchDescription)
+  fireEvent.click(screen.getByRole('button', { name: en.fetchAdopt }))
+  fireEvent.click(screen.getByRole('button', { name: en.apply }))
+  await waitFor(() => { expect(operations.writeSettings).toHaveBeenCalledWith('llm-pi-ai', [
+    { op: 'set', path: ['providers', 'anthropic', 'models'], value: [
+      row, ...row.id === 'first' ? [] : [{ id: 'first', name: 'First', contextWindow: 100_000 }], { id: 'second', name: 'Second' },
+    ] },
+  ], 7) })
 })
 
 it('retains hidden pi-ai metadata when editing a visible model field', async () => {
