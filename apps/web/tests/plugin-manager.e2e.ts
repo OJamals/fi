@@ -126,7 +126,7 @@ describe('web e2e: plugin manager', () => {
         const actions = panel.locator(':scope > header > div:last-child button')
         expect(await actions.count()).toBe(3)
         expect(await panel.getByRole('button', { name: '刷新', exact: true }).isDisabled()).toBe(true)
-        expect(await panel.getByRole('button', { name: '插件仓库', exact: true }).isEnabled()).toBe(true)
+        expect(await panel.getByRole('button', { name: '插件目录', exact: true }).isEnabled()).toBe(true)
         expect(await panel.getByRole('button', { name: '添加插件', exact: true }).isDisabled()).toBe(true)
         expect(await panel.getByRole('button', { name: '插件说明' }).isEnabled()).toBe(true)
         const loadingAria = await captureStableAria(probe, '[data-plugin-panel]', scaffold.workspaceCwd)
@@ -270,7 +270,7 @@ describe('web e2e: plugin manager', () => {
 
         await add.focus()
         await probe.keyboard.press('Shift+Tab')
-        expect(await panel.getByRole('button', { name: '插件仓库' }).evaluate(element => element === document.activeElement)).toBe(true)
+        expect(await panel.getByRole('button', { name: '插件目录' }).evaluate(element => element === document.activeElement)).toBe(true)
         await probe.keyboard.press('Shift+Tab')
         expect(await refresh.evaluate(element => element === document.activeElement)).toBe(true)
         await probe.clock.runFor(499)

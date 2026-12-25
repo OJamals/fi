@@ -23,6 +23,7 @@ import type {} from '@deepseek-ai/dsh-plugin-manager/types'
 import { activityFace, ComputerActivity } from './ComputerActivity.tsx'
 import { ComputerUseCard, type ComputerUseProps } from './ComputerUseCard.tsx'
 import { createMcpMonitor } from './mcp-monitor.ts'
+import type { DirectoryActions } from './Directory.tsx'
 import { IntegrationSection, IntegrationCard, type IntegrationProps } from './IntegrationCard.tsx'
 import { PluginManagerPage } from './PluginManagerPage.tsx'
 import { PluginRefreshToast, type PluginRefreshToastFace } from './PluginRefreshToast.tsx'
@@ -165,9 +166,33 @@ export function apply(ctx: ClientContext): void {
       inject: () => ({ kind, request, ...monitor }),
     }, IntegrationSection))
   }
+  const directory: DirectoryActions = {
+    list: async (source) => {
+      const result = await ctx.remote.pluginRegistryProbe.directory(source)
+      if (!result.ok) throw new Error(result.error.message)
+      return result.value
+    },
+    images: async (source, names, receive, signal) => {
+      for await (const image of ctx.remote.pluginRegistryProbe.directoryImages(source, names, signal)) receive(image)
+    },
+    contents: async (target) => {
+      const result = await ctx.remote.pluginRegistryProbe.pluginContents(target)
+      if (!result.ok) throw new Error(result.error.message)
+      return result.value
+    },
+    installPackage: (name) => {
+      face.openInstall()
+      face.editInstallSpec(name)
+    },
+    openPackage: (name) => {
+      /* v8 ignore next -- the Plugins page provides navigation and the slot that renders this card together */
+      ctx.get('pluginNavigation')?.openBundle(name)
+    },
+    language: () => ctx.locale.getSnapshot().active,
+  }
   ctx.slots.inject('plugins.item', () => ctx.slots.register({
     name: 'plugins.item', id: 'repositories', order: -10, label: () => t('repositories'), locale: NS,
-    inject: () => ({ request, ...monitor }),
+    inject: () => ({ request, ...monitor, directory, hooks: { ...monitor.hooks, pluginManager: face.hooks.pluginManager } }),
   }, IntegrationCard))
   ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
     name: 'sidebar.panellist',

@@ -13,7 +13,7 @@ import type { McpConnectionView } from '@deepseek-ai/dsh-plugin-compat/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { activityFace } from '../src/client/ComputerActivity.tsx'
 import type { ComputerUseProps } from '../src/client/ComputerUseCard.tsx'
-import type { IntegrationProps } from '../src/client/IntegrationCard.tsx'
+import type { DirectoryProps, IntegrationProps } from '../src/client/IntegrationCard.tsx'
 import { apply, inject } from '../src/client/index.ts'
 import type { createMcpMonitor } from '../src/client/mcp-monitor.ts'
 
@@ -38,6 +38,9 @@ async function bench() {
     fastest: vi.fn(async () => ok(null)),
     integrations: vi.fn(async (): Promise<Result<object | null>> => ok(null)),
     computerUse: vi.fn(async (): Promise<Result<object | null>> => ok(null)),
+    directory: vi.fn(async (): Promise<Result<object | null>> => ok(null)),
+    pluginContents: vi.fn(async (): Promise<Result<object | null>> => ok(null)),
+    directoryImages: vi.fn(async function* () { yield { name: 'notes', image: 'data:image/png;base64,AA==' } }),
     watchMcp: vi.fn(),
     watchComputerUse: vi.fn(),
   }
@@ -58,11 +61,12 @@ async function bench() {
     settings: { describe: vi.fn(async () => ok({ writable: true, hasDocument: true, namespaces: [] })) },
     pluginInventory: { list: vi.fn(async () => ok({ entries: [], managementAvailable: true })) },
     pluginRegistryProbe: probe,
-    pluginManager: { profileMcp },
+    pluginManager: { profileMcp, registries: vi.fn(async () => ok({ registry: null, fallbackRegistries: [], resolved: null })) },
     $stream,
   })
   const panelInfo = createSnapshotStore<PanelInfo>({ activePanelId: null })
-  ctx.provide('layout', { panelInfo, selectPanel: vi.fn(), beginNavigation: () => new AbortController().signal,
+  const selectPanel = vi.fn()
+  ctx.provide('layout', { panelInfo, selectPanel, beginNavigation: () => new AbortController().signal,
     toggleSidebar: vi.fn(), openRightbar: vi.fn(), closeRightbar: vi.fn() })
   await ctx.plugin(settings).await()
   const slots = ctx.get('slots') as SlotRegistry
@@ -80,7 +84,7 @@ async function bench() {
     if (!entry?.inject) throw new Error(`Missing ${name} ${id}`)
     return (entry.inject as (sessionId?: SessionId) => object)(arg)
   }
-  return { ctx, slots, probe, profileMcp, $stream, frames, accept, dispose, face }
+  return { ctx, slots, selectPanel, probe, profileMcp, $stream, frames, accept, dispose, face }
 }
 
 describe('contributed cards and sections', () => {
@@ -88,7 +92,7 @@ describe('contributed cards and sections', () => {
     const b = await bench()
     const labels = (name: 'plugins.item' | 'settings.section') => b.slots.entries(name)
       .map(({ options }) => [options.id, resolveSlotLabel(options.label)])
-    expect(labels('plugins.item')).toEqual([['repositories', 'Plugin repositories'], ['computerUse', 'Computer Use']])
+    expect(labels('plugins.item')).toEqual([['repositories', 'Plugin directory'], ['computerUse', 'Computer Use']])
     expect(labels('settings.section')).toEqual([['hooks', 'Hooks'], ['mcp', 'MCP servers']])
   })
 
@@ -102,6 +106,40 @@ describe('contributed cards and sections', () => {
     expect(b.probe.integrations).toHaveBeenLastCalledWith({ action: 'list' })
     b.probe.integrations.mockResolvedValueOnce(refused)
     await expect(request({ action: 'list' })).rejects.toThrow('host refused')
+  })
+
+  it('reads the plugin directory from the Host and surfaces a refusal', async () => {
+    const b = await bench()
+    const { directory } = b.face('plugins.item', 'repositories') as DirectoryProps
+    b.probe.directory.mockResolvedValueOnce(ok({ entries: [] }))
+    expect(await directory.list('codex')).toEqual({ entries: [] })
+    expect(b.probe.directory).toHaveBeenLastCalledWith('codex')
+    b.probe.directory.mockResolvedValueOnce(refused)
+    await expect(directory.list('codex')).rejects.toThrow('host refused')
+    const target = { kind: 'directory', source: 'claude', name: 'notes' } as const
+    expect(await directory.contents(target)).toBeNull()
+    expect(b.probe.pluginContents).toHaveBeenLastCalledWith(target)
+    b.probe.pluginContents.mockResolvedValueOnce(refused)
+    await expect(directory.contents(target)).rejects.toThrow('host refused')
+    const receive = vi.fn()
+    const { signal } = new AbortController()
+    await directory.images('claude', ['notes'], receive, signal)
+    expect(b.probe.directoryImages).toHaveBeenCalledExactlyOnceWith('claude', ['notes'], signal)
+    expect(receive).toHaveBeenCalledExactlyOnceWith({ name: 'notes', image: 'data:image/png;base64,AA==' })
+    expect(directory.language()).toBe('en')
+  })
+
+  it('opens the npm install dialog and installed package pages from the directory', async () => {
+    const b = await bench()
+    const { directory } = b.face('plugins.item', 'repositories') as DirectoryProps
+    const main = b.slots.entries('main').find(item => item.options.key === 'plugins')
+    if (!main?.inject) throw new Error('Missing the Plugins page')
+    type Manager = { getSnapshot: () => { install: { open: boolean; spec: string } } }
+    const { hooks } = (main.inject as () => { hooks: { pluginManager: Manager } })()
+    directory.installPackage('dsh-notes')
+    expect(hooks.pluginManager.getSnapshot()).toMatchObject({ install: { open: true, spec: 'dsh-notes' } })
+    directory.openPackage('dsh-notes')
+    expect(b.selectPanel).toHaveBeenCalledOnce()
   })
 
   it('sends Computer Use actions in the current language and surfaces a Host refusal', async () => {

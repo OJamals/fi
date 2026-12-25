@@ -302,6 +302,29 @@ async resolveForWorkspace(cwd: string | undefined): Promise<readonly ResolvedMan
 async integrations(request: IntegrationRequest): Promise<IntegrationSettings>
 
 /**
+ * List one publisher's plugins for the directory.
+ * @param source - publisher catalog.
+ * @returns entries, their order and whether they come from an older copy.
+ */
+async directory(source: DirectorySource): Promise<PluginDirectory>
+
+/**
+ * Fetch images for the directory entries a page displays.
+ * @param source - publisher catalog.
+ * @param names - displayed entry names.
+ * @param signal - ends when the page stops displaying them.
+ * @returns each image as it arrives. Entries without a usable image are omitted.
+ */
+async *directoryImages(source: DirectorySource, names: readonly string[], signal: AbortSignal): AsyncIterable<DirectoryImage>
+
+/**
+ * Describe what a plugin declares. Nothing runs, and a listed plugin's temporary copy is deleted afterwards.
+ * @param target - installed plugin or directory entry.
+ * @returns details, components and the reasons it cannot be installed.
+ */
+async contents(target: PluginContentsTarget): Promise<PluginContents>
+
+/**
  * Observe running profile clients and sessions matching the reviewed manual settings.
  * @param revision - registry revision displayed by the caller.
  * @param signal - ends observation when the page closes.

@@ -252,6 +252,19 @@ function requireServices(
   )
 }
 
+/**
+ * Convert a scanned hook to the command shown before approval.
+ * @param hook - scanned hook.
+ * @returns the original command text with its matcher and timeout.
+ */
+export function hookPreview(hook: PluginHook): HookCommand {
+  return {
+    command: hook.template ?? hook.command,
+    ...hook.matcher !== undefined && { matcher: hook.matcher },
+    ...hook.timeoutSec !== undefined && { timeoutSec: hook.timeoutSec },
+  }
+}
+
 /** Derive the editable server from a scanned declaration, preserving its scoped namespace.
  * @param inventory - verified plugin root and identity.
  * @param server - scanner-validated MCP declaration.

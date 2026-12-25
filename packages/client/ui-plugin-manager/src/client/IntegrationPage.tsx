@@ -2,37 +2,56 @@ export { ComputerUsePage } from './ComputerUsePage.tsx'
 
 /** Host-owned integrations. Each mutation replaces the displayed revision with the committed snapshot. */
 import clsx from 'clsx'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Button, Input, StateDot, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { IntegrationRequest, IntegrationSettings, ManualServer, McpConnectionView, ServerChange } from '@deepseek-ai/dsh-plugin-compat/types'
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Button, Input, SegmentedControl, StateDot, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { IntegrationRequest, IntegrationSettings, ManagedPluginId, ManualServer, McpConnectionView, ServerChange } from '@deepseek-ai/dsh-plugin-compat/types'
 import type { ProfileMcpChange, ProfileMcpServer } from '@deepseek-ai/dsh-plugin-manager/types'
 import type { IntegrationProps } from './IntegrationCard.tsx'
 import { ServerRow } from './McpStatus.tsx'
-import { HookDetails, HookSettingsPage } from './HookSettingsPage.tsx'
+import { Directory, reveal, type DirectoryActions } from './Directory.tsx'
+import { HookSettingsPage } from './HookSettingsPage.tsx'
+import { InstalledPlugins } from './InstalledPlugins.tsx'
+import type { CardParts } from './PluginCard.tsx'
 import { Repositories } from './Repositories.tsx'
 import type { Translate } from './presentation.ts'
 import css from './IntegrationPage.module.css'
 
 type Saved = IntegrationSettings['servers'][number]
 type Editor = Saved | 'new'
-const itemLabels = { skill: 'skillKind', mcp: 'mcpKind', hook: 'hookKind' } as const
+const tabs = { browse: 'tabBrowse', installed: 'tabInstalled', sources: 'tabSources' } as const
+type Tab = keyof typeof tabs
+
+/** The plugin directory needs catalog reads and installed npm packages. The settings sections need neither. */
+type IntegrationPageProps = IntegrationProps & (
+  | { readonly kind: 'mcp' | 'hooks'; readonly directory?: never; readonly packages?: never; readonly cards?: never }
+  | {
+    readonly kind: 'repositories'
+    readonly directory: DirectoryActions
+    readonly packages: ReadonlySet<string>
+    readonly cards: CardParts
+  }
+)
 
 /**
  * Show the selected registry list, its consent controls and the active editor.
  * @param props - host action, card identity and localized copy.
  * @returns one integrations page.
  */
-export function IntegrationPage({ t, request, kind, useMcpInventory, watchMcp, profileMcp }: IntegrationProps & { kind: 'repositories' | 'mcp' | 'hooks' }): ReactNode {
+export function IntegrationPage({
+  t, request, kind, useMcpInventory, watchMcp, profileMcp, directory, packages, cards,
+}: IntegrationPageProps): ReactNode {
   const [settings, setSettings] = useState<IntegrationSettings | null>()
   const [error, setError] = useState('')
   const [pending, setPending] = useState<IntegrationRequest>()
   const [profileRows, setProfileRows] = useState<ProfileMcpServer[]>([])
   const [changingProfile, setChangingProfile] = useState(false)
   const busy = pending !== undefined || changingProfile
-  const [notice, setNotice] = useState<'savedIntegration' | 'profileSaved' | 'restartNotice' | 'rescanned' | 'unchanged'>()
-  const [confirm, setConfirm] = useState('')
+  const [notice, setNotice] = useState<'savedIntegration' | 'profileSaved' | 'restartNotice' | 'rescanned' | 'unchanged' | 'pluginAdded'>()
   const [editor, setEditor] = useState<Editor>()
-  const [path, setPath] = useState('')
+  const id = useId()
+  const [tab, setTab] = useState<Tab>('browse')
+  const [opened, setOpened] = useState<ManagedPluginId>()
+  const root = useRef<HTMLDivElement>(null)
   const serial = useRef(0)
   const inventory = useMcpInventory(snapshot => snapshot)
   const [refresh, setRefresh] = useState(0)
@@ -63,11 +82,10 @@ export function IntegrationPage({ t, request, kind, useMcpInventory, watchMcp, p
           setRefresh(value => value + 1)
         } else if (action.change.action === 'delete') setExpanded('')
       }
-      if (action.action === 'rescan') setNotice(action.revision === next?.revision ? 'unchanged' : 'rescanned')
+      if (action.action === 'add') setNotice('pluginAdded')
+      else if (action.action === 'rescan') setNotice(action.revision === next?.revision ? 'unchanged' : 'rescanned')
       else if (action.action !== 'list' && action.action !== 'test' && action.action !== 'authorize') setNotice('savedIntegration')
       setEditor(undefined)
-      setPath('')
-      setConfirm('')
       return next
     } catch (failure) {
       if (serial.current === id) setError(failure instanceof Error && failure.message ? failure.message : t('unknownError'))
@@ -81,7 +99,7 @@ export function IntegrationPage({ t, request, kind, useMcpInventory, watchMcp, p
     return () => { serial.current++ }
   }, [request, kind, profileMcp])
 
-  const watched = kind === 'mcp' ? settings?.revision : undefined
+  const watched = kind === 'mcp' || (kind === 'repositories' && tab === 'installed') ? settings?.revision : undefined
   useEffect(() => {
     if (watched !== undefined) return watchMcp(watched)
   }, [watchMcp, watched, retry])
@@ -131,36 +149,37 @@ export function IntegrationPage({ t, request, kind, useMcpInventory, watchMcp, p
   if (settings === undefined) return message ?? t('loading')
   if (settings === null) return t('registryOff')
 
-  const { servers, plugins, revision } = settings
+  const { servers, revision } = settings
   const change = (update: ServerChange): void => { void run({ action: 'server', revision, change: update }) }
-  const remove = (id: string, onRemove: () => void): ReactNode => confirm === id
-    ? <>
-      <Button size="sm" disabled={busy} onClick={() => { setConfirm('') }}>{t('cancel')}</Button>
-      <Button size="sm" variant="outline" disabled={busy} onClick={onRemove}>{t('confirmRemove')}</Button>
-    </>
-    : <Button size="sm" variant="ghost" disabled={busy} onClick={() => { setConfirm(id) }}>{t('remove')}</Button>
-  const confirmAction = (hint: string, label: string, action: IntegrationRequest): ReactNode =>
-    <div className={css.item}>
-      <div className={css.grow}>{hint}</div>
-      <Button size="sm" disabled={busy} onClick={() => { setConfirm('') }}>{t('cancel')}</Button>
-      <Button size="sm" variant="outline" disabled={busy} onClick={() => { void run(action) }}>{label}</Button>
-    </div>
   const edit = (value?: Editor): void => {
     setEditor(value)
-    setConfirm('')
     setError('')
     setNotice(undefined)
   }
 
+  const serverRow = (entry: Saved, auto: boolean): ReactNode => {
+    const { serverName } = entry.server
+    return <ServerRow key={serverName + ':' + String(refresh)} t={t} entry={entry} rows={live?.get(serverName) ?? []}
+      auto={auto} request={request} revision={revision}
+      test={settings.test?.serverName === serverName ? settings.test : undefined}
+      busy={busy} run={run} change={change} edit={edit} open={expanded === serverName}
+      toggle={() => { setExpanded(expanded === serverName ? '' : serverName) }} />
+  }
+  const manage = (plugin: ManagedPluginId): void => {
+    setOpened(plugin)
+    setTab('installed')
+    reveal(root.current, 'start')
+  }
+
   return (
-    <div className={kind !== 'repositories' ? `${css.section} ${css.stack}` : css.stack} aria-busy={busy}>
+    <div ref={root} className={kind !== 'repositories' ? `${css.section} ${css.stack}` : css.stack} aria-busy={busy}>
       {kind !== 'repositories' && <h2>{t(kind)}</h2>}
       {kind === 'mcp' && <div className={css.hint}>{t('mcpInfo')}</div>}
       {kind === 'hooks' ? <div className={css.hint}>{t('hookIntro')} {t('hookTrust')}</div>
         : <div className={css.hint}>{t('newSessions')} {t('trust')}</div>}
       {kind === 'hooks' && <HookSettingsPage key={revision} t={t} settings={settings} busy={busy} run={run} message={message} />}
       {kind !== 'hooks' && message}
-      {kind === 'mcp' && editor !== undefined
+      {kind !== 'hooks' && editor !== undefined
         ? <ServerEditor editor={editor} busy={busy} t={t} save={change} cancel={() => { edit() }} />
         : null}
       {kind === 'mcp'
@@ -174,14 +193,7 @@ export function IntegrationPage({ t, request, kind, useMcpInventory, watchMcp, p
           </div>
           {inventory.status === 'failed' && !busy && <div role="alert" className={css.error}>{t('mcpUnavailable')}</div>}
           {servers.length > 0 && <div className={css.serverList}>
-            {servers.map((entry) => {
-              const { serverName } = entry.server
-              return <ServerRow key={serverName + ':' + String(refresh)} t={t} entry={entry} rows={live?.get(serverName) ?? []}
-                auto={!!live} request={request} revision={revision}
-                test={settings.test?.serverName === serverName ? settings.test : undefined}
-                busy={busy} run={run} change={change} edit={edit} open={expanded === serverName}
-                toggle={() => { setExpanded(expanded === serverName ? '' : serverName) }} />
-            })}
+            {servers.map(entry => serverRow(entry, !!live))}
           </div>}
           {servers.length > 0 && <div className={css.hint}>{t('mcpCheckHint')}</div>}
           {profiles.length > 0 && <>
@@ -197,46 +209,24 @@ export function IntegrationPage({ t, request, kind, useMcpInventory, watchMcp, p
           </>}
         </div>
         : null}
-      {kind === 'repositories' ? <>
-        <div className={css.hint}>{t('importInfo')}</div>
-        <Repositories t={t} settings={settings} pending={pending} run={run} />
-        <strong>{t('installedPlugins')}</strong>
-        <form className={css.box} onSubmit={(event) => {
-          event.preventDefault()
-          if (!busy && path.trim()) void run({ action: 'import', revision, path: path.trim() })
-        }}>
-          <label className={css.field}>{t('folder')}
-            <Input required value={path} disabled={busy} onChange={(event) => { setPath(event.target.value) }} />
-          </label>
-          <div className={css.row}>
-            <Button variant="primary" type="submit" disabled={busy || !path.trim()}>{t('importLocal')}</Button>
+      {kind === 'repositories'
+        ? <div className={css.stack} hidden={editor !== undefined}>
+          <SegmentedControl id={id} label={t('directoryTabs')} value={tab} onChange={setTab}
+            options={(Object.keys(tabs) as Tab[]).map(value => ({ value, label: t(tabs[value]) }))} />
+          {/* Hidden sections stay mounted so a search or an open entry survives a visit to another tab. */}
+          <div className={css.stack} role="tabpanel" id={id + '-browse-panel'} aria-labelledby={id + '-browse'} hidden={tab !== 'browse'}>
+            <Directory t={t} settings={settings} pending={pending} run={run} actions={directory} packages={packages} cards={cards}
+              onManage={manage} />
           </div>
-        </form>
-        {plugins.length === 0 ? <div className={css.hint}>{t('emptyLocal')}</div> : null}
-        {plugins.map(plugin => <section key={plugin.id} className={css.box}>
-          <div className={css.row}>
-            <div className={css.grow}>
-              <strong>{plugin.name}</strong> · {plugin.origin}
-              <div className={css.hint}>{plugin.path}</div>
-            </div>
-            <Button variant="outline" size="sm" disabled={busy} onClick={() => { setConfirm('update:' + plugin.id) }}>{t('rescan')}</Button>
-            {remove(plugin.id, () => { void run({ action: 'remove', id: plugin.id, revision }) })}
-            <Switch checked={plugin.enabled} label={t('enableServer', { name: plugin.name })} disabled={busy}
-              onChange={(enabled) => { void run({ action: 'enable', target: { kind: 'plugin', pluginId: plugin.id }, revision, enabled }) }} />
+          <div className={css.stack} role="tabpanel" id={id + '-installed-panel'} aria-labelledby={id + '-installed'} hidden={tab !== 'installed'}>
+            <InstalledPlugins t={t} settings={settings} busy={busy} run={run} contents={directory.contents}
+              serverRow={entry => serverRow(entry, false)} open={opened} setOpen={setOpened} />
           </div>
-          {confirm === 'update:' + plugin.id
-            ? confirmAction(t('rescanWarning'), t('confirmRescan'), { action: 'rescan', revision, id: plugin.id })
-            : null}
-          {plugin.items.map(item => <div className={css.item} key={item.id}>
-            <div className={css.grow}>{t(itemLabels[item.kind])} · {item.name}
-              {item.kind === 'hook' && <HookDetails t={t} hook={item.hook} />}
-            </div>
-            <Switch label={t('enableServer', { name: item.name })} checked={item.enabled} disabled={busy || !plugin.enabled || (item.kind === 'hook' && !item.hook && !item.enabled)}
-              onChange={(enabled) => { void run({ action: 'enable', target: { kind: item.kind, pluginId: plugin.id, itemId: item.id }, revision, enabled }) }} />
-          </div>)}
-          {plugin.diagnostics.map(({ message }, index) => <div className={css.hint} key={index}>{message}</div>)}
-        </section>)}
-      </> : null}
+          <div className={css.stack} role="tabpanel" id={id + '-sources-panel'} aria-labelledby={id + '-sources'} hidden={tab !== 'sources'}>
+            <Repositories t={t} settings={settings} pending={pending} run={run} />
+          </div>
+        </div>
+        : null}
     </div>
   )
 }

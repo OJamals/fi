@@ -33,7 +33,9 @@ Open **Settings → MCP servers** to add a local executable with one argument pe
 
 Use the switch beside a server to disable or re-enable it. Select **Remove** and confirm to delete its saved settings. Expand a saved server to edit it or test the connection. A green dot indicates a live connection or a successful test for an enabled server. The status text distinguishes the two. A red dot marks other states. With no matching session, fi checks enabled servers by running the command or contacting the endpoint. Expand the tool count to enable or disable individual tools. Collapse the count or the server to hide them. **Edit** shows environment variables for local commands and headers for HTTP servers. OAuth appears when the server declares it or returns a Bearer challenge. Under **Profile servers**, disabled entries remain available. You can remove direct additions to the profile and disable inherited servers.
 
-Open **Plugin repositories** to search the included Claude and Codex catalogs, add a public GitHub marketplace or import a local plugin directory. Install only from sources you trust. Supported skills start enabled. Review MCP servers and hooks individually before turning them on. Changes apply to new sessions. After editing local files, select **Update from disk** and review the changes. See [plugin compatibility](../../extensions/plugin-compat/README.md) for supported formats.
+Open **Plugin directory** to find, inspect and manage plugins. **Browse** lists plugins from Claude, Codex and fi with their images and descriptions. Claude entries are ordered by published installs and fi packages by monthly downloads. Codex publishes no counts, so its entries keep the publisher's order. Select a Claude or Codex entry to read its skills, prompts, agents, MCP servers and hooks before installing it. fi packages continue in the installation dialog described below. When a plugin cannot be installed, the page states the reason.
+
+**Installed** lists Claude and Codex plugins with a switch for each plugin. Expand one to read its components and turn individual skills, MCP servers and hooks on or off. An expanded MCP server also shows its tools, each with its own switch. Prompts, agents and other components that fi does not use are listed without a switch. Import a local plugin directory at the end of this list. After editing local files, select **Update from disk** and review the changes. **Repositories** adds public GitHub marketplaces. Install only from sources you trust. Supported skills start enabled, while MCP servers and hooks stay off until you enable them. Changes apply to new sessions. See [plugin compatibility](../../extensions/plugin-compat/README.md) for supported formats.
 
 Open **Settings → Hooks** to review plugin commands or add your own. Select the Claude Code or Codex format, choose an event and enter a shell command. You can filter events with a matcher and set a timeout in seconds. Saving a new or edited hook turns it off until you enable it. Pause all custom and plugin hooks together to keep your individual selections. Changes apply to new sessions across workspaces. You can disable or remove individual custom and imported hooks. Confirming removal leaves the plugin files intact.
 
@@ -105,7 +107,7 @@ Package management uses the profile's dependency records: installed bundles can 
 
 ### Registration
 
-The Host entry exposes `pluginRegistryProbe.fastest()` through the generated Remote interface. It shares pending comparisons, expires cached results, and aborts and awaits outstanding probes on unload. Calls after unload return a rejected Promise.
+The Host entry exposes `pluginRegistryProbe.fastest()` through the generated Remote interface. The same Remote forwards `directory`, `directoryImages` and `pluginContents` to `ctx.pluginCompat`, and answers with null or an empty stream when the profile disables that service. The page requests images only for entries on screen. It shares pending comparisons, expires cached results, and aborts and awaits outstanding probes on unload. Calls after unload return a rejected Promise.
 
 The browser plugin registers the `plugins` sidebar entry and its `main` panel through `ctx.slots.inject()`, so both follow late slot declaration, locale changes and teardown. The page is global and belongs to no Session. Display text comes from package metadata and the page's dictionary.
 
@@ -150,6 +152,7 @@ None; this package neither assembles nor sends a provider request.
 
 ## Known Limitations and Deferred Work
 
+- The contents view covers Claude and Codex plugins. An installed fi package lists its rows, but not which tools, skills or commands each row registers.
 - Ping response time does not measure package-download throughput. Probes use the Host fetch route, which pnpm-specific proxy settings can differ from; users can always choose the registry manually, and installation retains its existing fallback rules.
 
 <a id="known-limitations-and-deferred-work"></a>

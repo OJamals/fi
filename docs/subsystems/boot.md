@@ -209,6 +209,29 @@ Compares public registry responses on the Host; the Client owns the initial sele
 @Remote async integrations(request: IntegrationRequest): Promise<IntegrationSettings | null>
 
 /**
+ * List the plugins one publisher offers.
+ * @param source - Claude, Codex or fi catalog.
+ * @returns ordered entries, or null when this profile disables the registry.
+ */
+@Remote async directory(source: DirectorySource): Promise<PluginDirectory | null>
+
+/**
+ * Stream images for the directory entries on screen, so the browser never contacts a publisher's host.
+ * @param source - catalog that lists the entries.
+ * @param names - entries on screen.
+ * @param signal - lifetime of the browser's list.
+ * @returns each image as the Host receives it.
+ */
+@Remote({ mode: 'stream' }) async *directoryImages(source: DirectorySource, names: readonly string[], signal: AbortSignal): AsyncIterable<DirectoryImage>
+
+/**
+ * Describe a plugin's skills, prompts, agents, MCP servers and hooks without running it.
+ * @param target - installed plugin or directory entry.
+ * @returns its contents, or null when this profile disables the registry.
+ */
+@Remote async pluginContents(target: PluginContentsTarget): Promise<PluginContents | null>
+
+/**
  * Stream the current MCP connections without exposing their credentials or launch settings.
  * @param revision - the manual server list currently displayed.
  * @param signal - lifetime of the browser's status view.

@@ -10,16 +10,43 @@ import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import schema from '@deepseek-ai/schemastery'
 import type { PluginInventory } from './manifest.ts'
 import { initialCatalog } from './catalog.ts'
+import type { PluginDirectories } from './directory.ts'
 import type { Login } from './oauth.ts'
 import type { Document, StoredPlugin, StoredWorkspace } from './document.ts'
-import type { IntegrationRequest, IntegrationSettings, ManualHookId, McpConnectionView } from './types.ts'
-import { manualConfig, mountServers, mountManagedPlugins, mountManualHooks, pluginServer } from './runtime.ts'
+import type {
+  DirectoryImage, DirectorySource, IntegrationRequest, IntegrationSettings, ManagedPluginOrigin, ManualHookId, McpConnectionView,
+  PluginContents, PluginContentsTarget, PluginDirectory,
+} from './types.ts'
+import { hookPreview, manualConfig, mountServers, mountManagedPlugins, mountManualHooks, pluginServer } from './runtime.ts'
 import type { ManagedPlugin, ManagedPluginId, ManagedPluginItemId, ManagedPluginMutation, ManagedPluginOverrideTarget, ManagedPluginScope, ManagedPluginSnapshot } from './types.ts'
 export type * from './types.ts'
 export { mountManagedPlugins } from './runtime.ts'
 
 /** Resolve an opaque workspace id to its canonical filesystem path. */
 export type WorkspacePathResolver = (workspaceId: WorkspaceId) => string | undefined | Promise<string | undefined>
+/** Catalog addresses and limits for the plugin directory. */
+export interface DirectoryConfig {
+  /** GitHub repository holding the Claude plugin marketplace. */
+  readonly claudeRepository: string
+  /** Address of the published install counts for the Claude marketplace. */
+  readonly claudeInstallsUrl: string
+  /** GitHub repository holding the Codex plugin marketplace. */
+  readonly codexRepository: string
+  /** npm registry searched for fi plugins. */
+  readonly npmRegistry: string
+  /** Address that serves single files of a published npm package, used for package icons. */
+  readonly npmFiles: string
+  /** Number of npm packages listed. The npm search API allows at most 250. */
+  readonly npmEntries: number
+  /** Milliseconds before a catalog is read again. */
+  readonly ttlMs: number
+  /** Simultaneous requests for plugin manifests and images. */
+  readonly requests: number
+  /** Largest accepted plugin image in bytes. */
+  readonly maxImageBytes: number
+  /** Largest total of Markdown characters in one plugin's contents. */
+  readonly maxTextChars: number
+}
 /** Host configuration for the compatibility document and bounded scans. */
 export interface Config {
   /** Directory containing the Host-owned compatibility document. */
@@ -38,9 +65,25 @@ export interface Config {
   readonly maxTotalBytes?: number
   /** Maximum directory entries visited during one scan. */
   readonly maxEntries?: number
+  /** Catalogs offered in the plugin directory. */
+  readonly directory?: Partial<DirectoryConfig>
 }
+const DirectoryConfig: schema<Partial<DirectoryConfig>, DirectoryConfig> = schema.object({
+  claudeRepository: schema.string().min(1).default('anthropics/claude-plugins-official'),
+  claudeInstallsUrl: schema.string().min(1)
+    .default('https://raw.githubusercontent.com/anthropics/claude-plugins-official/refs/heads/stats/stats/plugin-installs.json'),
+  codexRepository: schema.string().min(1).default('openai/plugins'),
+  npmRegistry: schema.string().min(1).default('https://registry.npmjs.org'),
+  npmFiles: schema.string().min(1).default('https://cdn.jsdelivr.net/npm'),
+  npmEntries: schema.natural().min(1).max(250).default(100),
+  ttlMs: schema.natural().default(21_600_000),
+  requests: schema.natural().min(1).default(8),
+  maxImageBytes: schema.natural().min(1).default(262_144),
+  maxTextChars: schema.natural().min(1).default(1_048_576),
+})
 /** Cordis loader schema for compatibility management bounds. */
-export const Config: schema<Config> = schema.object({
+export const Config: schema<Config, Config & { readonly directory: DirectoryConfig }> = schema.object({
+  directory: DirectoryConfig,
   maxArchiveBytes: schema.natural().min(1).required(false),
   repositoryTimeoutMs: schema.natural().min(1).max(2_147_483_647).required(false),
   oauthTimeoutMs: schema.natural().min(1).max(2_147_483_647).required(false),
@@ -67,7 +110,8 @@ export class PluginCompatService extends Service {
   static inject = []
   private readonly path: string
   private readonly scanBounds: Pick<Config, 'maxFiles' | 'maxFileBytes' | 'maxTotalBytes' | 'maxEntries'>
-  private readonly limits: Config
+  private readonly limits: Config & { readonly directory: DirectoryConfig }
+  private directories: Promise<PluginDirectories> | undefined
   private readonly metadata = new Map<string, URL>()
   private readonly logins = new Map<string, Promise<Login>>()
   private tail = Promise.resolve()
@@ -76,7 +120,7 @@ export class PluginCompatService extends Service {
   private readonly checks = new Map<string, Promise<IntegrationSettings>>()
   constructor(ctx: Context, config: Config = {}) {
     super(ctx, 'pluginCompat')
-    let parsed: Config
+    let parsed: Config & { readonly directory: DirectoryConfig }
     try { parsed = Config(config) } catch (error) { throw new TypeError('plugin compatibility configuration is invalid', { cause: error }) }
     this.limits = parsed
     this.path = join(resolveDshHome(parsed.home), 'plugin-compat.json')
@@ -185,21 +229,10 @@ export class PluginCompatService extends Service {
           if (request.action === 'install') {
             const plugin = existing?.plugins.find(item => item.name === request.name)
             if (!existing || !plugin) throw new Error('Unknown marketplace plugin.')
-            const root = await materialize(join(this.path, '..', 'plugin-installations'), repo, plugin.path, this.limits, signal)
-            try {
-              const { inspectLocalPlugin } = await import('./manifest.ts')
-              return (await this.mutate(scope, request.revision, resolver, (doc, plane) => {
-                const inventory = inspectLocalPlugin(root, { ...this.scanBounds, dialect: existing.origin })
-                const added = record(inventory)
-                if (!inventory.valid || added.name !== plugin.name || !added.items.length) {
-                  throw new Error('This plugin has no compatible components or its manifest is invalid.')
-                }
-                insertPlugin(doc, plane, plane, added)
-              })).snapshot
-            } catch (error) {
-              await rm(root, { recursive: true, force: true })
-              throw error
-            }
+            const root = await materialize(this.installations, repo, plugin.path, this.limits, signal)
+            return this.installFrom(root, existing.origin, request.revision, (_inventory, name) => {
+              if (name !== plugin.name) throw new Error('This plugin has no compatible components or its manifest is invalid.')
+            })
           }
           if (request.operation === 'add' && existing) throw new Error('This repository is already listed.')
           if (request.operation !== 'add' && !existing) throw new Error('Unknown repository.')
@@ -208,6 +241,13 @@ export class PluginCompatService extends Service {
             doc.repositories = [...catalog.filter(item => item !== existing), ...next ? [next] : []]
               .map(item => ({ ...item, plugins: [...item.plugins] }))
           })).snapshot
+        }
+        case 'add': {
+          if ((await this.read()).revision !== request.revision) throw new Error('Plugin settings changed. Refresh and retry.')
+          const root = await this.fetchListed(request.source, request.name, this.installations)
+          return this.installFrom(root, request.source, request.revision, ({ fingerprint }) => {
+            if (fingerprint !== request.fingerprint) throw new Error('This plugin changed after you opened it. Review it again before installing.')
+          })
         }
         case 'authorize':
         case 'finish': {
@@ -305,6 +345,47 @@ export class PluginCompatService extends Service {
   }
 
   /**
+   * List one publisher's plugins for the directory.
+   * @param source - publisher catalog.
+   * @returns entries, their order and whether they come from an older copy.
+   */
+  async directory(source: DirectorySource): Promise<PluginDirectory> {
+    return (await this.catalogs()).list(source)
+  }
+
+  /**
+   * Fetch images for the directory entries a page displays.
+   * @param source - publisher catalog.
+   * @param names - displayed entry names.
+   * @param signal - ends when the page stops displaying them.
+   * @returns each image as it arrives. Entries without a usable image are omitted.
+   */
+  async *directoryImages(source: DirectorySource, names: readonly string[], signal: AbortSignal): AsyncIterable<DirectoryImage> {
+    yield* (await this.catalogs()).images(source, names, signal)
+  }
+
+  /**
+   * Describe what a plugin declares. Nothing runs, and a listed plugin's temporary copy is deleted afterwards.
+   * @param target - installed plugin or directory entry.
+   * @returns details, components and the reasons it cannot be installed.
+   */
+  async contents(target: PluginContentsTarget): Promise<PluginContents> {
+    this.assertOpen()
+    const [{ inspectLocalPlugin }, { describePlugin }] = await Promise.all([import('./manifest.ts'), import('./contents.ts')])
+    const describe = (root: string, dialect: ManagedPluginOrigin) =>
+      describePlugin(inspectLocalPlugin(root, { ...this.scanBounds, dialect }), this.scanBounds, this.limits.directory.maxTextChars)
+    if (target.kind === 'installed') {
+      const plugin = (await this.read()).global.find(item => item.id === target.id)
+      if (!plugin) throw new Error('Unknown local plugin')
+      const contents = describe(plugin.path, plugin.origin)
+      return { ...contents, ...contents.fingerprint !== plugin.fingerprint && { changed: true } }
+    }
+    const root = await this.fetchListed(target.source, target.name, join(this.path, '..', 'plugin-previews'))
+    try { return describe(root, target.source) }
+    finally { await rm(root, { recursive: true, force: true }) }
+  }
+
+  /**
    * Observe running profile clients and sessions matching the reviewed manual settings.
    * @param revision - registry revision displayed by the caller.
    * @param signal - ends observation when the page closes.
@@ -321,6 +402,44 @@ export class PluginCompatService extends Service {
         ...manualConfig(server, values, Config, query), ...linkedServer(doc, server.serverName) && { failOnStartupError: true },
       }))
     yield* watchMcpServers(this.ctx, manual, lifetime)
+  }
+
+  private get installations(): string { return join(this.path, '..', 'plugin-installations') }
+
+  private async catalogs(): Promise<PluginDirectories> {
+    this.assertOpen()
+    this.directories ??= import('./directory.ts').then(({ PluginDirectories }) =>
+      new PluginDirectories(this.limits, this.limits.directory, this.lifetime.signal))
+    return this.directories
+  }
+
+  /** Download a listed plugin from the location the Host recorded, never from one the client names. */
+  private async fetchListed(source: ManagedPluginOrigin, name: string, parent: string): Promise<string> {
+    const { repo, path, ref } = await (await this.catalogs()).locate(source, name)
+    const { materialize } = await import('./repositories.ts')
+    const signal = AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(this.limits.repositoryTimeoutMs ?? 60_000)])
+    return materialize(parent, repo, path, this.limits, signal, ref)
+  }
+
+  /** Register a downloaded plugin, or delete its directory when registration fails. */
+  private async installFrom(
+    root: string, dialect: ManagedPluginOrigin, revision: number, accept: (inventory: PluginInventory, name: string) => void,
+  ): Promise<ManagedPluginSnapshot> {
+    try {
+      const { inspectLocalPlugin } = await import('./manifest.ts')
+      return (await this.mutate({ kind: 'global' }, revision, () => undefined, (doc, plane) => {
+        const inventory = inspectLocalPlugin(root, { ...this.scanBounds, dialect })
+        const added = record(inventory)
+        accept(inventory, added.name)
+        if (!inventory.valid || !added.items.length) {
+          throw new Error('This plugin has no compatible components or its manifest is invalid.')
+        }
+        insertPlugin(doc, plane, plane, added)
+      })).snapshot
+    } catch (error) {
+      await rm(root, { recursive: true, force: true })
+      throw error
+    }
   }
 
   private async checkServer(revision: number, serverName: string): Promise<IntegrationSettings> {
@@ -597,14 +716,6 @@ function insertPlugin(doc: Document, plane: StoredPlugin[], all: StoredPlugin[],
     throw new Error('MCP server name conflict')
   }
   plane.push(added)
-}
-
-function hookPreview(hook: PluginInventory['hooks'][number]): NonNullable<StoredPlugin['items'][number]['hook']> {
-  return {
-    command: hook.template ?? hook.command,
-    ...hook.matcher !== undefined && { matcher: hook.matcher },
-    ...hook.timeoutSec !== undefined && { timeoutSec: hook.timeoutSec },
-  }
 }
 
 /** Project a scanner-validated inventory; valid scans give every retained skill a name. */

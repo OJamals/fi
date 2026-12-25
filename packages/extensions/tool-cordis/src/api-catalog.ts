@@ -1781,6 +1781,24 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the committed global settings without environment or header values.',
       },
       {
+        signature: 'async directory(source: DirectorySource): Promise<PluginDirectory>',
+        description: 'List one publisher\'s plugins for the directory.',
+        parameters: [{ name: 'source', description: 'publisher catalog.' }],
+        returns: 'entries, their order and whether they come from an older copy.',
+      },
+      {
+        signature: 'async *directoryImages(source: DirectorySource, names: readonly string[], signal: AbortSignal): AsyncIterable<DirectoryImage>',
+        description: 'Fetch images for the directory entries a page displays.',
+        parameters: [{ name: 'source', description: 'publisher catalog.' }, { name: 'names', description: 'displayed entry names.' }, { name: 'signal', description: 'ends when the page stops displaying them.' }],
+        returns: 'each image as it arrives. Entries without a usable image are omitted.',
+      },
+      {
+        signature: 'async contents(target: PluginContentsTarget): Promise<PluginContents>',
+        description: 'Describe what a plugin declares. Nothing runs, and a listed plugin\'s temporary copy is deleted afterwards.',
+        parameters: [{ name: 'target', description: 'installed plugin or directory entry.' }],
+        returns: 'details, components and the reasons it cannot be installed.',
+      },
+      {
         signature: 'async *watchMcp(revision: number, signal: AbortSignal): AsyncIterable<readonly McpConnectionView[]>',
         description: 'Observe running profile clients and sessions matching the reviewed manual settings.',
         parameters: [{ name: 'revision', description: 'registry revision displayed by the caller.' }, { name: 'signal', description: 'ends observation when the page closes.' }],
@@ -1914,6 +1932,24 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Read or change the user\'s MCP and local plugin choices on hosts with the registry enabled.',
         parameters: [{ name: 'request', description: 'one explicitly submitted management action.' }],
         returns: 'a redacted snapshot, or null when this profile disables the registry.',
+      },
+      {
+        signature: '@Remote async directory(source: DirectorySource): Promise<PluginDirectory | null>',
+        description: 'List the plugins one publisher offers.',
+        parameters: [{ name: 'source', description: 'Claude, Codex or fi catalog.' }],
+        returns: 'ordered entries, or null when this profile disables the registry.',
+      },
+      {
+        signature: '@Remote({ mode: \'stream\' }) async *directoryImages(source: DirectorySource, names: readonly string[], signal: AbortSignal): AsyncIterable<DirectoryImage>',
+        description: 'Stream images for the directory entries on screen, so the browser never contacts a publisher\'s host.',
+        parameters: [{ name: 'source', description: 'catalog that lists the entries.' }, { name: 'names', description: 'entries on screen.' }, { name: 'signal', description: 'lifetime of the browser\'s list.' }],
+        returns: 'each image as the Host receives it.',
+      },
+      {
+        signature: '@Remote async pluginContents(target: PluginContentsTarget): Promise<PluginContents | null>',
+        description: 'Describe a plugin\'s skills, prompts, agents, MCP servers and hooks without running it.',
+        parameters: [{ name: 'target', description: 'installed plugin or directory entry.' }],
+        returns: 'its contents, or null when this profile disables the registry.',
       },
       {
         signature: '@Remote({ mode: \'stream\' }) async *watchMcp(revision: number, signal: AbortSignal): AsyncIterable<readonly McpConnectionView[]>',
@@ -5483,8 +5519,8 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface DiffResultView {\n    card: \'diff\';\n    title?: string;\n    diffs: FileDiff[];\n}',
   },
   {
-    name: 'DirectoryEntry',
-    declaration: 'export interface DirectoryEntry {\n    name: string;\n    path: string;\n    hidden: boolean;\n}',
+    name: 'DirectoryImage',
+    declaration: 'export interface DirectoryImage {\n    readonly name: string;\n    readonly image: string;\n}',
   },
   {
     name: 'DirectoryListing',
@@ -5509,6 +5545,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'DirectoryRegistrationHandle',
     declaration: 'export interface DirectoryRegistrationHandle {\n    (): void;\n    replace(entries: readonly LlmConfigurableProvider[]): void;\n}',
+  },
+  {
+    name: 'DirectorySource',
+    declaration: 'export type DirectorySource = ManagedPluginOrigin | \'dsh\';',
   },
   {
     name: 'Domain',
@@ -5868,7 +5908,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'IntegrationRequest',
-    declaration: 'export type IntegrationRequest = {\n    readonly action: \'list\';\n} | {\n    readonly action: \'repository\';\n    readonly revision: number;\n    readonly repo: string;\n    readonly operation: \'add\' | \'refresh\' | \'remove\';\n} | {\n    readonly action: \'install\';\n    readonly revision: number;\n    readonly repo: string;\n    readonly name: string;\n} | {\n    readonly action: \'authorize\';\n    readonly revision: number;\n    readonly serverName: string;\n    readonly clientId?: string;\n} | {\n    readonly action: \'finish\';\n    readonly revision: number;\n    readonly serverName: string;\n} | {\n    readonly action: \'test\';\n    readonly revision: number;\n    readonly serverName: string;\n} | {\n    readonly action: \'rescan\';\n    readonly revision: number;\n    readonly id: ManagedPluginId;\n} | {\n    readonly action: \'import\';\n    readonly revision: number;\n    readonly path: string;\n} | {\n    readonly action: \'remove\';\n    readonly revision: number;\n    readonly id: ManagedPluginId;\n} | {\n    readonly action: \'enable\';\n    readonly revision: number;\n    readonly target: ManagedPluginOverrideTarget;\n    readonly enabled: boolean;\n} | {\n    readonly action: \'hook\';\n    readonly revision: number;\n    readonly change: HookChange;\n} | {\n    readonly action: \'server\';\n    readonly revision: number;\n    readonly change: ServerChange;\n};',
+    declaration: 'export type IntegrationRequest = {\n    readonly action: \'list\';\n} | {\n    readonly action: \'repository\';\n    readonly revision: number;\n    readonly repo: string;\n    readonly operation: \'add\' | \'refresh\' | \'remove\';\n} | {\n    readonly action: \'install\';\n    readonly revision: number;\n    readonly repo: string;\n    readonly name: string;\n} | {\n    readonly action: \'add\';\n    readonly revision: number;\n    readonly source: ManagedPluginOrigin;\n    readonly name: string;\n    readonly fingerprint: string;\n} | {\n    readonly action: \'authorize\';\n    readonly revision: number;\n    readonly serverName: string;\n    readonly clientId?: string;\n} | {\n    readonly action: \'finish\';\n    readonly revision: number;\n    readonly serverName: string;\n} | {\n    readonly action: \'test\';\n    readonly revision: number;\n    readonly serverName: string;\n} | {\n    readonly action: \'rescan\';\n    readonly revision: number;\n    readonly id: ManagedPluginId;\n} | {\n    readonly action: \'import\';\n    readonly revision: number;\n    readonly path: string;\n} | {\n    readonly action: \'remove\';\n    readonly revision: number;\n    readonly id: ManagedPluginId;\n} | {\n    readonly action: \'enable\';\n    readonly revision: number;\n    readonly target: ManagedPluginOverrideTarget;\n    readonly enabled: boolean;\n} | {\n    readonly action: \'hook\';\n    readonly revision: number;\n    readonly change: HookChange;\n} | {\n    readonly action: \'server\';\n    readonly revision: number;\n    readonly change: ServerChange;\n};',
   },
   {
     name: 'IntegrationSettings',
@@ -6503,12 +6543,32 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface PluginChange {\n    readonly reason: \'plugin\' | \'bundle\' | \'install\' | \'remove\';\n}',
   },
   {
+    name: 'PluginContentItem',
+    declaration: 'export interface PluginContentItem {\n    readonly id: string;\n    readonly kind: PluginContentKind;\n    readonly name: string;\n    readonly description?: string;\n    readonly supported: boolean;\n    readonly text?: string;\n    readonly truncated?: boolean;\n    readonly hook?: HookCommand;\n    readonly server?: {\n        readonly transport: ManualServer[\'transport\'];\n        readonly target: string;\n        readonly keys: readonly string[];\n    };\n}',
+  },
+  {
+    name: 'PluginContentKind',
+    declaration: 'export type PluginContentKind = ManagedPluginItemKind | \'prompt\' | \'agent\' | \'other\';',
+  },
+  {
+    name: 'PluginContents',
+    declaration: 'export interface PluginContents {\n    readonly name: string;\n    readonly title?: string;\n    readonly description?: string;\n    readonly version?: string;\n    readonly publisher?: string;\n    readonly homepage?: string;\n    readonly license?: string;\n    readonly starters: readonly string[];\n    readonly items: readonly PluginContentItem[];\n    readonly problems: readonly string[];\n    readonly fingerprint: string;\n    readonly changed?: boolean;\n}',
+  },
+  {
+    name: 'PluginContentsTarget',
+    declaration: 'export type PluginContentsTarget = {\n    readonly kind: \'installed\';\n    readonly id: ManagedPluginId;\n} | {\n    readonly kind: \'directory\';\n    readonly source: ManagedPluginOrigin;\n    readonly name: string;\n};',
+  },
+  {
     name: 'PluginDiagnostic',
     declaration: 'export interface PluginDiagnostic {\n    readonly code: string;\n    readonly severity: DiagnosticSeverity;\n    readonly message: string;\n    readonly path?: string;\n}',
   },
   {
     name: 'PluginDialect',
     declaration: 'export type PluginDialect = \'claude\' | \'codex\';',
+  },
+  {
+    name: 'PluginDirectory',
+    declaration: 'export interface PluginDirectory {\n    readonly source: DirectorySource;\n    readonly ranking: \'installs\' | \'downloads\' | \'catalog\';\n    readonly state: \'current\' | \'stale\' | \'starter\';\n    readonly entries: readonly DirectoryEntry[];\n}',
   },
   {
     name: 'PluginEntryId',

@@ -2,7 +2,7 @@
 - text: 安装、启用和配置插件
 - button "插件说明"
 - button "刷新"
-- button "插件仓库"
+- button "插件目录"
 - button "添加插件"
 - heading "连接" [level=3]
 - text: "1"

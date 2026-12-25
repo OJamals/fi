@@ -331,6 +331,16 @@ function listFiles(state: ScanState, root: string): string[] {
   return files.sort()
 }
 
+/**
+ * Separate a Markdown document's YAML header from its body.
+ * @param text - complete document.
+ * @returns the raw header, empty when absent, and the trimmed body.
+ */
+export function splitFrontMatter(text: string): { header: string; body: string } {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text)
+  return { header: match?.[1] ?? '', body: text.slice(match?.[0].length ?? 0).trim() }
+}
+
 function parseSkill(path: string, state: ScanState): PluginSkill | undefined {
   const { diagnostics } = state
   try {
@@ -339,7 +349,7 @@ function parseSkill(path: string, state: ScanState): PluginSkill | undefined {
     const dir = dirname(path)
     const resources = listFiles(state, dir).filter(file => file !== path)
     for (const resource of resources) boundedSource(state, resource)
-    const front = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(raw.text)?.[1] ?? ''
+    const front = splitFrontMatter(raw.text).header
     let metadata: Record<string, unknown> = {}
     try { metadata = object(parseYaml(front)) ?? {} } catch (error) {
       diagnostics.push({ code: 'invalid-skill-frontmatter', severity: 'error', path, message: String(error) })
@@ -615,6 +625,24 @@ export function scanPluginRoot(options: ScanPluginOptions): PluginInventory {
   const id = typeof manifest?.name === 'string' ? `${options.dialect}:${manifest.name}` : `${options.dialect}:${root}`
   const scanBounds = Object.fromEntries(Object.entries({ maxFiles: options.maxFiles, maxFileBytes: options.maxFileBytes, maxTotalBytes: options.maxTotalBytes, maxEntries: options.maxEntries }).filter((entry): entry is [string, number] => entry[1] !== undefined)) as Pick<ScanPluginOptions, 'maxFiles' | 'maxFileBytes' | 'maxTotalBytes' | 'maxEntries'>
   return { id, dialect: options.dialect, root, ...(manifestPath === undefined ? {} : { manifestPath }), ...(manifest === undefined ? {} : { manifest }), skills, mcpServers, hooks, capabilities, diagnostics, sources, fingerprint, valid: !diagnostics.some(item => item.severity === 'error'), ...(Object.keys(scanBounds).length === 0 ? {} : { scanBounds }) }
+}
+
+/**
+ * Read Markdown that fi displays but never activates. These files stay outside the activation fingerprint, so
+ * reading them cannot invalidate a plugin that is already installed.
+ * @param options - root, dialect and scan bounds.
+ * @param paths - files or directories relative to the plugin root, each starting with `./`.
+ * @returns readable Markdown files in path order. Unsafe, missing and oversized files are omitted.
+ */
+export function readPluginDocuments(options: ScanPluginOptions, paths: readonly string[]): PluginSourceFile[] {
+  const root = realpathSync(options.root)
+  const state: ScanState = { root, options, diagnostics: [], files: new Map(), entriesVisited: 0, traversalStopped: false, totalBytes: 0 }
+  const files = new Set(paths.flatMap((value) => {
+    const path = safePath(root, value, state.diagnostics, value)
+    if (path === undefined) return []
+    return statSync(path).isDirectory() ? listFiles(state, path) : [path]
+  }).filter(path => path.endsWith('.md')))
+  return [...files].flatMap(path => boundedSource(state, path) ?? [])
 }
 
 /** Recompute the file-boundary fingerprint before activating an imported plugin.

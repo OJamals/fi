@@ -1,0 +1,34 @@
+- button "返回插件": 插件
+- heading "插件目录" [level=3]
+- paragraph: 浏览 Claude、Codex 和 fi 插件，并选择每个已安装插件可以使用的组件。
+- text: 更改适用于所有工作区的新会话。 请仅启用可信来源。命令会在此计算机运行，服务器将收到工具输入。
+- tablist "插件目录分区":
+  - tab "浏览" [selected]
+  - tab "已安装"
+  - tab "仓库"
+- tabpanel "浏览":
+  - tablist "插件来源":
+    - tab "Claude" [selected]
+    - tab "Codex"
+    - tab "fi"
+  - searchbox "搜索插件"
+  - tabpanel "Claude":
+    - alert:
+      - text: 无法读取完整列表，当前显示 fi 自带的精选列表。
+      - button "重试"
+    - text: 按发布方的顺序排列。没有可用的安装量数据。
+    - list:
+      - listitem:
+        - button "查看 frontend-design": frontend-design
+      - listitem:
+        - button "查看 skill-creator": skill-creator
+      - listitem:
+        - button "查看 security-guidance": security-guidance
+      - listitem:
+        - button "查看 claude-md-management": claude-md-management
+      - listitem:
+        - button "查看 playwright": playwright
+      - listitem:
+        - button "查看 context7": context7
+      - listitem:
+        - button "查看 linear": linear

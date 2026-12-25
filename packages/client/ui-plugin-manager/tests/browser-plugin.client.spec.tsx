@@ -226,7 +226,7 @@ describe('ui-plugin-manager browser plugin', () => {
     b.locale.setLocale('zh')
     expect(b.slots.entries('settings.section').map(({ options }) => [options.id, resolveSlotLabel(options.label)]))
       .toEqual([['hooks', '钩子'], ['mcp', 'MCP 服务器']])
-    expect(face.hooks.configLedger.getSnapshot()).toEqual({ items: [{ id: 'repositories', label: '插件仓库' }, { id: 'computerUse', label: '电脑操作' }], bundles: new Set(), rows: new Set() })
+    expect(face.hooks.configLedger.getSnapshot()).toEqual({ items: [{ id: 'repositories', label: '插件目录' }, { id: 'computerUse', label: '电脑操作' }], bundles: new Set(), rows: new Set() })
     // A Host change before the first render is not a reason to read.
     b.remote.emit('plugin-manager/changed', [{ reason: 'install' }])
     b.ctx.emit('connection/reset')

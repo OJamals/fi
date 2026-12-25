@@ -1,0 +1,21 @@
+- button "claude Claude 已启用 1/2" [expanded]
+- switch "启用 claude" [checked]
+- text: {{cwd}}/.dsh-home/claude
+- button "从磁盘更新"
+- button "移除"
+- region "技能":
+  - heading "技能 1" [level=4]
+  - button "greet Greet a visitor."
+  - switch "启用 greet" [checked]
+- region "提示词":
+  - heading "提示词 1" [level=4]
+  - button "daily fi 不使用" [expanded]
+  - text: Plan the day.
+- region "MCP 服务器":
+  - heading "MCP 服务器 1" [level=4]
+  - button "notes claude":
+    - text: notes claude
+    - status: 已停用
+  - switch "启用 notes"
+  - button "移除 notes": 移除
+- text: commands is present but unsupported

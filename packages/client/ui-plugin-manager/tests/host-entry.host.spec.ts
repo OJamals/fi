@@ -34,6 +34,9 @@ describe('registry-backed management', () => {
     const { probe } = await mount()
     expect(await probe.integrations({ action: 'list' })).toBeNull()
     expect(await collect(probe.watchMcp(1, new AbortController().signal))).toEqual([])
+    expect(await probe.directory('claude')).toBeNull()
+    expect(await probe.pluginContents({ kind: 'directory', source: 'claude', name: 'notes' })).toBeNull()
+    expect(await collect(probe.directoryImages('claude', ['notes'], new AbortController().signal))).toEqual([])
   })
 
   it('forwards requests and ends the MCP stream when the viewer or the service goes away', async () => {
@@ -54,6 +57,31 @@ describe('registry-backed management', () => {
     expect(watchMcp.mock.calls[1]?.[1].aborted).toBe(false)
     await ctx.fiber.dispose()
     expect(watchMcp.mock.calls[1]?.[1].aborted).toBe(true)
+  })
+})
+
+describe('plugin directory', () => {
+  it('forwards catalog reads and stops an image stream when the viewer or the service goes away', async () => {
+    const { ctx, probe } = await mount()
+    const page = { source: 'claude', ranking: 'installs', state: 'current', entries: [] }
+    const contents = { name: 'notes', starters: [], items: [], problems: [], fingerprint: 'f1' }
+    const image = { name: 'notes', image: 'data:image/png;base64,AA==' }
+    const directoryImages = vi.fn(async function* (_source: string, _names: readonly string[], _signal: AbortSignal) { yield image })
+    const directory = vi.fn(async () => page)
+    const read = vi.fn(async () => contents)
+    ctx.provide('pluginCompat', { directory, contents: read, directoryImages } as never)
+    expect(await probe.directory('claude')).toBe(page)
+    expect(directory).toHaveBeenCalledExactlyOnceWith('claude')
+    const target = { kind: 'directory', source: 'claude', name: 'notes' } as const
+    expect(await probe.pluginContents(target)).toBe(contents)
+    expect(read).toHaveBeenCalledExactlyOnceWith(target)
+    const viewer = new AbortController()
+    expect(await collect(probe.directoryImages('claude', ['notes'], viewer.signal))).toEqual([image])
+    await collect(probe.directoryImages('claude', ['other'], new AbortController().signal))
+    viewer.abort()
+    expect(directoryImages.mock.calls.map(call => call[2].aborted)).toEqual([true, false])
+    await ctx.fiber.dispose()
+    expect(directoryImages.mock.calls[1]?.[2].aborted).toBe(true)
   })
 })
 

@@ -1,15 +1,18 @@
 // @vitest-environment jsdom
-/** Integrations page: loading, registry mutations, the server editor, profile servers and local plugins. */
+/** Integrations page: loading, registry mutations, the server editor, profile servers and installed plugins. */
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { bindSnapshotSelector } from '@deepseek-ai/dsh-client-test-runtime'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type {
-  IntegrationRequest, IntegrationSettings, ManagedPlugin, ManagedPluginId, ManagedPluginItemId, McpConnectionView,
+  DirectorySource, IntegrationRequest, IntegrationSettings, ManagedPlugin, ManagedPluginId, ManagedPluginItemId, McpConnectionView,
+  PluginContentItem, PluginContents, PluginContentsTarget, PluginDirectory,
 } from '@deepseek-ai/dsh-plugin-compat/types'
 import type { ProfileMcpChange, ProfileMcpKey, ProfileMcpServer, ProfileMcpSettings } from '@deepseek-ai/dsh-plugin-manager/types'
 import { IntegrationCard, IntegrationSection } from '../src/client/IntegrationCard.tsx'
+import type { DirectoryActions } from '../src/client/Directory.tsx'
 import { IntegrationPage } from '../src/client/IntegrationPage.tsx'
+import { cardParts } from '../src/client/PluginCard.tsx'
 import type { Translate } from '../src/client/presentation.ts'
 import { en, type PluginManagerLocaleKey } from '../src/client/locales.ts'
 
@@ -37,8 +40,18 @@ function setup(kind: Kind, initial: IntegrationSettings, options: { profiles?: P
     .mockResolvedValue({ servers: options.profiles ?? [] })
   const store = createSnapshotStore<Inventory>({ revision: initial.revision, rows: [], status: 'loading', ...options.inventory })
   const watchMcp = vi.fn<(revision: number) => () => void>(() => vi.fn())
+  const contents = vi.fn<(target: PluginContentsTarget) => Promise<PluginContents | null>>().mockResolvedValue(null)
+  const directory = {
+    contents, language: () => 'en', installPackage: vi.fn(), openPackage: vi.fn(),
+    images: vi.fn<DirectoryActions['images']>().mockResolvedValue(undefined),
+    list: vi.fn<(source: DirectorySource) => Promise<PluginDirectory | null>>()
+      .mockResolvedValue({ source: 'claude', ranking: 'catalog', state: 'current', entries: [] }),
+  }
   const props = { t, request, profileMcp, watchMcp, useMcpInventory: bindSnapshotSelector(store) }
-  return { request, profileMcp, store, watchMcp, props, mount: () => render(<IntegrationPage {...props} kind={kind} />) }
+  const page = (over: Partial<typeof props> = {}) => kind === 'repositories'
+    ? <IntegrationPage {...props} {...over} kind={kind} directory={directory} packages={new Set()} cards={cardParts} />
+    : <IntegrationPage {...props} {...over} kind={kind} />
+  return { request, profileMcp, store, watchMcp, props, contents, directory, page, mount: () => render(page()) }
 }
 
 async function open(kind: Kind, initial: IntegrationSettings, options: Parameters<typeof setup>[2] = {}) {
@@ -51,6 +64,7 @@ const click = async (name: string | RegExp): Promise<void> => { await act(async 
 const flip = async (name: string): Promise<void> => { await act(async () => { fireEvent.click(screen.getByRole('switch', { name })) }) }
 const type = (label: string, value: string): void => { fireEvent.change(screen.getByLabelText(label), { target: { value } }) }
 const disclosure = (name: string): HTMLElement => screen.getByRole('button', { name: new RegExp(`^${name}`), expanded: false })
+const openTab = async (name: string): Promise<void> => { await act(async () => { fireEvent.click(screen.getByRole('tab', { name })) }) }
 const submit = async (): Promise<void> => {
   const form = screen.getByRole('button', { name: en.saveServer }).closest('form')
   if (!form) throw new Error('Missing server form')
@@ -59,8 +73,10 @@ const submit = async (): Promise<void> => {
 
 describe('slot entries', () => {
   it('describes the repositories card and opens its page on demand', async () => {
-    const { props } = setup('repositories', state())
-    const card = (view: 'summary' | 'page') => <IntegrationCard {...{ ...props, view } as Parameters<typeof IntegrationCard>[0]} />
+    const { props, directory } = setup('repositories', state())
+    const usePluginManager = bindSnapshotSelector(createSnapshotStore({ packages: [{ name: 'dsh-notes' }] }))
+    const card = (view: 'summary' | 'page') =>
+      <IntegrationCard {...{ ...props, directory, usePluginManager, view } as Parameters<typeof IntegrationCard>[0]} />
     const summary = render(card('summary'))
     expect(summary.container.textContent).toBe(en.localInfo)
     summary.unmount()
@@ -116,7 +132,7 @@ describe('loading', () => {
     page.request.mockReturnValueOnce(stale.promise)
     const view = page.mount()
     const next = vi.fn().mockResolvedValue(state())
-    await act(async () => { view.rerender(<IntegrationPage {...page.props} request={next} kind="repositories" />) })
+    await act(async () => { view.rerender(page.page({ request: next })) })
     await act(async () => {
       if (outcome === 'resolve') stale.resolve(state({ plugins: [{ ...plugin(), name: 'stale' }] }))
       else stale.reject(new Error('stale failure'))
@@ -351,47 +367,130 @@ const plugin = (over: Partial<ManagedPlugin> = {}): ManagedPlugin => ({
   id: 'p1' as ManagedPluginId, name: 'helper', origin: 'claude', path: '/plugins/helper', removable: true, enabled: true,
   items: [], diagnostics: [], ...over,
 })
-const item = (name: string, kind: 'skill' | 'hook', enabled: boolean, hook?: { command: string }) =>
+const item = (name: string, kind: 'skill' | 'hook' | 'mcp', enabled: boolean, hook?: { command: string }) =>
   ({ id: name as ManagedPluginItemId, kind, name, enabled, diagnostics: [], ...hook && { hook } })
+const shown = (name: string, kind: PluginContentItem['kind'], over: Partial<PluginContentItem> = {}): PluginContentItem =>
+  ({ id: name, kind, name, supported: true, ...over })
+const described = (over: Partial<PluginContents> = {}): PluginContents =>
+  ({ name: 'helper', starters: [], items: [], problems: [], fingerprint: 'f1', ...over })
+const expand = async (name: string): Promise<void> => { await act(async () => { fireEvent.click(disclosure(name)) }) }
 
-describe('local plugins', () => {
+/** Open the Installed tab and expand its first plugin. */
+async function openInstalled(initial: IntegrationSettings, contents: PluginContents | null | Error = null) {
+  const page = setup('repositories', initial)
+  if (contents instanceof Error) page.contents.mockRejectedValueOnce(contents)
+  else page.contents.mockResolvedValue(contents)
+  await act(async () => { page.mount() })
+  await openTab(en.tabInstalled)
+  const [first] = initial.plugins
+  if (first) await expand(first.name)
+  return page
+}
+
+describe('installed plugins', () => {
   const initial = state({ plugins: [
     plugin({
       items: [item('draft', 'skill', true), item('ready', 'hook', false, { command: 'echo ready' }), item('blind', 'hook', false), item('kept', 'hook', true)],
       diagnostics: [{ code: 'unsupported-component', message: 'Agents are not supported' }],
     }),
-    plugin({ id: 'p2' as ManagedPluginId, name: 'paused', enabled: false, items: [item('idle', 'skill', false)] }),
+    plugin({ id: 'p2' as ManagedPluginId, name: 'paused', origin: 'codex', enabled: false, items: [item('idle', 'skill', false)] }),
   ] })
 
-  it('lists components and blocks enabling a hook that cannot be previewed or belongs to a disabled plugin', async () => {
-    const page = await open('repositories', initial)
-    expect(screen.queryByRole('heading')).toBeNull()
+  it('reads contents only for the open plugin and keeps its switches usable before they arrive', async () => {
+    const page = await openInstalled(initial)
+    expect(page.contents.mock.calls).toEqual([[{ kind: 'installed', id: 'p1' }]])
+    expect(screen.getByText('2 of 4 on')).toBeTruthy()
     expect(screen.getByText('Agents are not supported')).toBeTruthy()
-    expect(screen.getByText('echo ready')).toBeTruthy()
     const disabled = (name: string): boolean => screen.getByRole('switch', { name: `Enable ${name}` }).hasAttribute('disabled')
-    expect(['draft', 'ready', 'blind', 'kept', 'idle'].map(disabled)).toEqual([false, false, true, false, true])
+    expect(['draft', 'ready', 'blind', 'kept'].map(disabled)).toEqual([false, false, true, false])
+    await expand('ready')
+    expect(screen.getByText('echo ready')).toBeTruthy()
     await flip('Enable ready')
     expect(page.request).toHaveBeenLastCalledWith({ action: 'enable', revision: 1, enabled: true, target: { kind: 'hook', pluginId: 'p1', itemId: 'ready' } })
     await flip('Enable paused')
     expect(page.request).toHaveBeenLastCalledWith({ action: 'enable', revision: 1, enabled: true, target: { kind: 'plugin', pluginId: 'p2' } })
     expect(screen.getByRole('status').textContent).toBe(en.savedIntegration)
+    await expand('paused')
+    expect(screen.getByText(en.pluginDisabled)).toBeTruthy()
+    expect(disabled('idle')).toBe(true)
+    expect(screen.queryByText('Agents are not supported')).toBeNull()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^paused/, expanded: true })) })
+    expect(screen.queryByText(en.pluginDisabled)).toBeNull()
+  })
+
+  it('shows prompts, agents and removed components without a switch', async () => {
+    const diagnostics = [{ code: 'unsupported-component', message: 'skill field model is not honored' }] as const
+    await openInstalled(state({ plugins: [plugin({ items: [item('read', 'skill', true)], diagnostics })] }), described({
+      description: 'Helps with notes.', version: '1.2.0', publisher: 'Team', changed: true, items: [
+        shown('read', 'skill', { description: 'Reads notes', text: 'Read the note.' }), shown('gone', 'skill'),
+        shown('plan', 'prompt', { supported: false, text: 'Plan the day.' }), shown('reviewer', 'agent', { supported: false }),
+      ],
+    }))
+    expect(screen.getByText('Helps with notes.')).toBeTruthy()
+    expect(screen.getByText('skill field model is not honored')).toBeTruthy()
+    expect(screen.getByText('1.2.0 · Team · /plugins/helper')).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toBe(en.filesChanged)
+    expect(screen.getAllByRole('switch').map(node => node.getAttribute('aria-label'))).toEqual(['Enable helper', 'Enable read'])
+    expect(screen.getAllByText(en.notUsed)).toHaveLength(2)
+    expect(screen.getByText(en.componentRemoved)).toBeTruthy()
+    await expand('plan')
+    expect(screen.getByText('Plan the day.')).toBeTruthy()
+  })
+
+  it('manages a plugin server and its tools in place, and watches connections only on this tab', async () => {
+    const notes: Saved = {
+      ...saved({ ...stdio, serverName: 'helper-notes' }), plugin: { id: 'p1' as ManagedPluginId, name: 'helper', item: 'notes', enabled: true },
+    }
+    const page = setup('repositories', state({ plugins: [plugin({ items: [item('notes', 'mcp', true), item('bare', 'mcp', false)] })], servers: [notes, saved(http)] }),
+      { inventory: { status: 'ready', rows: [{ ...connection('helper-notes'), tools: ['search', 'delete'] }] } })
+    await act(async () => { page.mount() })
+    expect(page.watchMcp).not.toHaveBeenCalled()
+    await openTab(en.tabInstalled)
+    expect(page.watchMcp).toHaveBeenCalledExactlyOnceWith(1)
+    await expand('helper')
+    expect(screen.queryByText('web')).toBeNull()
+    expect(screen.getByRole('switch', { name: 'Enable bare' })).toBeTruthy()
+    await expand('notes')
+    await act(async () => { fireEvent.click(screen.getByText('2 tools')) })
+    await flip('Enable delete')
+    expect(page.request).toHaveBeenLastCalledWith({ action: 'server', revision: 1, change: { action: 'tool', serverName: 'helper-notes', tool: 'delete', enabled: false } })
+    await click(en.edit)
+    expect(screen.getByRole('button', { name: en.saveServer })).toBeTruthy()
+    expect(screen.queryByRole('tab', { name: en.tabInstalled })).toBeNull()
+    await click(en.cancel)
+    expect(screen.getByRole('tab', { name: en.tabInstalled }).getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('reports unreadable contents and reads them again on request', async () => {
+    const page = await openInstalled(state({ plugins: [plugin({ items: [item('read', 'skill', true)] })] }), new Error('Folder is missing'))
+    expect(screen.getByRole('alert').textContent).toContain('Folder is missing')
+    expect(screen.getByRole('switch', { name: 'Enable read' })).toBeTruthy()
+    page.contents.mockRejectedValueOnce('gone')
+    await click(en.retry)
+    expect(screen.getByRole('alert').textContent).toContain('gone')
+    page.contents.mockResolvedValueOnce(described({ description: 'Back again.' }))
+    await click(en.retry)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByText('Back again.')).toBeTruthy()
   })
 
   it('removes a plugin only after confirmation', async () => {
-    const page = await open('repositories', state({ plugins: [plugin()] }))
+    const page = await openInstalled(state({ plugins: [plugin()] }))
     await click(en.remove)
+    expect(screen.getByText('Remove helper from fi?')).toBeTruthy()
     await click(en.cancel)
     expect(page.request).toHaveBeenCalledOnce()
     await click(en.remove)
     await click(en.confirmRemove)
     expect(page.request).toHaveBeenLastCalledWith({ action: 'remove', id: 'p1', revision: 1 })
+    expect(screen.queryByRole('button', { name: en.confirmRemove })).toBeNull()
   })
 
   it.each([
     [1, en.unchanged],
     [2, en.rescanned],
   ])('confirms a rescan that returns revision %i', async (revision, notice) => {
-    const page = await open('repositories', state({ plugins: [plugin()] }))
+    const page = await openInstalled(state({ plugins: [plugin()] }))
     await click(en.rescan)
     await click(en.cancel)
     expect(screen.queryByText(en.rescanWarning)).toBeNull()
@@ -400,16 +499,20 @@ describe('local plugins', () => {
     await click(en.confirmRescan)
     expect(page.request).toHaveBeenLastCalledWith({ action: 'rescan', revision: 1, id: 'p1' })
     expect(screen.getByRole('status').textContent).toBe(notice)
+    expect(page.contents).toHaveBeenCalledTimes(revision)
   })
 
   it('imports a trimmed folder path and clears it, ignoring blank or repeated submits', async () => {
-    const page = await open('repositories', state())
+    const page = await openInstalled(state())
     const folder = (): HTMLElement => screen.getByLabelText(en.folder)
     const send = async (): Promise<void> => { await act(async () => { fireEvent.submit(folder().closest('form') ?? folder()) }) }
     type(en.folder, '  ')
     await send()
     expect(page.request).toHaveBeenCalledOnce()
     type(en.folder, ' /plugins/new ')
+    page.request.mockRejectedValueOnce(new Error('Not a plugin'))
+    await send()
+    expect(folder()).toHaveProperty('value', ' /plugins/new ')
     await send()
     expect(page.request).toHaveBeenLastCalledWith({ action: 'import', revision: 1, path: '/plugins/new' })
     expect(folder()).toHaveProperty('value', '')
@@ -417,7 +520,25 @@ describe('local plugins', () => {
     type(en.folder, '/plugins/next')
     await send()
     await send()
-    expect(page.request).toHaveBeenCalledTimes(3)
+    expect(page.request).toHaveBeenCalledTimes(4)
+  })
+})
+
+describe('installing from the directory', () => {
+  it('sends the reviewed copy and opens the new plugin', async () => {
+    const page = setup('repositories', state({ revision: 4 }))
+    page.directory.list.mockResolvedValue({ source: 'claude', ranking: 'installs', state: 'current', entries: [{ name: 'helper', title: 'Helper', available: true }] })
+    page.contents.mockResolvedValue(described({ items: [shown('read', 'skill')] }))
+    await act(async () => { page.mount() })
+    await click(/Helper/)
+    page.request.mockResolvedValueOnce(state({ revision: 5, plugins: [plugin({ items: [item('read', 'skill', true)] })] }))
+    await click(en.installPlugin)
+    expect(page.request).toHaveBeenLastCalledWith({ action: 'add', revision: 4, source: 'claude', name: 'helper', fingerprint: 'f1' })
+    expect(screen.getByRole('status').textContent).toBe(en.pluginAdded)
+    expect(screen.getByRole('tab', { name: en.tabInstalled }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('switch', { name: 'Enable read' })).toBeTruthy()
+    await openTab(en.tabSources)
+    expect(screen.getByLabelText(en.repo)).toBeTruthy()
   })
 })
 
