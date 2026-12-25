@@ -29,6 +29,14 @@ export function importPackageName(specifier: string): string
 export function isBareSpecifier(id: string): boolean
 
 /**
+ * Whether a bundled module is TypeScript source, which a Desktop bundle must
+ * never contain because it inlines workspace packages from their `lib/` output.
+ * @param id - Module id rolldown reports.
+ * @returns True for a TypeScript module.
+ */
+export function isTypeScriptSource(id: string): boolean
+
+/**
  * Bare imports the packaged application cannot resolve.
  * @param imports - External specifiers a module imports statically, dynamically, or through `require()`.
  * @param policy - What this bundle may leave external.
@@ -38,8 +46,8 @@ export function unpackagedImports(imports: readonly string[], policy: BundleImpo
 
 /**
  * Rolldown plugin that fails a bundle whose external imports the packaged
- * application cannot resolve. The failure names the importing module and every
- * offending specifier, and no output is written.
+ * application cannot resolve, or that contains TypeScript source. The failure
+ * names the module and every offending specifier, and no output is written.
  * @param policy - What this bundle may leave external.
  * @returns The plugin.
  */

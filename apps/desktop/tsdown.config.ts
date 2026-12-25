@@ -20,6 +20,12 @@ const mainProcessImports = { packages: new Set(['electron', ...Object.keys(manif
  */
 const preloadImports = { packages: new Set(['electron', 'events', 'timers', 'url']), nodeBuiltins: false }
 
+/**
+ * Resolve workspace packages through their `exports`. Left to discover `tsconfig.json`, rolldown applies
+ * the inherited `paths` and bundles TypeScript source; tsdown's own `tsconfig: false` does not reach rolldown.
+ */
+const inputOptions = { tsconfig: false } as const
+
 const REPOSITORY_ROOT = fileURLToPath(new URL('../..', import.meta.url))
 
 /** Use the client environment this build already received, otherwise the repository's own version and commit. */
@@ -36,6 +42,7 @@ export default defineConfig([
   {
     entry: ['lib/types/main.js'],
     plugins: [packagedImportsPlugin(mainProcessImports)],
+    inputOptions,
     define: clientVersionDefine,
     onSuccess: async () => {
       await build({
@@ -81,6 +88,7 @@ export default defineConfig([
     // Sandboxed Electron preloads run as CommonJS even though the application package is ESM.
     entry: { [name]: `lib/types/${name}.js` },
     plugins: [packagedImportsPlugin(preloadImports)],
+    inputOptions,
     outDir: 'lib',
     format: 'cjs' as const,
     codeSplitting: false,

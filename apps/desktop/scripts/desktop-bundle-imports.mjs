@@ -50,6 +50,19 @@ export function isBareSpecifier(id) {
 }
 
 /**
+ * Whether a bundled module is TypeScript source. Every Desktop bundle starts
+ * from `tsc` output and inlines workspace packages from their `lib/` output, so
+ * a TypeScript module means a tsconfig `paths` entry redirected an import.
+ * Bundling source keeps the import of a `const enum` that a packaged dependency
+ * does not export, and the application then fails at launch.
+ * @param {string} id - Module id rolldown reports.
+ * @returns {boolean} True for a TypeScript module.
+ */
+export function isTypeScriptSource(id) {
+  return /\.[cm]?tsx?$/u.test(id)
+}
+
+/**
  * Bare imports the packaged application cannot resolve.
  * @param {readonly string[]} imports - External specifiers a module imports statically, dynamically, or through `require()`.
  * @param {BundleImportPolicy} policy - What this bundle may leave external.
@@ -67,8 +80,8 @@ export function unpackagedImports(imports, policy) {
 
 /**
  * Rolldown plugin that fails a bundle whose external imports the packaged
- * application cannot resolve. The failure names the importing module and every
- * offending specifier, and no output is written.
+ * application cannot resolve, or that contains TypeScript source. The failure
+ * names the module and every offending specifier, and no output is written.
  * @param {BundleImportPolicy} policy - What this bundle may leave external.
  * @returns {import('tsdown').Rolldown.Plugin} The plugin.
  */
@@ -77,6 +90,12 @@ export function packagedImportsPlugin(policy) {
   return {
     name: 'desktop-packaged-imports',
     moduleParsed(info) {
+      if (isTypeScriptSource(info.id)) {
+        this.error(
+          `desktop bundle: ${relative(process.cwd(), info.id)} is TypeScript source. `
+          + 'This bundle must inline workspace packages from their lib/ output; check that no tsconfig paths entry applies to it.',
+        )
+      }
       const external = [...info.importedIds, ...info.dynamicallyImportedIds].filter(isBareSpecifier)
       const offending = unpackagedImports(external, policy)
       if (offending.length === 0) return

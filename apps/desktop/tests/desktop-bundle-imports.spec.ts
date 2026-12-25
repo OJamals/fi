@@ -6,6 +6,7 @@ import { afterAll, describe, expect, it } from 'vitest'
 import {
   importPackageName,
   isBareSpecifier,
+  isTypeScriptSource,
   packagedImportsPlugin,
   unpackagedImports,
   type BundleImportPolicy,
@@ -31,6 +32,15 @@ describe('desktop bundle imports', () => {
     expect(isBareSpecifier('./helper.js')).toBe(false)
     expect(isBareSpecifier(join(tmpdir(), 'lib', 'index.js'))).toBe(false)
     expect(isBareSpecifier('\0rolldown/runtime')).toBe(false)
+  })
+
+  it('tells TypeScript sources from built modules', () => {
+    expect(isTypeScriptSource('/repo/vendor/loader/src/config/entry.ts')).toBe(true)
+    expect(isTypeScriptSource('/repo/packages/client/shortcuts/src/view.tsx')).toBe(true)
+    expect(isTypeScriptSource('C:\\repo\\vendor\\loader\\src\\index.mts')).toBe(true)
+    expect(isTypeScriptSource('/repo/vendor/loader/lib/index.js')).toBe(false)
+    expect(isTypeScriptSource('/repo/apps/desktop/lib/types/main.js')).toBe(false)
+    expect(isTypeScriptSource('\0rolldown/runtime.js')).toBe(false)
   })
 
   it('accepts Node builtins and packaged dependencies, including their subpaths, for the main process', () => {
@@ -107,6 +117,17 @@ describe('packaged imports plugin', () => {
     await expect(generate('builtin', PRELOAD, 'cjs')).rejects.toThrow(
       /This bundle may leave only electron, events, timers, url as bare imports/u,
     )
+  })
+
+  it('fails the bundle that resolves a workspace package to its TypeScript source', async () => {
+    writeFileSync(join(root, 'state.ts'), 'export const enum State { ACTIVE = 2 }\n')
+    writeFileSync(join(root, 'source.js'), 'import { State } from "./state.ts";\nexport const active = State.ACTIVE;\n')
+    const bundle = await Rolldown.rolldown({ input: join(root, 'source.js'), platform: 'node', logLevel: 'silent', plugins: [packagedImportsPlugin(MAIN)] })
+    try {
+      await expect(bundle.generate({ format: 'esm' })).rejects.toThrow(/state\.ts is TypeScript source\./u)
+    } finally {
+      await bundle.close()
+    }
   })
 
   it('passes the bundles whose external imports are all packaged', async () => {
