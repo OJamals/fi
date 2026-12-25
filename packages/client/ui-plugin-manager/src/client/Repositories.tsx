@@ -1,4 +1,5 @@
 /** Repository choices and install actions share the global registry revision with local imports. */
+import clsx from 'clsx'
 import { useState, type ReactNode } from 'react'
 import { Button, Input } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { IntegrationRequest, IntegrationSettings } from '@deepseek-ai/dsh-plugin-compat/types'
@@ -26,7 +27,7 @@ export function Repositories({ t, settings, pending, run }: {
       event.preventDefault()
       if (!busy && repo.trim()) void run({ action: 'repository', operation: 'add', revision, repo }).then((next) => { if (next) setRepo('') })
     }}>
-      <Input className={css.grow ?? ''} aria-label={t('repo')} placeholder={t('repoHint')} value={repo}
+      <Input className={clsx(css.grow)} aria-label={t('repo')} placeholder={t('repoHint')} value={repo}
         onChange={(event) => { setRepo(event.target.value) }} />
       <Button type="submit" variant="primary" size="sm" disabled={busy || !repo.trim()}>{t('addRepo')}</Button>
     </form>
