@@ -36,12 +36,20 @@ export interface PreviewLimits {
 
 /** The latest successful native operation in each session owns its preview selection. */
 export class LivePreview {
+  private readonly access: Pick<ApplicationAccess, 'run' | 'consentSession'>
+  private readonly config: PreviewLimits
+  private readonly enabled: boolean
+  private readonly lifetime: AbortSignal
   private readonly targets = new Map<Agent['id'], Target>()
   private readonly listeners = new Map<Agent['id'], Set<() => void>>()
   private readonly names = new WeakMap<NativeClient, Map<CuaAppHandle, string>>()
 
-  constructor(private readonly access: Pick<ApplicationAccess, 'run' | 'consentSession'>,
-    private readonly config: PreviewLimits, private readonly enabled: boolean, private readonly lifetime: AbortSignal) {
+  constructor(access: Pick<ApplicationAccess, 'run' | 'consentSession'>,
+    config: PreviewLimits, enabled: boolean, lifetime: AbortSignal) {
+    this.access = access
+    this.config = config
+    this.enabled = enabled
+    this.lifetime = lifetime
     lifetime.addEventListener('abort', () => {
       for (const session of this.targets.keys()) this.clear(session)
     }, { once: true })

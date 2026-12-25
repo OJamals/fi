@@ -209,7 +209,8 @@ export function installAdaptiveSdk(ctx: Context, config: AdaptiveConfig): void {
       return last.selected
     }
     const recall = request && !reset.test(request)
-    const skipTools = !recall || avoidsTools(request)
+    // An exhausted continuation window leaves no request, so the project alone selects its inspection tools.
+    const skipTools = reset.test(request) || avoidsTools(request)
     if (config.memoryMode === 'on-demand') {
       const state = skipTools ? { found: false, manager: undefined } : await project(ctx, agent, config.markers, context.signal)
       const selected = selectBindings(request, state.found, names, chromeState === 'active')
@@ -228,7 +229,7 @@ export function installAdaptiveSdk(ctx: Context, config: AdaptiveConfig): void {
     const selected = selectBindings(request, state.found, names, chromeState === 'active')
     if (blocksRecall(request)) selected.delete(recallMemoryTool)
     const baseLimits: MemoryLimits = state.found ? config : { ...config, tools: 0 }
-    const history = shared ?? (state.found ? await workspaceHistory(ctx, agent, baseLimits, context.signal) : [])
+    const history = shared ?? (state.found && request ? await workspaceHistory(ctx, agent, baseLimits, context.signal) : [])
     context.signal?.throwIfAborted()
     const limits = await withRelations(request, config.semantic, baseLimits, history, context.signal)
     const memory = reflect(history, request, names, selected, limits, state.manager)

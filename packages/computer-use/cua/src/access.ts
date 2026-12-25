@@ -32,9 +32,18 @@ const systemPermissions = z.discriminatedUnion('platform', [z.object({
 
 /** Browser controls for provider-owned native permission and application decisions. */
 export class CuaAccess extends Service {
-  constructor(ctx: Context, private readonly policy: ApplicationAccess, private readonly control: Control,
-    private readonly permissionParameters: ControlOptions['permissionParameters'], private readonly monitor: LivePreview) {
+  private readonly policy: ApplicationAccess
+  private readonly control: Control
+  private readonly permissionParameters: ControlOptions['permissionParameters']
+  private readonly monitor: LivePreview
+
+  constructor(ctx: Context, policy: ApplicationAccess, control: Control,
+    permissionParameters: ControlOptions['permissionParameters'], monitor: LivePreview) {
     super(ctx, 'cuaAccess')
+    this.policy = policy
+    this.control = control
+    this.permissionParameters = permissionParameters
+    this.monitor = monitor
   }
 
   /**

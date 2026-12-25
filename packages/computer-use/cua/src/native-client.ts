@@ -88,6 +88,7 @@ export type NativeChannelFactory = (
 export class NativeClient {
   private readonly handle: NativeChannel
   private readonly config: NativeClientConfig
+  private readonly reportDiagnostic: ((message: string) => void) | undefined
   private readonly chunks: Buffer[] = []
   private bufferedBytes = 0
   private failure: NativeError | undefined
@@ -115,8 +116,9 @@ export class NativeClient {
    * @param reportDiagnostic - Optional Host diagnostic sink; never receives captured content.
    */
   constructor(owner: { subprocess: Pick<SubprocessRuntime, 'spawn'> }, config: NativeClientConfig, createChannel: NativeChannelFactory,
-    private readonly reportDiagnostic?: (message: string) => void) {
+    reportDiagnostic?: (message: string) => void) {
     this.config = config
+    this.reportDiagnostic = reportDiagnostic
     this.handle = createChannel(owner, config)
     this.handle.stdout.on('data', (chunk: Buffer) => { this.receive(chunk) })
     this.handle.stdout.on('error', (error: Error) => { this.fail(connectionFailure('NATIVE_IO', `Native connection failed: ${error.message}`, error)) })

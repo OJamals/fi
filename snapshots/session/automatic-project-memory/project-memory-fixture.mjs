@@ -1,6 +1,6 @@
 /** A second chat in a registered folder without code markers contributes a preference, a related decision, an unsettled question and an answer. */
 import * as presentation from '../../../packages/core/agent-tool-presentation/src/index.ts'
-import { createAssistantMessage, createUserMessage } from '../../../packages/llm/llm/src/index.ts'
+import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 
 export const name = 'project-memory-fixture'
 export const inject = ['workspaceRegistry', 'sessions', 'sessionQuery', 'sessionProjectionCache', 'sessionProjections', 'ptcRuntime', 'tools']

@@ -353,6 +353,57 @@
       }
     },
     {
+      "name": "mcp_server_manager",
+      "description": "List, add, enable, disable, or remove standalone MCP servers. List first for the revision required by every change. Adding saves a disabled server. Each change requires user approval and applies when a session is opened. Enabling can start a local executable or connect to a remote service for other sessions. Use Settings → MCP servers for credentials, OAuth, and connection tests. Keep secrets out of tool arguments.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "Management operation.",
+            "enum": [
+              "list",
+              "add_http",
+              "add_stdio",
+              "enable",
+              "disable",
+              "remove"
+            ]
+          },
+          "revision": {
+            "type": "number",
+            "description": "Registry revision from the latest list or change response."
+          },
+          "serverName": {
+            "type": "string",
+            "description": "Server name for changes. Use 1–32 letters, digits, hyphens or underscores."
+          },
+          "url": {
+            "type": "string",
+            "description": "For add_http, the Streamable HTTP endpoint without credentials, query or fragment."
+          },
+          "command": {
+            "type": "string",
+            "description": "For add_stdio, the executable to launch."
+          },
+          "args": {
+            "type": "array",
+            "description": "For add_stdio, arguments passed directly to the executable.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "cwd": {
+            "type": "string",
+            "description": "For add_stdio, optional absolute working directory."
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
       "name": "present",
       "description": "Declare existing files as final deliverables for the user. Use it when the user needs a separate file, especially Office documents, spreadsheets, and slide decks; prefer your final response when that suffices. The user opens the current files; their contents are not copied.",
       "parameters": {

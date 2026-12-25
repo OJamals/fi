@@ -6,9 +6,12 @@ import { NativeError } from './native-client.ts'
 
 /** Access is scoped to the live Session and never grants application access. */
 export class SystemInputControl {
+  private readonly ctx: Context
   private readonly decisions = new WeakMap<Agent, boolean | 'asking'>()
 
-  constructor(private readonly ctx: Context) {}
+  constructor(ctx: Context) {
+    this.ctx = ctx
+  }
 
   /**
    * Select the per-call route and any approval required before dispatch.

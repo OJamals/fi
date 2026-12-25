@@ -668,7 +668,54 @@ describe('same-session goal driving', () => {
     const goal = await waitForGoal(test.ctx, test.agent, current => current?.activation === 'disarmed')
     expect(goal).toMatchObject({ phase: 'active', roundsStarted: 0 })
     expect(test.adapter.requests).toHaveLength(0)
+    await test.agent.whenIdle()
     expect(test.agent.inbox.nextTurn).toHaveLength(0)
+  })
+
+  it('answers the next human prompt after a pre-step failure returns the goal round', async () => {
+    const test = await harness([textResponse('human answered')])
+    let threw = false
+    test.ctx.on('agent/pre-step', async ({ messages }, next) => {
+      if (messages[0]?.source.kind === 'goal' && !threw) {
+        threw = true
+        throw new Error('downstream pre-step hook exploded')
+      }
+      return next()
+    })
+    test.ctx.goals.create(test.agent, { objective: 'survive a throwing hook' })
+    await waitForGoal(test.ctx, test.agent, current => current?.activation === 'disarmed')
+    await test.agent.whenIdle()
+
+    test.agent.followup(createUserMessage({ content: [{ type: 'text', text: 'human prompt' }], source: { kind: 'user' } }))
+    await test.agent.whenIdle()
+
+    expect(test.adapter.requests).toHaveLength(1)
+    expect(test.agent.inbox.nextTurn).toHaveLength(0)
+  })
+
+  it('answers the next human prompt after a host pause returns the claimed goal round', async () => {
+    const test = await harness([textResponse('human answered')])
+    const paused = Promise.withResolvers<undefined>()
+    test.ctx.on('agent/pre-step', async ({ agent, messages }, next) => {
+      if (messages[0]?.source.kind === 'goal') {
+        const goal = test.ctx.goals.get(agent)
+        if (goal === undefined) throw new Error('the claimed round must have a goal')
+        // The pause must come from outside the agent for the driver to abort its turn.
+        test.ctx.agents.withoutInitiator(() => { test.ctx.goals.pause(agent, { id: goal.id, revision: goal.revision }) })
+        paused.resolve(undefined)
+      }
+      return next()
+    })
+    test.ctx.goals.create(test.agent, { objective: 'pause before the step opens' })
+    await paused.promise
+    await test.agent.whenIdle()
+    expect(test.ctx.goals.get(test.agent)).toMatchObject({ phase: 'paused' })
+    expect(test.agent.inbox.nextTurn).toHaveLength(0)
+
+    test.agent.followup(createUserMessage({ content: [{ type: 'text', text: 'human prompt' }], source: { kind: 'user' } }))
+    await test.agent.whenIdle()
+
+    expect(test.adapter.requests).toHaveLength(1)
   })
 
   it('a retry turn on a non-goal failure leaves the goal reservation untouched', async () => {

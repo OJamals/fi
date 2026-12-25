@@ -16,7 +16,11 @@ const servers: Server[] = []
 
 /** Close every server opened since the last call; run from each spec's afterEach. */
 export async function closeMockServers(): Promise<void> {
-  await Promise.all(servers.splice(0).map(server => new Promise(resolve => server.close(resolve))))
+  await Promise.all(servers.splice(0).map(server => new Promise((resolve) => {
+    server.close(resolve)
+    // An aborted client can leave a socket open that never carries a request; close() alone waits for it.
+    server.closeAllConnections()
+  })))
 }
 
 /** A minimal complete text generation in pi-ai's chat-completions shape. */

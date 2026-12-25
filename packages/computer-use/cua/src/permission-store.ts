@@ -52,6 +52,8 @@ export interface PermissionTransaction {
  * Without a profile, only process-local session decisions are writable. A profile requires domain storage.
  */
 export class CuaPermissionStore {
+  private readonly ctx: Context
+  private readonly waitMs: number
   private readonly directory: string | undefined
   private memory: PermissionState
   private readonly pending = new Set<Promise<unknown>>()
@@ -60,7 +62,9 @@ export class CuaPermissionStore {
    * @param ctx Provider context with optional profile and domain storage services.
    * @param waitMs Existing operation budget, also bounding profile-lock contention.
    */
-  constructor(private readonly ctx: Context, private readonly waitMs: number) {
+  constructor(ctx: Context, waitMs: number) {
+    this.ctx = ctx
+    this.waitMs = waitMs
     this.directory = ctx.get('profileContext')?.dir
     this.memory = { applications: {} }
   }
