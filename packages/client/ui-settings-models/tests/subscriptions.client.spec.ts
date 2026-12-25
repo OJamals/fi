@@ -8,7 +8,9 @@ it('publishes unique routes across independently disposed contributions', async 
   const subscriptions = new ModelSettingsSubscriptions(ctx)
   try {
     const first = subscriptions.register(['xai', 'anthropic'])
-    const second = subscriptions.register(['xai', 'openai-codex'])
+    const second = subscriptions.register(['xai', 'openai-codex'], (id, name) => `${name} (${id})`)
+    expect(subscriptions.label('xai', 'SuperGrok')).toBe('supergrok')
+    expect(subscriptions.label('openai-codex', 'Codex')).toBe('Codex (openai-codex)')
     expect(subscriptions.store.getSnapshot()).toEqual(['xai', 'anthropic', 'openai-codex'])
     first()
     expect(subscriptions.store.getSnapshot()).toEqual(['xai', 'openai-codex'])

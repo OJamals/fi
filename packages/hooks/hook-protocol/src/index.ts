@@ -14,6 +14,8 @@ export type {
   MatcherMode,
 } from './types.ts'
 export { matcherDiagnostic, matchesMatcher, matchHookTool } from './matcher.ts'
+export { loadHookConfig, runHookPoint, submittedPrompt } from './bridge.ts'
+export type { HookActivation, HookBridgeConfig, HookLimits, HookPointRun, LoadedHookConfig } from './bridge.ts'
 export { parseHookOutput } from './codec.ts'
 export { DEFAULT_HOOK_TIMEOUT_MS, runHook } from './runner.ts'
 export type { RunHookOptions, RunHookResult } from './runner.ts'

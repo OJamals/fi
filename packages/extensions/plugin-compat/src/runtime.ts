@@ -218,7 +218,7 @@ async function mountHooks(
     name: `managed-${dialect}-hooks-${id}`,
     inject,
     async apply(ctx: Context) {
-      await bridge.registerHooks(ctx, { configPath }, { agent, source, signal, ...env && { env } })
+      await bridge.registerHooks(ctx, { configPath }, { agent, source, ...signal && { signal }, ...env && { env } })
     },
   }).await()
   signal?.throwIfAborted()

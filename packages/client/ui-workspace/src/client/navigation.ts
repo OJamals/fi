@@ -40,7 +40,7 @@ interface NavigationEntry {
 }
 
 /** Workspace archive and directory operations consumed by Client UI domains. */
-export interface UiWorkspace {
+export interface UiWorkspace extends Pick<IWorkspaces, 'unpinSession'> {
   /** Reactive Back/Forward availability; history lasts until this client closes. */
   readonly navigation: HostObservable<NavigationInfo>
   /** Return to the previous visited view; does nothing at the beginning. */
@@ -107,11 +107,6 @@ export interface UiWorkspace {
    * @param sessionId - Session to pin.
    */
   pinSession(sessionId: SessionId): Promise<void>
-  /**
-   * Unpin a Session on the Host; saved positions stay as they are.
-   * @param sessionId - Session to unpin.
-   */
-  unpinSession(sessionId: SessionId): Promise<void>
   /**
    * Open the Host-native directory picker.
    * @returns the selected directory, or null when cancelled.

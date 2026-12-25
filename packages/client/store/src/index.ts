@@ -23,6 +23,9 @@ export type {
   StoreHandle, StoreInstance, StoreSpec,
 } from './contract.ts'
 
+export { createLabelledIds } from './labelled-ids.ts'
+export type { IdLabel, LabelledIds } from './labelled-ids.ts'
+
 /** Writable snapshot store (bare data face; React selector hooks are synthesized in ui-renderer). */
 export interface SnapshotStore<T> extends ObservableSnapshot<T> {
   /**
