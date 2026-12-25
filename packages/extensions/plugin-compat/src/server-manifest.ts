@@ -43,7 +43,8 @@ const RESERVED_HEADERS = /^(?:host|content-length|transfer-encoding|mcp-session-
 const TRANSPORTS: Readonly<Record<string, 'stdio' | 'streamable-http'>> = {
   stdio: 'stdio', http: 'streamable-http', 'streamable-http': 'streamable-http', streamable_http: 'streamable-http',
 }
-const MAX_TIMEOUT_MS = 2_147_483_647
+/** Longest delay a Node timer accepts. */
+export const MAX_TIMEOUT_MS = 2_147_483_647
 /** Presentation only. They change nothing about how a server runs, so they are not reported as ignored. */
 const DISPLAY = new Set(['note', '_meta', 'title', 'description', 'icons', 'disabled', 'enabled'])
 const COMMON = ['type', 'transport', 'timeout', 'tool_timeout_sec', 'disabled_tools', 'disabledTools']
@@ -276,11 +277,21 @@ export function references(texts: readonly string[], optional: ReadonlySet<strin
   return [...found].map(([name, required]) => ({ name, required }))
 }
 
-function filled(value: unknown): string | undefined {
+/**
+ * Read declared text.
+ * @param value - declared value.
+ * @returns the text as written, or undefined when it is blank or not text.
+ */
+export function filled(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? value : undefined
 }
 
-function isStrings(value: unknown): value is readonly string[] {
+/**
+ * Test for a list of text.
+ * @param value - declared value.
+ * @returns whether every element is a string.
+ */
+export function isStrings(value: unknown): value is readonly string[] {
   return Array.isArray(value) && value.every(item => typeof item === 'string')
 }
 
@@ -288,8 +299,12 @@ function object(value: unknown): Readonly<Record<string, unknown>> | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined
 }
 
-/** An absent map is empty. Anything other than text values is a mistake in the declaration. */
-function textMap(value: unknown): Readonly<Record<string, string>> | undefined {
+/**
+ * Read a map of names to text. An absent map is empty.
+ * @param value - declared value.
+ * @returns the map, or undefined when it holds anything other than text.
+ */
+export function textMap(value: unknown): Readonly<Record<string, string>> | undefined {
   if (value === undefined) return {}
   const map = object(value)
   return map && isStrings(Object.values(map)) ? map as Record<string, string> : undefined

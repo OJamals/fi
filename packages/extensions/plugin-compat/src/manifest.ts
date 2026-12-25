@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { closeSync, constants, existsSync, fstatSync, lstatSync, opendirSync, openSync, readSync, realpathSync, statSync, type Dir, type Dirent } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { parse as parseYaml } from 'yaml'
+import { readLanguageServer, type LanguageServerDeclaration } from './language-server-manifest.ts'
 import { readServer, type ServerDeclaration } from './server-manifest.ts'
 
 /** Plugin manifest dialect recognized by the local scanner. */
@@ -31,7 +32,7 @@ export interface PluginSourceFile {
 /** Supported or explicitly unsupported plugin contribution. */
 export interface PluginCapability {
   readonly id: string
-  readonly kind: 'skill' | 'prompt' | 'agent' | 'mcp' | 'hook' | 'component'
+  readonly kind: 'skill' | 'prompt' | 'agent' | 'mcp' | 'lsp' | 'hook' | 'component'
   readonly status: CapabilityStatus
   readonly path?: string
   /** Why an unsupported component stays off. */
@@ -77,6 +78,13 @@ export interface PluginMcpServer {
   readonly sourcePath?: string
 }
 
+/** Validated language server retained for activation. */
+export interface PluginLanguageServer {
+  readonly id: string
+  readonly name: string
+  readonly declaration: LanguageServerDeclaration
+}
+
 /** Validated command hook retained for activation. */
 export interface PluginHook {
   /** Original command for display and shell expansion without interpolating paths as code. */
@@ -105,6 +113,12 @@ export interface PluginInventory {
    * installed before fi could activate documents have a fingerprint that does not cover them.
    */
   readonly documentsFingerprint?: string
+  readonly languageServers: readonly PluginLanguageServer[]
+  /**
+   * Digest of the separate files that declare language servers, absent when there are none. Declarations inside the
+   * manifest are covered by `fingerprint`. It is separate for the same reason as `documentsFingerprint`.
+   */
+  readonly languageServersFingerprint?: string
   readonly capabilities: readonly PluginCapability[]
   readonly diagnostics: readonly PluginDiagnostic[]
   readonly sources: readonly PluginSourceFile[]
@@ -291,7 +305,6 @@ function addCapability(
 /** Reasons a person can act on. Other kinds only say that fi does not use them. */
 const COMPONENT_REASONS: Readonly<Record<string, string>> = {
   'component:apps': 'these connectors run inside ChatGPT, which other apps cannot use',
-  'component:lspServers': 'fi does not start language servers for plugins',
 }
 
 function addUnsupportedComponent(
@@ -574,7 +587,7 @@ export function scanPluginRoot(options: ScanPluginOptions): PluginInventory {
   const manifestResult = manifestPath === undefined ? {} : jsonFile(state, manifestPath)
   const manifest = object(manifestResult.value)
   const hasClaudeDefaults = (() => {
-    for (const candidate of ['skills', 'hooks/hooks.json', '.mcp.json']) {
+    for (const candidate of ['skills', 'hooks/hooks.json', '.mcp.json', '.lsp.json']) {
       try { realpathSync(join(root, candidate)); return true } catch { /* continue */ }
     }
     return false
@@ -646,8 +659,22 @@ export function scanPluginRoot(options: ScanPluginOptions): PluginInventory {
     if (count) hooks[index] = { ...hook, id: `${hook.id}:${count}` }
   }
   for (const hook of hooks) addCapability(capabilities, ids, { id: hook.id, kind: 'hook', status: 'supported', path: hook.sourcePath }, diagnostics)
+  const languageServers: PluginLanguageServer[] = []
+  const declared = options.dialect === 'claude' ? readLanguageServers(options, root, manifest?.lspServers, vars) : undefined
+  for (const server of declared?.servers ?? []) {
+    if ('problem' in server) {
+      report(server.id, server.problem)
+      addCapability(capabilities, ids, { id: server.id, kind: server.kind, status: 'unsupported', reason: server.problem }, diagnostics)
+    } else {
+      const { ignored } = server.declaration
+      addCapability(capabilities, ids, { id: server.id, kind: 'lsp', status: 'supported', ...ignored.length > 0 && { ignored } }, diagnostics)
+      languageServers.push(server)
+    }
+  }
   const documents = options.dialect === 'claude' ? readDocuments(options, manifest ?? {}) : []
   const documented = new Set<string>(documents.map(document => document.kind === 'prompt' ? 'commands' : 'agents'))
+  // The scan above already lists every declared language server, usable or not.
+  if (declared !== undefined) documented.add('lspServers').add('.lsp.json')
   for (const { id, kind, path, problem, tools } of documents) {
     if (problem !== undefined) report(id, problem, path)
     addCapability(capabilities, ids, {
@@ -677,7 +704,7 @@ export function scanPluginRoot(options: ScanPluginOptions): PluginInventory {
     : sha256(documents.map(item => `${relative(root, item.path)}\0${item.sha256}`).sort().join('\n'))
   const id = typeof manifest?.name === 'string' ? `${options.dialect}:${manifest.name}` : `${options.dialect}:${root}`
   const scanBounds = Object.fromEntries(Object.entries({ maxFiles: options.maxFiles, maxFileBytes: options.maxFileBytes, maxTotalBytes: options.maxTotalBytes, maxEntries: options.maxEntries }).filter((entry): entry is [string, number] => entry[1] !== undefined)) as Pick<ScanPluginOptions, 'maxFiles' | 'maxFileBytes' | 'maxTotalBytes' | 'maxEntries'>
-  return { id, dialect: options.dialect, root, ...(manifestPath === undefined ? {} : { manifestPath }), ...(manifest === undefined ? {} : { manifest }), skills, mcpServers, hooks, documents, ...(documentsFingerprint === undefined ? {} : { documentsFingerprint }), capabilities, diagnostics, sources, fingerprint, valid: !diagnostics.some(item => item.severity === 'error'), ...(Object.keys(scanBounds).length === 0 ? {} : { scanBounds }) }
+  return { id, dialect: options.dialect, root, ...(manifestPath === undefined ? {} : { manifestPath }), ...(manifest === undefined ? {} : { manifest }), skills, mcpServers, languageServers, ...(declared?.fingerprint === undefined ? {} : { languageServersFingerprint: declared.fingerprint }), hooks, documents, ...(documentsFingerprint === undefined ? {} : { documentsFingerprint }), capabilities, diagnostics, sources, fingerprint, valid: !diagnostics.some(item => item.severity === 'error'), ...(Object.keys(scanBounds).length === 0 ? {} : { scanBounds }) }
 }
 
 /**
@@ -713,6 +740,40 @@ function readDocuments(options: ScanPluginOptions, manifest: Readonly<Record<str
       }]
     })
   })
+}
+
+/** A usable server, or a declaration fi can only report. */
+type ScannedLanguageServer = PluginLanguageServer | { readonly id: string; readonly kind: 'lsp' | 'component'; readonly problem: string }
+
+/**
+ * Read language servers from the manifest and `.lsp.json`. Separate files are read apart from the others so that
+ * `fingerprint` keeps its meaning for plugins that are already installed. For the same reason, a file fi cannot read
+ * is reported as an unusable component and does not reject the plugin.
+ */
+function readLanguageServers(
+  options: ScanPluginOptions, root: string, declared: unknown, vars: Readonly<Record<string, string | undefined>>,
+): { readonly servers: readonly ScannedLanguageServer[]; readonly fingerprint: string | undefined } {
+  const state: ScanState = { root, options, diagnostics: [], files: new Map(), entriesVisited: 0, traversalStopped: false, totalBytes: 0 }
+  // `.lsp.json` comes first, so a server the manifest declares under the same name replaces it.
+  const sources = new Set<unknown>([existsSync(join(root, '.lsp.json')) ? './.lsp.json' : [], declared ?? []].flat())
+  const entries = new Map<string, unknown>()
+  const problems = new Set<string>()
+  for (const source of sources) {
+    const earlier = state.diagnostics.length
+    const path = typeof source === 'string' ? safePath(root, source, state.diagnostics, 'lspServers') : undefined
+    const map = object(typeof source === 'string' ? path && jsonFile(state, path).value : source)
+    if (map === undefined) problems.add(state.diagnostics[earlier]?.message ?? 'language servers must be declared by name')
+    else for (const [name, item] of Object.entries(map)) entries.set(name, substitute(item, vars))
+  }
+  const servers = [...entries].map(([name, item]): ScannedLanguageServer => {
+    const id = `lsp:${name}`
+    const entry = object(item)
+    const declaration = entry === undefined ? { problem: 'its settings must be an object' } : readLanguageServer(entry)
+    return 'problem' in declaration ? { id, kind: 'lsp', problem: declaration.problem } : { id, name, declaration }
+  })
+  if (problems.size > 0) servers.push({ id: 'component:lspServers', kind: 'component', problem: [...problems].join('; ') })
+  const files = [...state.files.values()].map(item => `${relative(root, item.path)}\0${item.sha256}`).sort()
+  return { servers, fingerprint: files.length === 0 ? undefined : sha256(files.join('\n')) }
 }
 
 /** Recompute the file-boundary fingerprint before activating an imported plugin.
@@ -754,7 +815,7 @@ export function inspectLocalPlugin(root: string, options: Omit<ScanPluginOptions
         dialect = 'claude'
       } catch {
         try { realpathSync(join(root, 'hooks/hooks.json')); dialect = 'claude' } catch {
-          try { realpathSync(join(root, '.mcp.json')); dialect = 'claude' } catch { dialect = 'codex' }
+          dialect = ['.mcp.json', '.lsp.json'].some(name => existsSync(join(root, name))) ? 'claude' : 'codex'
         }
       }
     }

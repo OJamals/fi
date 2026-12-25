@@ -5,11 +5,14 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve as resolvePath } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, SessionStartSource } from '@deepseek-ai/dsh-agent'
+import type {} from '@deepseek-ai/dsh-lsp'
 import type {} from '@deepseek-ai/dsh-skill'
+import { SubprocessExecutableNotFoundError } from '@deepseek-ai/dsh-subprocess'
 import type { Config as McpClientConfigValue } from '@deepseek-ai/dsh-mcp-client'
 import type { HookCommand, ManualHook, ManualServer, ManagedPluginItemId, ManagedPluginOrigin } from './types.ts'
+import type { LanguageServerDeclaration } from './language-server-manifest.ts'
 import type { PluginDocument, PluginHook, PluginInventory, PluginMcpServer, PluginSkill } from './manifest.ts'
-import { resolveInputs, splitQuery } from './server-manifest.ts'
+import { MAX_TIMEOUT_MS, resolveInputs, splitQuery } from './server-manifest.ts'
 import type { StoredPlugin } from './document.ts'
 import type { ResolvedManagedPlugin } from './index.ts'
 
@@ -51,6 +54,77 @@ export async function mountManagedPlugins(
     }
     const hooks = plugin.inventory.hooks.filter(hook => selected(plugin, hook.id) && supported(plugin.inventory, hook.id))
     if (hooks.length > 0) await mountHooks(agent, plugin.inventory.dialect, hooks, source, signal, plugin)
+  }
+  await mountLanguageServers(agent, resolved, signal)
+}
+
+/**
+ * Give the agent the `lsp` tool with the selected language servers behind it. A server starts with its first query.
+ * One without its program is left out, because these plugins do not ship it and its absence must not stop the session.
+ */
+async function mountLanguageServers(
+  agent: Agent, resolved: readonly ResolvedManagedPlugin[], signal: AbortSignal | undefined,
+): Promise<void> {
+  const chosen = resolved.flatMap(plugin => !plugin.enabled ? [] : plugin.inventory.languageServers
+    .filter(server => selected(plugin, server.id) && supported(plugin.inventory, server.id)).map(server => ({ plugin, server })))
+  if (chosen.length === 0) return
+  const [{ default: Lsp }, provider, tool] = await Promise.all([
+    import('@deepseek-ai/dsh-lsp'), import('@deepseek-ai/dsh-lsp-stdio'), import('@deepseek-ai/dsh-tool-lsp'),
+  ])
+  const inject = [...provider.inject, ...tool.inject].filter(service => service !== 'lsp')
+  for (const { plugin, server } of chosen) requireServices(agent, plugin, 'language server', server.id, server.name, inject)
+  const servers: Record<string, LanguageServerDeclaration> = {}
+  const taken = new Set<string>()
+  for (const { plugin, server: { name, declaration } } of chosen) {
+    const problem = await findProgram(agent.ctx, declaration, signal)
+      .then(path => path === undefined ? `${declaration.command} is not installed` : undefined, (error: unknown) => String(error))
+    signal?.throwIfAborted()
+    if (problem !== undefined) {
+      agent.ctx.logger.warn(`language server "${name}" is not available in this session: ${problem}`)
+      continue
+    }
+    const extensions = Object.entries(declaration.extensionToLanguage)
+    const free = extensions.filter(([extension]) => !taken.has(extension))
+    if (free.length < extensions.length) {
+      const shared = extensions.flatMap(([extension]) => taken.has(extension) ? [extension] : []).join(', ')
+      agent.ctx.logger.warn(`language server "${name}" does not handle ${shared} in this session because another one already does`)
+    }
+    if (free.length === 0) continue
+    for (const [extension] of free) taken.add(extension)
+    servers[`${plugin.pluginId}/${name}`] = { ...declaration, extensionToLanguage: Object.fromEntries(free) }
+  }
+  if (taken.size === 0) return
+  // Servers join the profile's own ones when it has any. Otherwise the service exists for this agent alone.
+  const shared = agent.ctx.get('lsp') !== undefined
+  const ctx = shared ? agent.ctx : agent.ctx.isolate('lsp')
+  if (!shared) await mountCancelable(ctx.plugin(Lsp), signal)
+  await mountCancelable(ctx.plugin(provider, {
+    servers: Object.fromEntries(Object.entries(servers).map(([id, { command, args, env, extensionToLanguage, ...server }]) => [id, {
+      command, args: [...args], env: { ...env }, extensionToLanguage: { ...extensionToLanguage },
+      ...server.initializationOptions !== undefined && { initializationOptions: server.initializationOptions },
+      ...server.shutdownTimeoutMs !== undefined && { shutdownTimeoutMs: server.shutdownTimeoutMs },
+    }])),
+  }), signal)
+  // A timed-out first query stops the server, so a slow one would never finish starting within the usual limit.
+  const startup = Math.max(0, ...Object.values(servers).map(server => server.startupTimeoutMs ?? 0))
+  await mountCancelable(ctx.plugin(tool, { timeoutMs: Math.min(tool.DEFAULT_LSP_TOOL_TIMEOUT_MS + startup, MAX_TIMEOUT_MS) }), signal)
+}
+
+/**
+ * Find the program a language server runs, without starting it.
+ * @param ctx - context of the session or the Host whose process service runs programs.
+ * @param declaration - program and the variables its server receives.
+ * @param signal - ends the lookup.
+ * @returns the program's path, or undefined when it is not installed. Rejects when that cannot be determined.
+ */
+export async function findProgram(
+  ctx: Context, declaration: LanguageServerDeclaration, signal?: AbortSignal,
+): Promise<string | undefined> {
+  const subprocess = ctx.get('subprocess')
+  if (subprocess === undefined) throw new Error('no process service is loaded')
+  try { return await subprocess.resolveExecutable(declaration.command, declaration.env, signal) } catch (error) {
+    if (error instanceof SubprocessExecutableNotFoundError) return undefined
+    throw error
   }
 }
 

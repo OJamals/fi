@@ -299,12 +299,16 @@ describe('component list', () => {
       part('read', 'skill', { description: 'Reads notes', text: 'Read the note.', truncated: true }),
       part('files', 'mcp', { server: { transport: 'stdio', target: './run --fast', keys: ['NOTES_KEY', 'TEAM'], variables: ['NOTES_KEY'] } }),
       part('web', 'mcp', { server: { transport: 'streamable-http', target: 'https://notes.example/mcp', keys: [] } }),
+      part('types', 'lsp', { server: { transport: 'stdio', target: 'types --stdio', keys: [], extensions: ['.ts', '.tsx'], missing: 'types' } }),
+      part('go', 'lsp', { server: { transport: 'stdio', target: 'gopls', keys: [], extensions: ['.go'] } }),
       part('Stop', 'hook', { hook: { command: 'echo done' } }),
       part('lspServers', 'other', { supported: false }), part('futureThing', 'other', { supported: false }),
     ]} />)
     const headings = screen.getAllByRole('heading').map(node => node.textContent)
-    expect(headings).toEqual([`${en.contentSkills}1`, `${en.mcp}2`, `${en.hooks}1`, `${en.contentOther}2`])
+    expect(headings).toEqual([`${en.contentSkills}1`, `${en.mcp}2`, `${en.componentLsp}2`, `${en.hooks}1`, `${en.contentOther}2`])
     expect(screen.queryByText('Read the note.')).toBeNull()
+    // The missing program is visible before the row is opened.
+    expect(screen.getByText(en.programMissing).closest('button')?.textContent).toBe(`types${en.programMissing}`)
     for (const node of screen.getAllByRole('button', { expanded: false })) fireEvent.click(node)
     expect(screen.getByLabelText('read').textContent).toBe('Read the note.')
     expect(screen.getByText(en.contentTruncated)).toBeTruthy()
@@ -313,7 +317,10 @@ describe('component list', () => {
     expect(screen.getByText('You enter these values after installing: NOTES_KEY')).toBeTruthy()
     expect(screen.getByText('https://notes.example/mcp')).toBeTruthy()
     expect(screen.getByText('echo done')).toBeTruthy()
-    expect(screen.getByText(en.componentLsp)).toBeTruthy()
+    expect(screen.getByRole('note').textContent).toBe('fi cannot find the program types. Install it on the computer that runs fi, then start a new session.')
+    expect(screen.getByText('File types: .ts, .tsx')).toBeTruthy()
+    // An unusable declaration without a server name keeps the general label.
+    expect(screen.getAllByText(en.componentLsp)).toHaveLength(2)
     expect(screen.getByText('futureThing')).toBeTruthy()
     expect(screen.queryByRole('searchbox')).toBeNull()
   })

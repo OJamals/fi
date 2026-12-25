@@ -526,7 +526,7 @@ describe('PluginCompatService persistence', () => {
       return {
         ...actual,
         inspectLocalPlugin: () => ({
-          id: 'claude:root', dialect: 'claude', root: '/', skills: [], mcpServers: [], hooks: [], documents: [], capabilities: [],
+          id: 'claude:root', dialect: 'claude', root: '/', skills: [], mcpServers: [], languageServers: [], hooks: [], documents: [], capabilities: [],
           diagnostics: [], sources: [], fingerprint: 'root-fixture', valid: true,
         }),
       }

@@ -11,7 +11,8 @@ import css from './IntegrationPage.module.css'
 const SEARCH_THRESHOLD = 10
 
 const GROUPS = [
-  ['skill', 'contentSkills'], ['prompt', 'contentPrompts'], ['agent', 'contentAgents'], ['mcp', 'mcp'], ['hook', 'hooks'], ['other', 'contentOther'],
+  ['skill', 'contentSkills'], ['prompt', 'contentPrompts'], ['agent', 'contentAgents'], ['mcp', 'mcp'], ['lsp', 'componentLsp'], ['hook', 'hooks'],
+  ['other', 'contentOther'],
 ] as const satisfies readonly (readonly [PluginContentItem['kind'], PluginManagerLocaleKey])[]
 
 /** Component names from plugin manifests. Names a newer manifest adds are shown as written. */
@@ -96,6 +97,7 @@ function ContentRow({ t, item, control }: { t: Translate; item: PluginContentIte
       {description && <span className={css.contentDesc}>{description}</span>}
     </span>
     {!supported && <Tag tone="neutral">{t('notUsed')}</Tag>}
+    {server?.missing && <Tag tone="warning">{t('programMissing')}</Tag>}
   </>
   return <div className={css.server}>
     <div className={css.serverHeader}>
@@ -111,8 +113,10 @@ function ContentRow({ t, item, control }: { t: Translate; item: PluginContentIte
       {ignored && <IgnoredSettings t={t} names={ignored} />}
       {hook && <HookDetails t={t} hook={hook} />}
       {server && <>
+        {server.missing && <div role="note">{t('programMissingInfo', { program: server.missing })}</div>}
         <div>{t(server.transport === 'stdio' ? 'localProcess' : 'remoteHttp')}</div>
         <code className={css.command}>{server.target}</code>
+        {server.extensions && <div className={css.hint}>{t('contentExtensions', { extensions: server.extensions.join(', ') })}</div>}
         {server.keys.length > 0 && <div className={css.hint}>{t('contentKeys', { keys: server.keys.join(', ') })}</div>}
         {server.variables && <div className={css.hint}>{t('contentValues', { names: server.variables.join(', ') })}</div>}
       </>}

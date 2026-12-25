@@ -95,7 +95,7 @@ const item = z.object({
   hook: command.optional(),
   mcp: storedServer.optional(),
   id: z.string().min(1),
-  kind: z.enum(['skill', 'prompt', 'agent', 'mcp', 'hook']),
+  kind: z.enum(['skill', 'prompt', 'agent', 'mcp', 'lsp', 'hook']),
   name: z.string(),
   enabled: z.boolean(),
   diagnostics: z.array(diagnostic),
@@ -109,6 +109,8 @@ const plugin = z.object({
   fingerprint: z.string(),
   /** Digest of the reviewed commands and agents. Absent for plugins installed before fi could activate them. */
   documentsFingerprint: z.string().optional(),
+  /** Digest of the reviewed language server files. Absent when there were none or fi could not use them yet. */
+  languageServersFingerprint: z.string().optional(),
   enabled: z.boolean(),
   items: z.array(item),
   diagnostics: z.array(diagnostic),

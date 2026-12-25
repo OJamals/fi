@@ -63,7 +63,7 @@ async function executeList(ctx: Context): Promise<CommandResult> {
     return { kind: 'success', text: 'No imported Claude or Codex plugins. Use /plugin-import <path> to import one.' }
   }
   const text = [
-    `Imported plugins (revision ${snapshot.revision}). MCP and hook items start disabled and run local commands or reach a network server once enabled — enable only sources you trust.`,
+    `Imported plugins (revision ${snapshot.revision}). MCP, language server and hook items start disabled and run local commands or reach a network server once enabled — enable only sources you trust.`,
     ...snapshot.plugins.map(renderPlugin),
   ].join('\n')
   return { kind: 'success', text }
@@ -79,7 +79,7 @@ async function executeImport(ctx: Context, invocation: CommandInvocation): Promi
       kind: 'success',
       text: added === undefined
         ? 'Plugin imported.'
-        : `Imported "${added.name}" (${added.origin}) as ${added.id}. Skills are enabled; MCP servers and hooks are disabled until you run /plugin-enable. Run /plugin-list to review it, including any unsupported-component warnings.`,
+        : `Imported "${added.name}" (${added.origin}) as ${added.id}. Skills are enabled; MCP servers, language servers and hooks are disabled until you run /plugin-enable. Run /plugin-list to review it, including any unsupported-component warnings.`,
     }
   } catch (error) {
     return { kind: 'error', text: error instanceof Error ? error.message : String(error) }
@@ -97,6 +97,12 @@ async function executeRemove(ctx: Context, invocation: CommandInvocation): Promi
   }
 }
 
+const ITEM_KINDS: readonly ManagedPluginItemKind[] = ['skill', 'prompt', 'agent', 'mcp', 'lsp', 'hook']
+
+function isItemKind(value: string): value is ManagedPluginItemKind {
+  return ITEM_KINDS.some(kind => kind === value)
+}
+
 /** Parse `<pluginId>` or `<pluginId> <kind>:<itemId>` into a set-enabled target. */
 function parseTarget(rawInput: string):
   | { pluginId: ManagedPluginId; kind: 'plugin' }
@@ -110,7 +116,7 @@ function parseTarget(rawInput: string):
     if (separator < 0) return undefined
     const kind = item.slice(0, separator)
     const itemId = item.slice(separator + 1)
-    if (kind !== 'skill' && kind !== 'mcp' && kind !== 'hook') return undefined
+    if (!isItemKind(kind)) return undefined
     if (itemId.length === 0) return undefined
     return { pluginId: asPluginId(pluginId), kind, itemId: asItemId(itemId) }
   }
@@ -118,7 +124,7 @@ function parseTarget(rawInput: string):
 }
 
 function executeSetEnabled(ctx: Context, invocation: CommandInvocation, enabled: boolean): Promise<CommandResult> {
-  const usage = `/plugin-${enabled ? 'enable' : 'disable'} <plugin id> [skill|mcp|hook:<item id>]`
+  const usage = `/plugin-${enabled ? 'enable' : 'disable'} <plugin id> [skill|prompt|agent|mcp|lsp|hook:<item id>]`
   const target = parseTarget(invocation.rawInput)
   if (target === undefined) return Promise.resolve(usageError(usage))
   return withCurrentRevision(ctx, revision => ctx.pluginCompat.setEnabled(GLOBAL, target, enabled, revision, NO_WORKSPACE))
@@ -154,14 +160,14 @@ export function apply(ctx: Context): void {
       definitionId: CommandDefinitionId('@deepseek-ai/dsh-plugin-compat/enable'),
       name: 'plugin-enable',
       description: 'Enable an imported plugin, or one of its skill/mcp/hook items',
-      input: { hint: 'plugin id [skill|mcp|hook:item id]' },
+      input: { hint: 'plugin id [skill|prompt|agent|mcp|lsp|hook:item id]' },
       handler: invocation => executeSetEnabled(ctx, invocation, true),
     })
     yield ctx.commands.register({
       definitionId: CommandDefinitionId('@deepseek-ai/dsh-plugin-compat/disable'),
       name: 'plugin-disable',
       description: 'Disable an imported plugin, or one of its skill/mcp/hook items',
-      input: { hint: 'plugin id [skill|mcp|hook:item id]' },
+      input: { hint: 'plugin id [skill|prompt|agent|mcp|lsp|hook:item id]' },
       handler: invocation => executeSetEnabled(ctx, invocation, false),
     })
     yield ctx.commands.register({

@@ -8,9 +8,10 @@ import type { PluginContentItem, PluginContents } from './types.ts'
  * Describe a scanned plugin without running it. Values of environment variables and headers are left out.
  * @param inventory - scan of the plugin directory.
  * @param maxText - total Markdown characters in the result, divided equally between documents.
+ * @param missing - ids of the language servers whose program the Host could not find.
  * @returns the plugin's details and components.
  */
-export function describePlugin(inventory: PluginInventory, maxText: number): PluginContents {
+export function describePlugin(inventory: PluginInventory, maxText: number, missing: ReadonlySet<string>): PluginContents {
   const manifest = inventory.manifest ?? {}
   const shown = record(manifest.interface)
   const status = new Map(inventory.capabilities.map(({ id, status, reason, ignored }) =>
@@ -38,14 +39,21 @@ export function describePlugin(inventory: PluginInventory, maxText: number): Plu
         },
       }
     }),
+    ...inventory.languageServers.map(({ id, name, declaration: { command, args, env, extensionToLanguage } }) => ({
+      id, kind: 'lsp' as const, name, ...about(id),
+      server: {
+        transport: 'stdio' as const, keys: Object.keys(env), extensions: Object.keys(extensionToLanguage),
+        target: [command, ...args].join(' ').replaceAll(inventory.root, '.'), ...missing.has(id) && { missing: command.replaceAll(inventory.root, '.') },
+      },
+    })),
     ...inventory.hooks.map(hook => ({
       id: hook.id, kind: 'hook' as const, name: hook.event, ...about(hook.id), hook: hookPreview(hook),
     })),
     ...inventory.capabilities.flatMap((item) => {
       // A server the scanner refused has no declaration to show, only a reason.
-      if (item.kind !== 'component' && (item.kind !== 'mcp' || item.status === 'supported')) return []
-      const kind = item.kind === 'mcp' ? 'mcp' as const : 'other' as const
-      return [{ id: item.id, kind, name: item.id.replace(/^[a-z]+:/, ''), ...about(item.id) }]
+      const server = item.kind === 'mcp' || item.kind === 'lsp'
+      if (item.kind !== 'component' && (!server || item.status === 'supported')) return []
+      return [{ id: item.id, kind: server ? item.kind : 'other' as const, name: item.id.replace(/^[a-z]+:/, ''), ...about(item.id) }]
     }),
   ]
   const fields = {
@@ -72,9 +80,9 @@ export function describePlugin(inventory: PluginInventory, maxText: number): Plu
  * @returns one value that changes with any of them.
  */
 export function reviewedFingerprint(
-  inventory: { readonly fingerprint: string; readonly documentsFingerprint?: string | undefined },
+  inventory: Pick<PluginInventory, 'fingerprint' | 'documentsFingerprint' | 'languageServersFingerprint'>,
 ): string {
-  return [inventory.fingerprint, inventory.documentsFingerprint].filter(Boolean).join('.')
+  return [inventory.fingerprint, inventory.documentsFingerprint, inventory.languageServersFingerprint].filter(Boolean).join('.')
 }
 
 /**
