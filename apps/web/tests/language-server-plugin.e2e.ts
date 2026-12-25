@@ -8,15 +8,13 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { launchWebScaffold, watchConsole } from './scaffold.ts'
-import { saveFailureShot } from './support.ts'
+import { saveFailureShot, showInstalledPlugins } from './support.ts'
 
 const SERVER = fileURLToPath(new URL('../../../packages/extensions/plugin-compat/tests/fixtures/language-server.mjs', import.meta.url))
 const MISSING = 'fi-test-language-server-that-does-not-exist'
 
 it('runs an enabled language server for new sessions and says when a program is missing', async () => {
-  const scaffold = await launchWebScaffold({
-    extraOverlayPath: fileURLToPath(new URL('./plugin-directory.overlay.yml', import.meta.url)),
-  })
+  const scaffold = await launchWebScaffold()
   try {
     const { ctx, workspaceCwd } = scaffold
     const plugin = join(scaffold.harnessHome, 'navigation')
@@ -43,8 +41,7 @@ it('runs an enabled language server for new sessions and says when a program is 
       await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
       await page.getByRole('navigation', { name: 'Global panels' }).getByRole('button', { name: 'Plugins', exact: true }).click()
       const panel = page.locator('[data-plugin-panel]')
-      await panel.getByRole('button', { name: 'Plugin directory', exact: true }).click()
-      await panel.getByRole('tab', { name: 'Installed', exact: true }).click()
+      await showInstalledPlugins(page)
       await panel.getByLabel('Absolute path to the plugin folder on the host').fill(plugin)
       await panel.getByRole('button', { name: 'Import plugin' }).click()
       await panel.getByRole('button', { name: /^navigation/ }).click()

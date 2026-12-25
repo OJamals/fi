@@ -7,7 +7,7 @@ kind: "package-reference"
 
 ## Summary
 
-Open **Plugins → Subagent** to set delegation depth, parallelism and the default model. You can also choose which models agents may request. The page shows the sections your Host serves.
+Open **Plugins → Installed → Subagent** to set delegation depth, parallelism and the default model. You can also choose which models agents may request. The page shows the sections your Host serves.
 
 ## Table of Contents
 

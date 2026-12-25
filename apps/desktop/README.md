@@ -38,7 +38,7 @@ To use approved apps from a local MCP client, see the [standalone Computer Use p
 
 Use the bundled fi for Chrome 3.0 extension with this build of Desktop. If you used the 2.x side panel, follow the [upgrade guide](../../docs/upgrade-guide/v1.0.5/chrome-connector/guide.md). Your chats stay in Desktop. The toolbar controls which tabs fi can use.
 
-Choose **Plugins → Computer Use → fi for Chrome → Set up in Chrome**. At `chrome://extensions`, remove the old side panel extension if present, enable **Developer mode**, choose **Load unpacked** and select the bundled `fi-tabs` folder. For a Web download, unzip the archive first. Both copies require the matching Desktop app. After updating the same connector folder, choose **Reload**.
+Choose **Plugins → Installed → Computer Use → fi for Chrome → Set up in Chrome**. At `chrome://extensions`, remove the old side panel extension if present, enable **Developer mode**, choose **Load unpacked** and select the bundled `fi-tabs` folder. For a Web download, unzip the archive first. Both copies require the matching Desktop app. After updating the same connector folder, choose **Reload**.
 
 **Open with extension** starts Chrome for Testing or Chromium in a separate profile when available. Launch it from fi each time. Ordinary Chrome keeps its own profile. Native Computer Use can stay off.
 

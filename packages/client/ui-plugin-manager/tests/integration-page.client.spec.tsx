@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 /** Integrations page: loading, registry mutations, the server editor, profile servers and installed plugins. */
+import { useState } from 'react'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { bindSnapshotSelector } from '@deepseek-ai/dsh-client-test-runtime'
@@ -9,9 +10,10 @@ import type {
   PluginContentItem, PluginContents, PluginContentsTarget, PluginDirectory,
 } from '@deepseek-ai/dsh-plugin-compat/types'
 import type { ProfileMcpChange, ProfileMcpKey, ProfileMcpServer, ProfileMcpSettings } from '@deepseek-ai/dsh-plugin-manager/types'
-import { IntegrationCard, IntegrationSection } from '../src/client/IntegrationCard.tsx'
+import { IntegrationSection, PluginSections } from '../src/client/IntegrationSection.tsx'
 import type { DirectoryActions } from '../src/client/Directory.tsx'
 import { IntegrationPage } from '../src/client/IntegrationPage.tsx'
+import type { PluginSection } from '../src/client/navigation-store.ts'
 import { cardParts } from '../src/client/PluginCard.tsx'
 import type { Translate } from '../src/client/presentation.ts'
 import { en, type PluginManagerLocaleKey } from '../src/client/locales.ts'
@@ -34,6 +36,16 @@ const profileServer = (serverName: string, enabled: boolean): ProfileMcpServer =
   ({ key: `key-${serverName}` as ProfileMcpKey, serverName, transport: 'stdio', toolLoading: 'eager', enabled, removable: true })
 const state = (over: Partial<IntegrationSettings> = {}): IntegrationSettings => ({ revision: 1, plugins: [], servers: [], ...over })
 
+/** Stand in for the page's tabs, which own the selected section. */
+function Sections(props: Omit<Extract<Parameters<typeof IntegrationPage>[0], { kind: 'repositories' }>, 'section' | 'onSection'>) {
+  const [section, setSection] = useState<PluginSection>('browse')
+  return <>
+    {([['browse', en.tabBrowse], ['installed', en.tabInstalled], ['sources', en.tabSources]] as const).map(([value, label]) =>
+      <button key={value} type="button" role="tab" aria-selected={section === value} onClick={() => { setSection(value) }}>{label}</button>)}
+    <IntegrationPage {...props} section={section} onSection={setSection} />
+  </>
+}
+
 function setup(kind: Kind, initial: IntegrationSettings, options: { profiles?: ProfileMcpServer[]; inventory?: Partial<Inventory> } = {}) {
   const request = vi.fn<(action: IntegrationRequest) => Promise<IntegrationSettings | null>>().mockResolvedValue(initial)
   const profileMcp = vi.fn<(change?: ProfileMcpChange) => Promise<ProfileMcpSettings>>()
@@ -49,7 +61,7 @@ function setup(kind: Kind, initial: IntegrationSettings, options: { profiles?: P
   }
   const props = { t, request, profileMcp, watchMcp, useMcpInventory: bindSnapshotSelector(store) }
   const page = (over: Partial<typeof props> = {}) => kind === 'repositories'
-    ? <IntegrationPage {...props} {...over} kind={kind} directory={directory} packages={new Set()} cards={cardParts} />
+    ? <Sections {...props} {...over} kind={kind} directory={directory} packages={new Set()} cards={cardParts} />
     : <IntegrationPage {...props} {...over} kind={kind} />
   return { request, profileMcp, store, watchMcp, props, contents, directory, page, mount: () => render(page()) }
 }
@@ -72,16 +84,26 @@ const submit = async (): Promise<void> => {
 }
 
 describe('slot entries', () => {
-  it('describes the repositories card and opens its page on demand', async () => {
-    const { props, directory } = setup('repositories', state())
-    const usePluginManager = bindSnapshotSelector(createSnapshotStore({ packages: [{ name: 'dsh-notes' }] }))
-    const card = (view: 'summary' | 'page') =>
-      <IntegrationCard {...{ ...props, directory, usePluginManager, view } as Parameters<typeof IntegrationCard>[0]} />
-    const summary = render(card('summary'))
-    expect(summary.container.textContent).toBe(en.localInfo)
-    summary.unmount()
-    render(card('page'))
-    expect(await screen.findByText(en.emptyLocal)).toBeTruthy()
+  it('shows one placeholder until the page sections load, and none over the installed plugins', async () => {
+    const { props, directory, request } = setup('repositories', state())
+    const answer = Promise.withResolvers<IntegrationSettings>()
+    request.mockReturnValue(answer.promise)
+    const sections = (section: PluginSection | undefined) =>
+      <PluginSections {...props} directory={directory} packages={new Set(['dsh-notes'])} section={section} onSection={vi.fn()} />
+    const view = render(sections('browse'))
+    expect(screen.getByRole('status', { name: en.loading })).toBeTruthy()
+    await vi.waitFor(() => { expect(request).toHaveBeenCalledOnce() })
+    expect(screen.getAllByRole('status', { name: en.loading })).toHaveLength(1)
+    view.rerender(sections('installed'))
+    expect(screen.queryByRole('status')).toBeNull()
+    await act(async () => { answer.resolve(state()) })
+    expect(screen.getByRole('heading', { name: en.importedTitle })).toBeTruthy()
+    // Hiding every section keeps them mounted, so the registry is not read again.
+    view.rerender(sections(undefined))
+    expect(screen.queryByRole('heading')).toBeNull()
+    view.rerender(sections('installed'))
+    expect(screen.getByRole('heading', { name: en.importedTitle })).toBeTruthy()
+    expect(request).toHaveBeenCalledOnce()
   })
 
   it('opens the settings section for its kind', async () => {
@@ -102,6 +124,17 @@ describe('loading', () => {
     expect(view.container.textContent).toBe(en.loading)
     await act(async () => { answer.resolve(null) })
     expect(view.container.textContent).toBe(en.registryOff)
+  })
+
+  it('opens on the installed plugins without a registry and explains the empty directory on request', async () => {
+    const page = setup('repositories', state())
+    page.request.mockResolvedValue(null)
+    await act(async () => { page.mount() })
+    expect(screen.getByRole('tab', { name: en.tabInstalled }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.queryByText(en.registryOff)).toBeNull()
+    await openTab(en.tabBrowse)
+    expect(screen.getByRole('tab', { name: en.tabBrowse }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByText(en.registryOff, { exact: false })).toBeTruthy()
   })
 
   it.each([
@@ -484,9 +517,13 @@ describe('installed plugins', () => {
     expect(page.request).toHaveBeenLastCalledWith({ action: 'server', revision: 1, change: { action: 'tool', serverName: 'helper-notes', tool: 'delete', enabled: false } })
     await click(en.edit)
     expect(screen.getByRole('button', { name: en.saveServer })).toBeTruthy()
-    expect(screen.queryByRole('tab', { name: en.tabInstalled })).toBeNull()
+    // The form replaces the list and stays in this section.
+    expect(screen.queryByRole('heading', { name: en.importedTitle })).toBeNull()
+    await openTab(en.tabBrowse)
+    expect(screen.queryByRole('button', { name: en.saveServer })).toBeNull()
+    await openTab(en.tabInstalled)
     await click(en.cancel)
-    expect(screen.getByRole('tab', { name: en.tabInstalled }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('heading', { name: en.importedTitle })).toBeTruthy()
   })
 
   it('reports unreadable contents and reads them again on request', async () => {

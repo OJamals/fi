@@ -2,15 +2,16 @@ export { ComputerUsePage } from './ComputerUsePage.tsx'
 
 /** Host-owned integrations. Each mutation replaces the displayed revision with the committed snapshot. */
 import clsx from 'clsx'
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Button, Input, SegmentedControl, StateDot, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Button, Input, StateDot, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { IntegrationRequest, IntegrationSettings, ManagedPluginId, ManualServer, McpConnectionView, ServerChange } from '@deepseek-ai/dsh-plugin-compat/types'
 import type { ProfileMcpChange, ProfileMcpServer } from '@deepseek-ai/dsh-plugin-manager/types'
-import type { IntegrationProps } from './IntegrationCard.tsx'
+import type { IntegrationProps } from './IntegrationSection.tsx'
 import { ServerRow } from './McpStatus.tsx'
 import { Directory, reveal, type DirectoryActions } from './Directory.tsx'
 import { HookSettingsPage } from './HookSettingsPage.tsx'
 import { InstalledPlugins } from './InstalledPlugins.tsx'
+import type { PluginSection } from './navigation-store.ts'
 import type { CardParts } from './PluginCard.tsx'
 import { Repositories } from './Repositories.tsx'
 import type { Translate } from './presentation.ts'
@@ -18,17 +19,25 @@ import css from './IntegrationPage.module.css'
 
 type Saved = IntegrationSettings['servers'][number]
 type Editor = Saved | 'new'
-const tabs = { browse: 'tabBrowse', installed: 'tabInstalled', sources: 'tabSources' } as const
-type Tab = keyof typeof tabs
 
-/** The plugin directory needs catalog reads and installed npm packages. The settings sections need neither. */
+/** The Plugins page selects a section and supplies catalog reads and installed npm packages. The settings sections need none. */
 type IntegrationPageProps = IntegrationProps & (
-  | { readonly kind: 'mcp' | 'hooks'; readonly directory?: never; readonly packages?: never; readonly cards?: never }
+  | {
+    readonly kind: 'mcp' | 'hooks'
+    readonly directory?: never
+    readonly packages?: never
+    readonly cards?: never
+    readonly section?: never
+    readonly onSection?: never
+  }
   | {
     readonly kind: 'repositories'
     readonly directory: DirectoryActions
     readonly packages: ReadonlySet<string>
     readonly cards: CardParts
+    /** The visible section. The others stay mounted, so a search or an open entry survives a visit elsewhere. */
+    readonly section: PluginSection | undefined
+    readonly onSection: (section: PluginSection) => void
   }
 )
 
@@ -38,7 +47,7 @@ type IntegrationPageProps = IntegrationProps & (
  * @returns one integrations page.
  */
 export function IntegrationPage({
-  t, request, kind, useMcpInventory, watchMcp, profileMcp, directory, packages, cards,
+  t, request, kind, useMcpInventory, watchMcp, profileMcp, directory, packages, cards, section, onSection,
 }: IntegrationPageProps): ReactNode {
   const [settings, setSettings] = useState<IntegrationSettings | null>()
   const [error, setError] = useState('')
@@ -48,8 +57,6 @@ export function IntegrationPage({
   const busy = pending !== undefined || changingProfile
   const [notice, setNotice] = useState<'savedIntegration' | 'profileSaved' | 'restartNotice' | 'rescanned' | 'unchanged' | 'pluginAdded'>()
   const [editor, setEditor] = useState<Editor>()
-  const id = useId()
-  const [tab, setTab] = useState<Tab>('browse')
   const [opened, setOpened] = useState<ManagedPluginId>()
   const root = useRef<HTMLDivElement>(null)
   const serial = useRef(0)
@@ -99,7 +106,7 @@ export function IntegrationPage({
     return () => { serial.current++ }
   }, [request, kind, profileMcp])
 
-  const watched = kind === 'mcp' || (kind === 'repositories' && tab === 'installed') ? settings?.revision : undefined
+  const watched = kind === 'mcp' || section === 'installed' ? settings?.revision : undefined
   useEffect(() => {
     if (watched !== undefined) return watchMcp(watched)
   }, [watchMcp, watched, retry])
@@ -143,10 +150,17 @@ export function IntegrationPage({
     }
   }
 
+  // Without the registry there is nothing to browse. A person can still select the directory and read why.
+  const off = settings === null
+  useEffect(() => {
+    if (off && section === 'browse') onSection('installed')
+  }, [off])
+
   let message: ReactNode = null
   if (notice) message = <div role="status" className={css.status}><StateDot state="done" />{t(notice)}</div>
   if (error) message = <div role="alert" className={css.error}>{error} <Button variant="outline" size="sm" onClick={() => { void run({ action: 'list' }) }}>{t('refresh')}</Button></div>
-  if (settings === undefined) return message ?? t('loading')
+  if (!settings && section === 'installed') return message
+  if (settings === undefined) return message ?? (cards ? <cards.ListSkeleton label={t('loading')} /> : t('loading'))
   if (settings === null) return t('registryOff')
 
   const { servers, revision } = settings
@@ -165,23 +179,19 @@ export function IntegrationPage({
       busy={busy} run={run} change={change} edit={edit} open={expanded === serverName}
       toggle={() => { setExpanded(expanded === serverName ? '' : serverName) }} />
   }
-  const manage = (plugin: ManagedPluginId): void => {
-    setOpened(plugin)
-    setTab('installed')
-    reveal(root.current, 'start')
-  }
+  const editing = editor !== undefined
+    && <ServerEditor editor={editor} busy={busy} t={t} save={change} cancel={() => { edit() }} />
+  const scope = <div className={css.hint}>{t('newSessions')} {t('trust')}</div>
 
   return (
     <div ref={root} className={kind !== 'repositories' ? `${css.section} ${css.stack}` : css.stack} aria-busy={busy}>
       {kind !== 'repositories' && <h2>{t(kind)}</h2>}
       {kind === 'mcp' && <div className={css.hint}>{t('mcpInfo')}</div>}
-      {kind === 'hooks' ? <div className={css.hint}>{t('hookIntro')} {t('hookTrust')}</div>
-        : <div className={css.hint}>{t('newSessions')} {t('trust')}</div>}
+      {kind === 'hooks' && <div className={css.hint}>{t('hookIntro')} {t('hookTrust')}</div>}
+      {kind !== 'hooks' && section !== 'installed' && scope}
       {kind === 'hooks' && <HookSettingsPage key={revision} t={t} settings={settings} busy={busy} run={run} message={message} />}
       {kind !== 'hooks' && message}
-      {kind !== 'hooks' && editor !== undefined
-        ? <ServerEditor editor={editor} busy={busy} t={t} save={change} cancel={() => { edit() }} />
-        : null}
+      {kind === 'mcp' && editing}
       {kind === 'mcp'
         ? <div className={css.stack} hidden={editor !== undefined}>
           <div className={css.row}>
@@ -209,24 +219,31 @@ export function IntegrationPage({
           </>}
         </div>
         : null}
-      {kind === 'repositories'
-        ? <div className={css.stack} hidden={editor !== undefined}>
-          <SegmentedControl id={id} label={t('directoryTabs')} value={tab} onChange={setTab}
-            options={(Object.keys(tabs) as Tab[]).map(value => ({ value, label: t(tabs[value]) }))} />
-          {/* Hidden sections stay mounted so a search or an open entry survives a visit to another tab. */}
-          <div className={css.stack} role="tabpanel" id={id + '-browse-panel'} aria-labelledby={id + '-browse'} hidden={tab !== 'browse'}>
-            <Directory t={t} settings={settings} pending={pending} run={run} actions={directory} packages={packages} cards={cards}
-              onManage={manage} />
-          </div>
-          <div className={css.stack} role="tabpanel" id={id + '-installed-panel'} aria-labelledby={id + '-installed'} hidden={tab !== 'installed'}>
+      {kind === 'repositories' && <>
+        <div className={css.stack} hidden={section !== 'browse'}>
+          <Directory t={t} settings={settings} pending={pending} run={run} actions={directory} packages={packages} cards={cards}
+            onManage={(plugin) => {
+              setOpened(plugin)
+              onSection('installed')
+              reveal(root.current, 'start')
+            }} />
+        </div>
+        <div className={css.stack} hidden={section !== 'installed'}>
+          {editing}
+          <section className={css.stack} data-plugin-group="imported" hidden={editor !== undefined}>
+            <div className={cards.css.groupHead}>
+              <h3 className={cards.css.groupTitle}>{t('importedTitle')}</h3>
+              <span className={cards.css.count} data-plugin-count={settings.plugins.length}>{settings.plugins.length}</span>
+            </div>
+            {scope}
             <InstalledPlugins t={t} settings={settings} busy={busy} run={run} contents={directory.contents}
               serverRow={entry => serverRow(entry, false)} open={opened} setOpen={setOpened} />
-          </div>
-          <div className={css.stack} role="tabpanel" id={id + '-sources-panel'} aria-labelledby={id + '-sources'} hidden={tab !== 'sources'}>
-            <Repositories t={t} settings={settings} pending={pending} run={run} />
-          </div>
+          </section>
         </div>
-        : null}
+        <div className={css.stack} hidden={section !== 'sources'}>
+          <Repositories t={t} settings={settings} pending={pending} run={run} />
+        </div>
+      </>}
     </div>
   )
 }

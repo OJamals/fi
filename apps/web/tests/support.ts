@@ -91,6 +91,14 @@ export async function newEnglishPage(browser: Browser, height = 1000): Promise<P
 }
 
 /**
+ * Show the installed plugins and plugin settings on the open Plugins page, which starts on its directory.
+ * @param page - Page showing the Plugins page in English or Chinese.
+ */
+export async function showInstalledPlugins(page: Page): Promise<void> {
+  await page.locator('[data-plugin-panel]').getByRole('tab', { name: /^(?:Installed|已安装)$/ }).click()
+}
+
+/**
  * Scroll a locator whose rendered element can be replaced during layout.
  * @param target - locator resolved again when its previous element detached.
  */

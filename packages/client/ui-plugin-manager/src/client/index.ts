@@ -25,7 +25,7 @@ import { Components, type ComponentsFace } from './Components.tsx'
 import { ComputerUseCard, type ComputerUseProps } from './ComputerUseCard.tsx'
 import { createMcpMonitor } from './mcp-monitor.ts'
 import type { DirectoryActions } from './Directory.tsx'
-import { IntegrationSection, IntegrationCard, type IntegrationProps } from './IntegrationCard.tsx'
+import { IntegrationSection, type IntegrationProps } from './IntegrationSection.tsx'
 import { PluginManagerPage } from './PluginManagerPage.tsx'
 import { PluginRefreshToast, type PluginRefreshToastFace } from './PluginRefreshToast.tsx'
 import { PluginsPanelIcon } from './PluginsPanelIcon.tsx'
@@ -41,7 +41,7 @@ declare module '@deepseek-ai/cordis' {
     pluginNavigation: {
       /**
        * Open a bundle's details without changing the current Session.
-       * An absent bundle displays the plugin list after loading.
+       * An absent bundle displays the installed plugins after loading.
        * @param packageName - npm package name of the bundle.
        */
       openBundle(packageName: string): void
@@ -116,71 +116,12 @@ export function apply(ctx: ClientContext): void {
       dismissNotice: face.dismissNotice,
     }),
   }, PluginRefreshToast))
-  ctx.slots.inject('main', function* () {
-    const handle = createNavigationStore(), instance = handle.create()
-    const store: typeof handle = { ...handle, create: () => instance }
-    yield ctx.slots.register({
-      name: 'main',
-      key: PANEL_ID,
-      locale: NS,
-      store,
-      inject: () => face,
-      children: {
-        'plugins.item': { kind: 'list', scope: 'root' },
-        'plugins.bundle.activation': { kind: 'keyed', scope: 'root' },
-        'plugins.bundle.config': { kind: 'keyed', scope: 'root' },
-        'plugins.row.config': { kind: 'keyed', scope: 'root' },
-        'plugins.detail.actions': { kind: 'list', scope: 'root' },
-        'plugins.detail.badge': { kind: 'list', scope: 'root' },
-        'plugins.detail.section': { kind: 'list', scope: 'root' },
-      },
-    }, PluginManagerPage)
-    yield ctx.layout.panelInfo.subscribe(() => {
-      if (ctx.layout.panelInfo.getSnapshot().activePanelId !== PANEL_ID) instance.actions.setView({ kind: 'list' })
-    })
-    const disposeNavigation = ctx.reflect.provide('pluginNavigation', {
-      openBundle: (packageName: string) => {
-        ctx.layout.selectPanel(PANEL_ID)
-        instance.actions.setView({ kind: 'package', name: packageName })
-      },
-    })
-    yield () => { void disposeNavigation() }
-  })
   const request: IntegrationProps['request'] = async (action) => {
     const result = await ctx.remote.pluginRegistryProbe.integrations(action)
     if (!result.ok) throw new Error(result.error.message)
     return result.value
   }
-  const computerUse: ComputerUseProps['request'] = async (action) => {
-    const result = await ctx.remote.pluginRegistryProbe.computerUse(action)
-    if (!result.ok) throw new Error(result.error.message)
-    return result.value
-  }
-  ctx.slots.inject('plugins.item', () => ctx.slots.register({
-    name: 'plugins.item', id: 'computerUse', order: -9, label: () => t('computerUse'), locale: NS,
-    inject: () => ({ request: computerUse, language: () => ctx.locale.getSnapshot().active }),
-  }, ComputerUseCard))
   const monitor = createMcpMonitor(ctx)
-  for (const [kind, order] of [['hooks', 16], ['mcp', 17]] as const) {
-    ctx.slots.inject('settings.section', () => ctx.slots.register({
-      name: 'settings.section', id: kind, order, label: () => t(kind), locale: NS,
-      inject: () => ({ kind, request, ...monitor }),
-    }, IntegrationSection))
-  }
-  const components: ComponentsFace = {
-    list: async (entries) => {
-      const result = await ctx.remote.pluginManager.listComponents(entries)
-      if (!result.ok) throw new Error(result.error.message)
-      return result.value
-    },
-    setEnabled: async (component, enabled) => {
-      const result = await ctx.remote.pluginManager.setComponentEnabled(component, enabled)
-      if (!result.ok) throw new Error(result.error.message)
-    },
-  }
-  ctx.slots.inject('plugins.detail.section', () => ctx.slots.register({
-    name: 'plugins.detail.section', id: 'components', locale: NS, inject: () => components,
-  }, Components))
   const directory: DirectoryActions = {
     list: async (source) => {
       const result = await ctx.remote.pluginRegistryProbe.directory(source)
@@ -205,10 +146,66 @@ export function apply(ctx: ClientContext): void {
     },
     language: () => ctx.locale.getSnapshot().active,
   }
+  const page = { ...face, ...monitor, request, directory, hooks: { ...face.hooks, ...monitor.hooks } }
+  ctx.slots.inject('main', function* () {
+    const handle = createNavigationStore(), instance = handle.create()
+    const store: typeof handle = { ...handle, create: () => instance }
+    yield ctx.slots.register({
+      name: 'main',
+      key: PANEL_ID,
+      locale: NS,
+      store,
+      inject: () => page,
+      children: {
+        'plugins.item': { kind: 'list', scope: 'root' },
+        'plugins.bundle.activation': { kind: 'keyed', scope: 'root' },
+        'plugins.bundle.config': { kind: 'keyed', scope: 'root' },
+        'plugins.row.config': { kind: 'keyed', scope: 'root' },
+        'plugins.detail.actions': { kind: 'list', scope: 'root' },
+        'plugins.detail.badge': { kind: 'list', scope: 'root' },
+        'plugins.detail.section': { kind: 'list', scope: 'root' },
+      },
+    }, PluginManagerPage)
+    yield ctx.layout.panelInfo.subscribe(() => {
+      if (ctx.layout.panelInfo.getSnapshot().activePanelId !== PANEL_ID) instance.actions.setView({ kind: 'browse' })
+    })
+    const disposeNavigation = ctx.reflect.provide('pluginNavigation', {
+      openBundle: (packageName: string) => {
+        ctx.layout.selectPanel(PANEL_ID)
+        instance.actions.setView({ kind: 'package', name: packageName })
+      },
+    })
+    yield () => { void disposeNavigation() }
+  })
+  const computerUse: ComputerUseProps['request'] = async (action) => {
+    const result = await ctx.remote.pluginRegistryProbe.computerUse(action)
+    if (!result.ok) throw new Error(result.error.message)
+    return result.value
+  }
   ctx.slots.inject('plugins.item', () => ctx.slots.register({
-    name: 'plugins.item', id: 'repositories', order: -10, label: () => t('repositories'), locale: NS,
-    inject: () => ({ request, ...monitor, directory, hooks: { ...monitor.hooks, pluginManager: face.hooks.pluginManager } }),
-  }, IntegrationCard))
+    name: 'plugins.item', id: 'computerUse', order: -9, label: () => t('computerUse'), locale: NS,
+    inject: () => ({ request: computerUse, language: () => ctx.locale.getSnapshot().active }),
+  }, ComputerUseCard))
+  for (const [kind, order] of [['hooks', 16], ['mcp', 17]] as const) {
+    ctx.slots.inject('settings.section', () => ctx.slots.register({
+      name: 'settings.section', id: kind, order, label: () => t(kind), locale: NS,
+      inject: () => ({ kind, request, ...monitor }),
+    }, IntegrationSection))
+  }
+  const components: ComponentsFace = {
+    list: async (entries) => {
+      const result = await ctx.remote.pluginManager.listComponents(entries)
+      if (!result.ok) throw new Error(result.error.message)
+      return result.value
+    },
+    setEnabled: async (component, enabled) => {
+      const result = await ctx.remote.pluginManager.setComponentEnabled(component, enabled)
+      if (!result.ok) throw new Error(result.error.message)
+    },
+  }
+  ctx.slots.inject('plugins.detail.section', () => ctx.slots.register({
+    name: 'plugins.detail.section', id: 'components', locale: NS, inject: () => components,
+  }, Components))
   ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
     name: 'sidebar.panellist',
     id: PANEL_ID,
@@ -216,5 +213,4 @@ export function apply(ctx: ClientContext): void {
     label: () => t('panel'),
     locale: NS,
   }, PluginsPanelIcon))
-
 }

@@ -25,7 +25,7 @@ Browse Claude, Codex and fi plugins, or install a Claude or Codex plugin from a 
 
 ### When to choose it
 
-Use this service to add compatible plugins to fi. In **Plugins → Plugin directory**, open a plugin to see its skills, commands, agents, MCP servers, language servers and hooks before you install it. fi imports the parts it can use and lists every other part with the reason it stays off. Use **Repositories** to add a trusted public GitHub marketplace. Removing a repository leaves installed plugins available. Removing a plugin drops its association and leaves its files on disk.
+Use this service to add compatible plugins to fi. In **Plugins → Browse**, open a plugin to see its skills, commands, agents, MCP servers, language servers and hooks before you install it. fi imports the parts it can use and lists every other part with the reason it stays off. Use **Repositories** to add a trusted public GitHub marketplace. Removing a repository leaves installed plugins available. Removing a plugin drops its association and leaves its files on disk.
 
 Use **Settings → Hooks** to review each command, its matcher and timeout. Only enable commands you trust. They run in the session workspace and can read prompt and tool data. The registry stores custom commands alongside plugin approvals. Editing a custom command clears its approval. Pausing hooks preserves those approvals and leaves skills and MCP servers available. Removing an imported hook clears its registry entry and workspace overrides. Other components and plugin files stay intact. Updating a changed plugin can import the hook again with approval cleared.
 

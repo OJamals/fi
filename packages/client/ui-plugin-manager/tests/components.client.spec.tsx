@@ -177,6 +177,16 @@ function subjectOf(owner: unknown): PluginsSubject | undefined {
 
 const NO_CONFIG: ConfigLedger = { items: [], bundles: new Set(), rows: new Set() }
 
+/** Host actions of the page's other sections. Their registry never answers here; `page-edges` covers them. */
+function directoryFace(): Pick<PluginManagerPageProps, 'request' | 'profileMcp' | 'watchMcp' | 'useMcpInventory' | 'directory'> {
+  const unanswered = (): Promise<never> => new Promise(() => {})
+  return {
+    request: unanswered, profileMcp: unanswered, watchMcp: () => () => {},
+    useMcpInventory: bindSnapshotSelector(createSnapshotStore({ revision: 0, rows: [], status: 'loading' as const })),
+    directory: { list: unanswered, images: unanswered, contents: unanswered, installPackage: vi.fn(), openPackage: vi.fn(), language: () => 'en' },
+  }
+}
+
 function renderTab(
   state: Partial<PluginManagerState> = {}, config: Partial<ConfigLedger> = {},
   bodies: SlotBodies = {}, forms: Record<string, ConfigPageForm> = {},
@@ -222,7 +232,9 @@ function renderTab(
     useResource: unusedStandardHook,
   }
   const navigation = createNavigationStore().create()
+  navigation.actions.setView({ kind: 'installed' })
   const props: PluginManagerPageProps = {
+    ...directoryFace(),
     useStore: bindSnapshotSelector(navigation), actions: navigation.actions,
     ...standard,
     t,
@@ -1049,7 +1061,7 @@ describe('PluginManagerPage', () => {
     it('starts on the main list when the navigation store is recreated', () => {
       const first = createNavigationStore().create()
       first.actions.setView({ kind: 'more' })
-      expect(createNavigationStore().create().getSnapshot()).toEqual({ view: { kind: 'list' } })
+      expect(createNavigationStore().create().getSnapshot()).toEqual({ view: { kind: 'browse' } })
     })
 
     it('counts an official plugin as content: the empty line waits for a page with nothing at all', () => {
@@ -1558,8 +1570,7 @@ describe('PluginManagerPage', () => {
         installed: 'dsh-x',
       },
     })
-    expect(screen.getByText(en.installedTitle)).toBeTruthy()
-    expect(screen.getByText(en.installedTitle).parentElement?.querySelector('[data-state="done"]')).not.toBeNull()
+    expect(within(screen.getByRole('dialog')).getByText(en.installedTitle).parentElement?.querySelector('[data-state="done"]')).not.toBeNull()
     // A path without a description reads by its kind.
     expect(screen.getByText('dsh-x')).toBeTruthy()
     expect(screen.getByText(en.installSubjectPath)).toBeTruthy()

@@ -4,7 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { Button, IconChevronRightOutlineRegular, Input, StateDot, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { IntegrationRequest, IntegrationSettings, McpConnectionView, ServerChange } from '@deepseek-ai/dsh-plugin-compat/types'
 import type { ProfileMcpChange, ProfileMcpServer } from '@deepseek-ai/dsh-plugin-manager/types'
-import type { IntegrationProps } from './IntegrationCard.tsx'
+import type { IntegrationProps } from './IntegrationSection.tsx'
 import type { Translate } from './presentation.ts'
 import css from './IntegrationPage.module.css'
 

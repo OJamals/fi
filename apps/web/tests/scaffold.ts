@@ -571,6 +571,11 @@ export async function launchWebScaffold(options: LaunchOptions = {}): Promise<We
     ...options.profile?.hmr === false ? [{ id: 'hmr', disabled: true }] : [],
     { id: 'session-log-deepseek', config: { enabled: false } },
     { id: 'ui-plugin-manager', config: { registryProbeEnabled: false } },
+    // The Plugins page opens on its directory. Without sources to read, the Claude and Codex lists show the
+    // plugins shipped with fi and the npm list reports a failure, so no scenario depends on GitHub or npm.
+    { id: 'plugin-compat', config: { directory: {
+      claudeRepository: 'unavailable', codexRepository: 'unavailable', npmRegistry: 'http://127.0.0.1:9',
+    } } },
     ...mode === 'record' || options.deepSeekMissingCredential === true
       ? []
       : [{ id: 'agent-default-model', config: { provider: 'deepseek-official', model: 'deepseek-v4-flash' } }],

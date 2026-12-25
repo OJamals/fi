@@ -27,7 +27,7 @@ Use the `cua` tool to inspect approved macOS and Windows apps, operate a specifi
 <a id="use-this-package"></a>
 ## Use this package
 
-Open **Plugins → Connections → Computer Use** on a trusted Host. Turn it on and refresh to check permissions. The first source build requires Swift 6 on macOS 14 or later, or the .NET SDK targeting .NET Framework 4.8 on Windows. In WSL, enable Windows interop. Desktop packaging builds the helper for the selected platform.
+Open **Plugins → Installed → Computer Use** on a trusted Host. Turn it on and refresh to check permissions. The first source build requires Swift 6 on macOS 14 or later, or the .NET SDK targeting .NET Framework 4.8 on Windows. In WSL, enable Windows interop. Desktop packaging builds the helper for the selected platform.
 
 On macOS, grant **Accessibility** to inspect controls and **Screen Recording** to capture windows. Follow the system prompt for the application identified by macOS. The source helper is named **fi Computer Use Dev**. Ad hoc signatures can require fresh permission after a rebuild. Leave system-wide input off unless an application needs it. Each live root session must approve that input separately.
 

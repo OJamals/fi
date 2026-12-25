@@ -18,7 +18,7 @@ import {
   assertFixtureInventory, captureStableAria, compareOrRefreshGolden,
   launchWebScaffold, watchConsole, webSnapshotMode, type WebScaffold,
 } from './scaffold.ts'
-import { ZH_BROWSER_LOCALE, saveFailureShot } from './support.ts'
+import { ZH_BROWSER_LOCALE, saveFailureShot, showInstalledPlugins } from './support.ts'
 
 const SNAPSHOT_DIR = fileURLToPath(new URL('./expected/plugin-config', import.meta.url))
 const OFFICIAL_EXPECTED = join(SNAPSHOT_DIR, 'official.expected.md')
@@ -37,7 +37,6 @@ describe('web e2e: plugin configuration pages', () => {
     // The live-client fixture is a bundle with a browser half; switched on
     // below, that half registers its row's configuration into the page.
     scaffold = await launchWebScaffold({
-      extraOverlayPath: fileURLToPath(new URL('./plugin-directory.overlay.yml', import.meta.url)),
       profile: { packages: [{ dir: join(FIXTURE_PLUGINS, 'fixture-live-client') }] },
     })
     browser = await chromium.launch()
@@ -70,6 +69,7 @@ describe('web e2e: plugin configuration pages', () => {
     while (await panel.getByRole('button', { name: /^返回/ }).count() > 0) {
       await panel.getByRole('button', { name: /^返回/ }).first().click()
     }
+    await showInstalledPlugins(page)
     await panel.getByRole('heading', { name: '内置插件配置', exact: true }).waitFor({ timeout: 20_000 })
     return panel
   }
@@ -263,10 +263,11 @@ describe('web e2e: plugin configuration pages', () => {
     expect(tripwire.pageErrors).toEqual([])
   }, 60_000)
 
-  it('browses the shipped plugins offline and lists the starter repositories', async () => {
+  it('opens on the shipped plugins offline and lists the starter repositories', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-plugin-directory'))
-    const panel = await openPlugins()
-    await panel.getByRole('button', { name: '插件目录', exact: true }).click()
+    await page.reload({ waitUntil: 'load' })
+    await page.getByRole('navigation', { name: '全局面板' }).getByRole('button', { name: '插件', exact: true }).click()
+    const panel = page.locator('[data-plugin-panel]')
     await panel.locator('[data-directory-entry="frontend-design"]').waitFor()
     const snapshot = await captureStableAria(page, '[data-plugin-panel]', scaffold.workspaceCwd)
     await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'directory.expected.md'), snapshot, MODE)
@@ -285,9 +286,7 @@ describe('web e2e: plugin configuration pages', () => {
 
   it('imports local Codex and Claude plugins, shows their components and asks separately before enabling commands', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-plugin-import'))
-    const panel = await openPlugins()
-    await panel.getByRole('button', { name: '插件目录', exact: true }).click()
-    await panel.getByRole('tab', { name: '已安装', exact: true }).click()
+    const panel = (await openPlugins()).locator('[data-plugin-group="imported"]')
     for (const origin of ['codex', 'claude']) {
       const path = join(scaffold.harnessHome, origin)
       const manifest = join(path, '.' + origin + '-plugin')
@@ -322,11 +321,11 @@ describe('web e2e: plugin configuration pages', () => {
         await panel.getByRole('button', { name: '确认更新' }).click()
       }
       await rescan()
-      await panel.getByText('插件已是最新版本。').waitFor()
+      await page.getByText('插件已是最新版本。').waitFor()
       expect(await switches.last().getAttribute('aria-checked')).toBe('true')
       await writeFile(join(skill, 'SKILL.md'), '---\nname: greet\ndescription: A changed greeting.\n---\nWelcome.\n')
       await rescan()
-      await panel.getByText('插件已更新。请查看并启用所需组件。').waitFor()
+      await page.getByText('插件已更新。请查看并启用所需组件。').waitFor()
       expect(await switches.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-checked')))).toEqual(checked.map((_, index) => String(index === 0)))
       await panel.getByRole('button', { name: '移除', exact: true }).click()
       await panel.getByRole('button', { name: '确认移除' }).click()

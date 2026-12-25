@@ -1,6 +1,7 @@
 /**
- * Global plugin management: grouped cards for official configuration and
- * optional bundles, the Installed group's cards for the profile's bundles,
+ * Global plugin management. The page opens on the plugin directory. Its
+ * Installed section holds the imported Claude and Codex plugins, grouped cards
+ * for official configuration and optional bundles, the profile's bundles,
  * their row switches, the install dialog with its guide and folded pnpm
  * output, the uninstall confirmation, and the toasts an action's outcome
  * becomes. A bundle's page lists the rows it contributes as the Host runs
@@ -8,7 +9,7 @@
  * the page declares.
  */
 
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { PluginInstallFailureKind, Registry } from '@deepseek-ai/dsh-api-remotes/client'
 import {
@@ -17,12 +18,13 @@ import {
   IconInfoOutlineRegular, IconPlusOutlineRegular, IconRefreshOutlineRegular, IconSearchOutlineRegular, IconTrashOutlineRegular,
   IconWarningOutlineRegular, Input, Modal, pointerModality,
   PluginArtworkDefault, PluginArtworkLoop, PluginArtworkSearch, PluginArtworkSubagent, PluginArtworkTerminal,
-  StateDot, Switch, Tag, TerminalBlock, Toast, Tooltip, useAnchoredPosition, useDismissOnOutsidePointer,
+  SegmentedControl, StateDot, Switch, Tag, TerminalBlock, Toast, Tooltip, useAnchoredPosition, useDismissOnOutsidePointer,
   type IconProps, type StateDotState, type TerminalBlockLabels,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
-import type { createNavigationStore } from './navigation-store.ts'
+import type { createNavigationStore, PluginSection } from './navigation-store.ts'
 import { rowConfigKey, type OfficialItem } from './config-ledger.ts'
+import { PluginSections, type DirectoryProps } from './IntegrationSection.tsx'
 import { INSTALL_GIT_EXAMPLE, INSTALL_PATH_EXAMPLE, type PluginManagerLocaleKey } from './locales.ts'
 import {
   asksMirror, githubRecoveryRegistry, isInstallPending, offeredRegistries, rowKey,
@@ -44,6 +46,7 @@ export type PluginManagerPageProps =
     | 'plugins.detail.actions' | 'plugins.detail.badge' | 'plugins.detail.section'
   >
   & InjectFace<PluginManagerFace>
+  & DirectoryProps
   & PropsStore<ReturnType<typeof createNavigationStore>>
 
 /** The page's slot renderer, narrowed to the configuration slots. */
@@ -51,6 +54,9 @@ type RenderConfig = PluginManagerPageProps['renderSlot']
 type ResolveText = PluginManagerFace['resolveText']
 
 type RowPhase = NonNullable<PackageRow['phase']>
+
+/** The page's sections in display order. */
+const SECTIONS = { browse: 'tabBrowse', installed: 'tabInstalled', sources: 'tabSources' } as const satisfies Record<PluginSection, PluginManagerLocaleKey>
 
 /** How long the list marks a package an install just enabled. */
 const HIGHLIGHT_MS = 2_400
@@ -1195,7 +1201,7 @@ function ConfirmDialog({ name, t, onConfirm, onCancel }: {
   )
 }
 
-/** Render the plugin manager: the official plugins and installed bundles, their pages, the install dialog, and the confirmation. */
+/** Render the plugin manager: the directory, the installed plugins, their pages, the install dialog, and the confirmation. */
 export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
   const { t, ensure, renderSlot, resolveText } = props
   const configurations = props.useConfigurations(snapshot => snapshot.view?.namespaces)
@@ -1239,7 +1245,13 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
   const detailFromMore = (view.kind === 'package' || view.kind === 'row')
     && view.from === 'more'
   const showsMoreList = showsCards && (view.kind === 'more' || detailFromMore)
-  const showsMainList = showsCards && !showsMoreList
+  // A detail whose subject is gone falls back to the installed plugins, where it was opened.
+  const section = !showsCards || showsMoreList ? undefined
+    : view.kind === 'browse' || view.kind === 'sources' ? view.kind : 'installed'
+  const installedNames = useMemo(() => new Set(state.packages.map(pkg => pkg.name)), [state.packages])
+  const showSection = (kind: PluginSection): void => { setView({ kind }) }
+  const showInstalled = (): void => { showSection('installed') }
+  const sectionId = useId()
   const query = showsMoreList ? search.trim().toLowerCase() : ''
   const matches = query === '' ? extensions : extensions.filter((pkg) => {
     const { title, description } = packageText(pkg, resolveText)
@@ -1267,12 +1279,12 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
       onSetEnabled={(enabled) => { setActivation(enabled ? pkg.name : null); props.setEnabled(pkg.name, enabled) }}
     />
   )
-  const isIntegration = (item: OfficialItem): boolean => item.id === 'repositories' || item.id === 'computerUse'
+  const isIntegration = (item: OfficialItem): boolean => item.id === 'computerUse'
   const itemCard = (item: OfficialItem): ReactNode => (
     <ItemCard key={`item:${item.id}`} item={item} t={t} renderSlot={renderSlot} onOpen={() => { setView({ kind: 'item', id: item.id }) }} />
   )
   const basicCards = ledger.items.filter(item => !isIntegration(item)).map(itemCard)
-  const integrations = ledger.items.filter(item => isIntegration(item) && item.id !== 'repositories').map(itemCard)
+  const integrations = ledger.items.filter(isIntegration).map(itemCard)
   const renderGroup = (id: 'integrations' | 'basic' | 'extensions' | 'bundles', heading: string, cards: readonly ReactNode[]): ReactNode => {
     if (cards.length === 0) return null
     return (
@@ -1291,9 +1303,57 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
     )
   }
 
+  // The installed section and the additional list share the read's loading, failure and empty states.
+  const installedGroups = (
+    <>
+      {section === 'installed' && state.status !== 'unavailable' ? renderGroup('integrations', t('integrationTitle'), integrations) : null}
+      {state.status === 'loading' ? <ListSkeleton label={t('loading')} /> : null}
+      {state.status === 'unavailable' ? (
+        <p className={`${css.status} ${css.statusWithDot}`} role="status">
+          <StateDot state="idle" />{t('unavailable')}
+        </p>
+      ) : null}
+      {loaded
+        ? basicCards.length === 0 && integrations.length === 0 && official.length === 0 && mine.length === 0 && state.status !== 'error'
+          ? <p className={css.empty}>{t('empty')}</p>
+          : (
+            <>
+              {showsMoreList ? (
+                <section className={css.group} data-plugin-scope="global" data-plugin-group="more">
+                  <Input type="search" autoFocus value={search} aria-label={t('searchPlugins')} placeholder={t('searchPlugins')}
+                    onChange={(event) => { setSearch(event.target.value) }} />
+                  {matches.length === 0
+                    ? <p className={css.status} role="status">{t('noMatches')}</p>
+                    : <ul className={css.cards}>{matches.map(packageCard)}</ul>}
+                </section>
+              ) : (
+                <>
+                  {renderGroup('extensions', t('extensionsTitle'), extensions.map(packageCard))}
+                  {renderGroup('bundles', t('bundlesTitle'), mine.map(packageCard))}
+                  {renderGroup('basic', t('basicTitle'), basicCards)}
+                </>
+              )}
+              {/* A failed package read trails the groups it left incomplete: right under the groups on a
+                  first-load failure, and after the kept cards when a refresh fails over stale data. */}
+              {state.status === 'error' && !refreshing
+                ? (
+                  <div className={css.failure}>
+                    <p className={css.statusWithDot} role="alert">
+                      <StateDot state="error" />{t(state.refreshStatus === 'failed' ? 'refreshError' : 'error')}
+                    </p>
+                    <Button variant="outline" size="sm" onClick={props.refresh}>{t('retry')}</Button>
+                  </div>
+                )
+                : null}
+            </>
+          )
+        : null}
+    </>
+  )
+
   return (
     <section className={css.page} data-plugin-panel aria-busy={state.status === 'loading' || refreshing}>
-      {showsMainList
+      {section !== undefined
         ? (
           <header className={css.pageHead} data-window-drag>
             <div>
@@ -1308,15 +1368,15 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
               </div>
             </div>
             <div className={css.toolbar}>
-              <Tooltip label={t('refresh')} delayMs={500} focusDelayMs={500} side="bottom" portal disabled={!loaded || refreshing}>
-                <button type="button" className={css.iconButton} aria-label={t('refresh')} aria-busy={refreshing} disabled={!loaded || refreshing} onClick={props.refresh}>
-                  <span className={css.iconWrap} aria-hidden="true">
-                    {refreshing ? <StateDot state="ongoing" size={18} /> : <IconRefreshOutlineRegular />}
-                  </span>
-                </button>
-              </Tooltip>
-              {ledger.items.some(item => item.id === 'repositories') && <Button variant="outline" size="sm"
-                onClick={() => { setView({ kind: 'item', id: 'repositories' }) }}>{t('repositories')}</Button>}
+              {section === 'installed' ? (
+                <Tooltip label={t('refresh')} delayMs={500} focusDelayMs={500} side="bottom" portal disabled={!loaded || refreshing}>
+                  <button type="button" className={css.iconButton} aria-label={t('refresh')} aria-busy={refreshing} disabled={!loaded || refreshing} onClick={props.refresh}>
+                    <span className={css.iconWrap} aria-hidden="true">
+                      {refreshing ? <StateDot state="ongoing" size={18} /> : <IconRefreshOutlineRegular />}
+                    </span>
+                  </button>
+                </Tooltip>
+              ) : null}
               <Button variant="primary" size="sm" className={css.addButton} icon={<IconPlusOutlineRegular size={13} />} disabled={!loaded} onClick={props.openInstall}>
                 {t(state.install.requestId === undefined ? 'addPlugin' : 'installViewTask')}
               </Button>
@@ -1326,19 +1386,26 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
         : null}
       {showsMoreList ? (
         <header className={css.moreHead} data-window-drag>
-          <Button size="sm" className={css.moreBack} aria-label={t('backToList')} onClick={() => { setView({ kind: 'list' }) }}>
+          <Button size="sm" className={css.moreBack} aria-label={t('backToList')} onClick={showInstalled}>
             <IconChevronLeftOutlineMedium size={20} aria-hidden="true" />
           </Button>
           <h1 className={css.pageTitle}>{t('moreTitle')}</h1>
         </header>
       ) : null}
-      {showsMainList && state.status !== 'unavailable' ? renderGroup('integrations', t('integrationTitle'), integrations) : null}
-      {showsCards && state.status === 'loading' ? <ListSkeleton label={t('loading')} /> : null}
-      {showsCards && state.status === 'unavailable' ? (
-        <p className={`${css.status} ${css.statusWithDot}`} role="status">
-          <StateDot state="idle" />{t('unavailable')}
-        </p>
-      ) : null}
+      {/* Hidden while a detail is open, so going back keeps the search, the open entry and the loaded lists. */}
+      <div className={css.sections} hidden={section === undefined}>
+        <SegmentedControl id={sectionId} label={t('directoryTabs')} value={section ?? 'installed'}
+          options={(Object.keys(SECTIONS) as PluginSection[]).map(value => ({ value, label: t(SECTIONS[value]) }))}
+          onChange={showSection} />
+        <div className={css.sectionPanel} role="tabpanel" id={`${sectionId}-${section ?? 'installed'}-panel`}
+          aria-labelledby={`${sectionId}-${section ?? 'installed'}`}>
+          <PluginSections t={t} request={props.request} useMcpInventory={props.useMcpInventory} watchMcp={props.watchMcp}
+            profileMcp={props.profileMcp} directory={props.directory} packages={installedNames}
+            section={section} onSection={showSection} />
+          {section === 'installed' ? installedGroups : null}
+        </div>
+      </div>
+      {showsMoreList ? installedGroups : null}
       {state.notice === null || noticeLine === null
         ? null
         : (
@@ -1385,7 +1452,7 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
             configure={configure(openPkg)}
             renderSlot={renderSlot}
             inMore={openPkgInMore}
-            onBack={() => { setView({ kind: openPkgInMore ? 'more' : 'list' }) }}
+            onBack={() => { setView({ kind: openPkgInMore ? 'more' : 'installed' }) }}
             onSetEnabled={(enabled) => { props.setEnabled(openPkg.name, enabled) }}
             onUninstall={() => { props.uninstall(openPkg.name) }}
             onSetRowEnabled={setRowEnabled}
@@ -1393,42 +1460,7 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
         )
         : null}
       {openItem !== undefined && (loaded || isIntegration(openItem))
-        ? <ItemDetail form={formFor(openItem.id)} item={openItem} t={t} renderSlot={renderSlot} onBack={() => { setView({ kind: 'list' }) }} />
-        : null}
-      {loaded && showsCards
-        ? basicCards.length === 0 && integrations.length === 0 && official.length === 0 && mine.length === 0 && state.status !== 'error'
-          ? <p className={css.empty}>{t('empty')}</p>
-          : (
-            <>
-              {showsMoreList ? (
-                <section className={css.group} data-plugin-scope="global" data-plugin-group="more">
-                  <Input type="search" autoFocus value={search} aria-label={t('searchPlugins')} placeholder={t('searchPlugins')}
-                    onChange={(event) => { setSearch(event.target.value) }} />
-                  {matches.length === 0
-                    ? <p className={css.status} role="status">{t('noMatches')}</p>
-                    : <ul className={css.cards}>{matches.map(packageCard)}</ul>}
-                </section>
-              ) : (
-                <>
-                  {renderGroup('extensions', t('extensionsTitle'), extensions.map(packageCard))}
-                  {renderGroup('bundles', t('bundlesTitle'), mine.map(packageCard))}
-                  {renderGroup('basic', t('basicTitle'), basicCards)}
-                </>
-              )}
-              {/* A failed package read trails the groups it left incomplete: right under the groups on a
-                  first-load failure, and after the kept cards when a refresh fails over stale data. */}
-              {state.status === 'error' && !refreshing
-                ? (
-                  <div className={css.failure}>
-                    <p className={css.statusWithDot} role="alert">
-                      <StateDot state="error" />{t(state.refreshStatus === 'failed' ? 'refreshError' : 'error')}
-                    </p>
-                    <Button variant="outline" size="sm" onClick={props.refresh}>{t('retry')}</Button>
-                  </div>
-                )
-                : null}
-            </>
-          )
+        ? <ItemDetail form={formFor(openItem.id)} item={openItem} t={t} renderSlot={renderSlot} onBack={showInstalled} />
         : null}
       {showsCards && activated !== undefined && !state.install.open
         ? renderSlot('plugins.bundle.activation', {
@@ -1448,7 +1480,12 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
         onCancel={props.cancelInstall}
         onReconcile={props.reconcileInstall}
         onToggleDetails={props.toggleInstallDetails}
-        onEnableNow={() => { setActivation(state.install.installed); props.enableInstalled() }}
+        onEnableNow={() => {
+          setActivation(state.install.installed)
+          // The enabled bundle's card is highlighted there.
+          showInstalled()
+          props.enableInstalled()
+        }}
         onApproveBuilds={props.approveBuildsAndRetry}
         onToggleRegistry={props.toggleRegistryOptions}
         onChooseRegistry={props.chooseRegistry}

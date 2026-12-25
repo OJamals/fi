@@ -16,6 +16,8 @@ Opening an entry downloads a temporary copy, scans it with the [existing scanner
 
 fi packages run code during installation. Their entries therefore open the existing npm installation dialog, which owns package inspection and build approval.
 
+The Plugins page opens on the directory, because a person who opens it without a plugin in mind needs to see what is available. Everything already on the profile is one selection away in **Installed**: imported Claude and Codex plugins, bundles, connections and built-in plugin settings. Keeping imported plugins in a separate directory tab would have given the page two lists called Installed.
+
 ## Alternatives considered
 
 **Third-party plugin directories** offer rankings for Codex. They measure stars or their own traffic rather than installs, and would add an untrusted source between the publisher and the installation.
@@ -24,4 +26,4 @@ fi packages run code during installation. Their entries therefore open the exist
 
 ## Consequences
 
-Browsing needs network access to GitHub and npm. A failed read shows the previous copy or the starter list with a notice. Which entries can be installed depends on the scanner. [Partial plugin imports](2026-12-24-partial-plugin-imports.md) records what it accepts and replaces the all-or-nothing rule the directory first shipped with.
+Opening the Plugins page reads the Claude catalog, so it needs network access to GitHub. The Codex and fi lists are read when selected, from GitHub and npm. A failed read shows the previous copy or the starter list with a notice. Which entries can be installed depends on the scanner. [Partial plugin imports](2026-12-24-partial-plugin-imports.md) records what it accepts and replaces the all-or-nothing rule the directory first shipped with.

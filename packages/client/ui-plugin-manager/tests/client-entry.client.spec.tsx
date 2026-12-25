@@ -15,8 +15,9 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { activityFace } from '../src/client/ComputerActivity.tsx'
 import type { ComponentsFace } from '../src/client/Components.tsx'
 import type { ComputerUseProps } from '../src/client/ComputerUseCard.tsx'
-import type { DirectoryProps, IntegrationProps } from '../src/client/IntegrationCard.tsx'
-import { apply, inject } from '../src/client/index.ts'
+import type { DirectoryProps, IntegrationProps } from '../src/client/IntegrationSection.tsx'
+import { apply, inject, PANEL_ID } from '../src/client/index.ts'
+import type { PluginManagerFace } from '../src/client/manager-store.ts'
 import type { createMcpMonitor } from '../src/client/mcp-monitor.ts'
 
 usePinnedBrowserLanguages('en-US')
@@ -86,8 +87,11 @@ async function bench() {
     },
   } as never, () => null)
   await ctx.plugin({ inject: [...inject], apply }).await()
-  const face = (name: 'plugins.item' | 'plugins.detail.section' | 'settings.section' | 'conversation.input.dock', id: string, arg?: SessionId): object => {
-    const entry = slots.entries(name).find(item => item.options.id === id)
+  const face = (
+    name: 'main' | 'plugins.item' | 'plugins.detail.section' | 'settings.section' | 'conversation.input.dock', id: string, arg?: SessionId,
+  ): object => {
+    const entry = name === 'main' ? slots.entries(name).find(item => item.options.key === id)
+      : slots.entries(name).find(item => item.options.id === id)
     if (!entry?.inject) throw new Error(`Missing ${name} ${id}`)
     return (entry.inject as (sessionId?: SessionId) => object)(arg)
   }
@@ -95,16 +99,16 @@ async function bench() {
 }
 
 describe('contributed cards and sections', () => {
-  it('lists the Computer Use and repository cards and the hook and MCP sections in order', async () => {
+  it('lists the Computer Use card and the hook and MCP sections in order', async () => {
     const b = await bench()
     const labels = (name: 'plugins.item' | 'settings.section') => b.slots.entries(name)
       .map(({ options }) => [options.id, resolveSlotLabel(options.label)])
-    expect(labels('plugins.item')).toEqual([['repositories', 'Plugin directory'], ['computerUse', 'Computer Use']])
+    expect(labels('plugins.item')).toEqual([['computerUse', 'Computer Use']])
     expect(labels('settings.section')).toEqual([['hooks', 'Hooks'], ['mcp', 'MCP servers']])
   })
 
   it.each([
-    ['plugins.item', 'repositories'], ['settings.section', 'hooks'], ['settings.section', 'mcp'],
+    ['main', PANEL_ID], ['settings.section', 'hooks'], ['settings.section', 'mcp'],
   ] as const)('sends registry actions from %s %s and surfaces a Host refusal', async (name, id) => {
     const b = await bench()
     const { request } = b.face(name, id) as IntegrationProps
@@ -117,7 +121,7 @@ describe('contributed cards and sections', () => {
 
   it('reads the plugin directory from the Host and surfaces a refusal', async () => {
     const b = await bench()
-    const { directory } = b.face('plugins.item', 'repositories') as DirectoryProps
+    const { directory } = b.face('main', PANEL_ID) as DirectoryProps
     b.probe.directory.mockResolvedValueOnce(ok({ entries: [] }))
     expect(await directory.list('codex')).toEqual({ entries: [] })
     expect(b.probe.directory).toHaveBeenLastCalledWith('codex')
@@ -138,11 +142,8 @@ describe('contributed cards and sections', () => {
 
   it('opens the npm install dialog and installed package pages from the directory', async () => {
     const b = await bench()
-    const { directory } = b.face('plugins.item', 'repositories') as DirectoryProps
-    const main = b.slots.entries('main').find(item => item.options.key === 'plugins')
-    if (!main?.inject) throw new Error('Missing the Plugins page')
-    type Manager = { getSnapshot: () => { install: { open: boolean; spec: string } } }
-    const { hooks } = (main.inject as () => { hooks: { pluginManager: Manager } })()
+    const { directory } = b.face('main', PANEL_ID) as DirectoryProps
+    const { hooks } = b.face('main', PANEL_ID) as PluginManagerFace
     directory.installPackage('dsh-notes')
     expect(hooks.pluginManager.getSnapshot()).toMatchObject({ install: { open: true, spec: 'dsh-notes' } })
     directory.openPackage('dsh-notes')
@@ -196,7 +197,7 @@ describe('contributed cards and sections', () => {
 
   it.each(['frame', 'error'] as const)('ignores a late status %s after the MCP page closed', async (late) => {
     const b = await bench()
-    const monitor = b.face('plugins.item', 'repositories') as Monitor
+    const monitor = b.face('main', PANEL_ID) as Monitor
     const stop = monitor.watchMcp(7)
     expect(b.probe.watchMcp).toHaveBeenCalledExactlyOnceWith(7, expect.any(AbortSignal))
     stop()

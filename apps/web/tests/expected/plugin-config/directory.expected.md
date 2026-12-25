@@ -1,12 +1,13 @@
-- button "返回插件": 插件
-- heading "插件目录" [level=3]
-- paragraph: 浏览 Claude、Codex 和 fi 插件，并选择每个已安装插件可以使用的组件。
-- text: 更改适用于所有工作区的新会话。 请仅启用可信来源。命令会在此计算机运行，服务器将收到工具输入。
-- tablist "插件目录分区":
+- heading "插件" [level=1]
+- text: 安装、启用和配置插件
+- button "插件说明"
+- button "添加插件"
+- tablist "插件分区":
   - tab "浏览" [selected]
   - tab "已安装"
   - tab "仓库"
 - tabpanel "浏览":
+  - text: 更改适用于所有工作区的新会话。 请仅启用可信来源。命令会在此计算机运行，服务器将收到工具输入。
   - tablist "插件来源":
     - tab "Claude" [selected]
     - tab "Codex"
