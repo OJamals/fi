@@ -51,7 +51,7 @@ export class LivePreview {
     this.enabled = enabled
     this.lifetime = lifetime
     lifetime.addEventListener('abort', () => {
-      for (const session of this.targets.keys()) this.clear(session)
+      for (const [session, target] of this.targets) this.clear(session, target)
     }, { once: true })
   }
 
@@ -82,17 +82,19 @@ export class LivePreview {
     const session = this.access.consentSession(owner)
     const previous = this.targets.get(session)
     const action = category(method)
-    const expires = (): NodeJS.Timeout => setTimeout(() => { this.clear(session) }, this.config.previewIdleMs).unref()
+    const expires = (expired: () => Target): NodeJS.Timeout =>
+      setTimeout(() => { this.clear(session, expired()) }, this.config.previewIdleMs).unref()
     if (previous?.client === client && previous.handle === handle && previous.window === window) {
       clearTimeout(previous.idle)
-      previous.idle = expires()
+      previous.idle = expires(() => previous)
       if (previous.status.action === action) return
       previous.status = { ...previous.status, action }
     } else {
       if (previous) this.retire(previous)
       const preview = window && this.enabled ? randomUUID() as CuaPreviewId : null
-      this.targets.set(session, { owner, client, handle, window, status: { application, action, preview },
-        idle: expires(), lifetime: new AbortController() })
+      const target: Target = { owner, client, handle, window, status: { application, action, preview },
+        idle: expires(() => target), lifetime: new AbortController() }
+      this.targets.set(session, target)
     }
     this.notify(session)
   }
@@ -102,9 +104,7 @@ export class LivePreview {
     target.lifetime.abort()
   }
 
-  private clear(session: Agent['id']): void {
-    const target = this.targets.get(session)
-    if (!target) return
+  private clear(session: Agent['id'], target: Target): void {
     this.targets.delete(session)
     this.retire(target)
     this.notify(session)
@@ -115,7 +115,7 @@ export class LivePreview {
    */
   end(agent: Agent): void {
     for (const [session, target] of this.targets) {
-      if (session === agent.id || target.owner === agent) this.clear(session)
+      if (session === agent.id || target.owner === agent) this.clear(session, target)
     }
   }
 

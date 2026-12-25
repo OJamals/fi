@@ -190,7 +190,7 @@ export class ApplicationAccess {
           return true
         })
         if (permitted) return
-        this.invalidate(identity.id, agent)
+        this.invalidate(identity.id, agent, op)
         throw new NativeError('APP_ACCESS_REVOKED', 'Application access changed; acquire a fresh application handle after consent')
       }
       const requireOpenClient = () => {
@@ -538,9 +538,9 @@ export class ApplicationAccess {
       clients.add(operation.client)
     }
   }
-  private invalidate(id: CuaApplicationId, agent: Agent): void {
+  private invalidate(id: CuaApplicationId, agent: Agent, exclude?: ActiveOperation): void {
     const clients = new Set<NativeClient>()
-    this.abortMember(id, clients, new Set(), agent)
+    this.abortMember(id, clients, new Set(), agent, exclude)
     for (const client of clients) client.invalidate()
   }
   private withApplications<T>(ids: readonly CuaApplicationId[], signal: AbortSignal, operation: () => Promise<T>): Promise<T> {

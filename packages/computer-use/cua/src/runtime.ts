@@ -700,12 +700,12 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
                   }
                 })
               }
-              if (!('appHandle' in request.params)) return result
-              const { appHandle } = request.params
+              // parseCall accepts observe only for methods whose params carry appHandle; getApp returned above.
+              const { appHandle } = request.params as { appHandle: CuaAppHandle }
               const windowId = request.method === 'activate' ? ReportedWindow.parse(result).windowId
                 : 'windowId' in request.params ? request.params.windowId : undefined
               if (request.method === 'activate' && !windowId) {
-                return { result, windows: await listWindows(appHandle as CuaAppHandle, scoped) }
+                return { result, windows: await listWindows(appHandle, scoped) }
               }
               const params = { appHandle, ...windowId ? { windowId } : {}, showDiff: observe === 'changes' }
               const settleMs = request.method === 'mouseMove' ? config.hoverObservationDelayMs

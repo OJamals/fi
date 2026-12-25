@@ -1,6 +1,7 @@
 /** Native-owned held input, program-end reminders, and failure/cancellation cleanup. */
 import type { Context } from '@deepseek-ai/cordis'
 import { emitAgentEvent, type Agent } from '@deepseek-ai/dsh-agent'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { RUN_CODE_NAME, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
 import { NativeError, type NativeClient } from './native-client.ts'
@@ -158,7 +159,14 @@ export class CuaHeldInputs {
             if (signal.aborted) { await releaseAfter('Program cancelled'); return result }
           }
           if (owner) this.programOwners.set(execution, owner)
-          if (text && !owner?.closing) return { ...result, content: [...result.content, { type: 'text' as const, text }] }
+          if (text && !owner?.closing) {
+            // Dispatch renders content again from the tool value and keeps additionalContexts.
+            const reminder = createUserMessage({
+              source: { kind: 'cua-activity', form: 'notice', summary: 'Inputs still held' },
+              content: [{ type: 'text', text }],
+            })
+            return { ...result, additionalContexts: [...result.additionalContexts ?? [], reminder] }
+          }
         }
         return result
       } finally {
