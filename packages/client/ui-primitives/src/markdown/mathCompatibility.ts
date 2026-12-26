@@ -340,8 +340,8 @@ const backslashMath: Extension = {
 /**
  * TeX backslash delimiters and same-line display-dollar blocks as a micromark
  * syntax extension reusing `micromark-extension-math`'s token vocabulary; the
- * caller must also register `math()` on the same parse so the emitted tokens
- * compile to standard math nodes.
+ * caller must also register `dollarMath()` on the same parse so the emitted
+ * tokens compile to standard math nodes.
  * @returns The micromark syntax extension.
  */
 export function mathCompatibility(): Extension {

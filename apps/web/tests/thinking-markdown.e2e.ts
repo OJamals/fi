@@ -53,6 +53,7 @@ function thinkingFixture(): string {
           '- Unordered item',
           '- Second item',
           '- Inline list formula: $x_j$.',
+          '- Inline list prices: $5 and $10.',
           `- Long list atom: $\\underbrace{${'a'.repeat(240)}}_{long}$.`,
           '',
           '1. Ordered item',
