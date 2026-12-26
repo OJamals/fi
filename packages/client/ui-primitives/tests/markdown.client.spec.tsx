@@ -422,6 +422,31 @@ describe('MarkdownText', () => {
     expect(container.querySelector('table .katex')).not.toBeNull()
   })
 
+  it('gives a formula in a tight list item one block of its own that can scroll', () => {
+    const items = (source: string): Element[][] => {
+      const { container } = render(<MarkdownText text={source} />)
+      return [...container.querySelectorAll('li')].map(item => [...item.children])
+    }
+
+    const [plain, direct, nested, task] = items([
+      '- plain **text**',
+      '- direct $x$ end',
+      '- nested **bold $y$** end',
+      '- [x] task $z$',
+    ].join('\n'))
+    expect(plain!.map(element => element.localName)).toEqual(['strong'])
+    for (const item of [direct!, nested!, task!]) {
+      expect(item.map(element => element.localName)).toEqual(['div'])
+      expect(item[0]!.querySelectorAll('.katex')).toHaveLength(1)
+    }
+    expect(direct![0]!.textContent).toMatch(/^direct .* end$/u)
+    expect(task![0]!.querySelector('input')).not.toBeNull()
+
+    // A loose item already has a paragraph for the formula to scroll in.
+    const loose = items('- first $x$\n\n- second')
+    expect(loose[0]!.map(element => element.localName)).toEqual(['p'])
+  })
+
   it('keeps backslash delimiters correct across Markdown boundaries and malformed candidates', () => {
     const cases = [
       {

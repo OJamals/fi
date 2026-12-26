@@ -15,8 +15,9 @@
   min-height: 0;
   flex: 1 1 auto;
 
-  overflow-x: visible;
-  overflow-y: clip;
+  /* The shared scrollport scrolls sideways as soon as anything in it is too wide, taking the composer along. `clip`
+     on both axes keeps wide content out of its range without making this box a scroll container for sticky headers. */
+  overflow: clip;
 }
 
 .scroll {

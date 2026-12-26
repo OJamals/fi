@@ -123,7 +123,8 @@
   padding-left: 0;
 }
 
-.markdown :where(ul, ol) ol li p {
+.markdown :where(ul, ol) ol li p,
+.markdown :where(ul, ol) ol li .formulaLine {
   display: inline;
 }
 
@@ -182,6 +183,17 @@
   max-width: 100%;
   overflow-x: auto;
   overflow-y: hidden;
+}
+
+/* An inline formula can be wider than the column and has no line break to wrap at, so its text block scrolls. The
+   formula stays inline to keep its baseline. A list with outside markers must not be that block: the markers sit
+   outside its padding box and would be cut off. Nested ordered lists have inside markers and inline text. */
+.markdown :is(p, h1, h2, h3, h4, h5, h6, .formulaLine):has(:global(.katex)),
+.markdown :is(ul, ol) ol:has(:global(.katex)) {
+  overflow-x: auto;
+  overflow-y: hidden;
+  /* KaTeX descenders can paint one pixel below a fractional line-box edge. */
+  padding-bottom: 1px;
 }
 
 .markdown input[type='checkbox'] {
@@ -429,14 +441,6 @@
 
 .compact :global(.katex) {
   font-size: 1em;
-}
-
-/* Keep KaTeX's inline baseline and scroll the containing block only when needed. */
-.compact :is(p, h1, h2, h3, h4, h5, h6, ul, ol):has(:global(.katex)) {
-  overflow-x: auto;
-  overflow-y: hidden;
-  /* KaTeX descenders can paint one pixel below a fractional line-box edge. */
-  padding-bottom: 1px;
 }
 
 .compact :global(.katex-display) {

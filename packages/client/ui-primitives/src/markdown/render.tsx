@@ -2,7 +2,9 @@
  * Direct mdast→React markdown renderer. Replaces the react-markdown /
  * remark-rehype pipeline with one switch over parsed nodes so streaming can
  * cache frozen blocks as React elements; the rendered DOM is pinned
- * byte-for-byte by `tests/fixtures/markdown-dom` and must not drift.
+ * byte-for-byte by `tests/fixtures/markdown-dom` and must not drift. A tight
+ * list item's text gains one element the old pipeline did not emit when it
+ * holds a formula, because a formula needs a block that can scroll.
  *
  * External link and image destinations pass a protocol allowlist; settled
  * local file links use an explicit owner callback. Images additionally require
@@ -244,7 +246,7 @@ export function wrapBlockChildren(elements: readonly ReactNode[], edges: boolean
  * other blocks (list items unwrap them when tight; footnote bodies receive
  * their back-references inside the trailing paragraph).
  */
-type BlockEntry = { paragraph: ReactNode[] } | { element: ReactNode }
+type BlockEntry = { paragraph: ReactNode[]; math: boolean } | { element: ReactNode }
 
 /** Render container children into {@link BlockEntry} values, dropping empty renders. */
 function renderBlockEntries(
@@ -254,7 +256,7 @@ function renderBlockEntries(
   const entries: BlockEntry[] = []
   for (const [index, block] of blocks.entries()) {
     if (block.type === 'paragraph') {
-      entries.push({ paragraph: renderChildren(block.children, context) })
+      entries.push({ paragraph: renderChildren(block.children, context), math: hasInlineMath(block.children) })
     } else {
       const element = renderNode(block, index, context)
       if (element !== null) entries.push({ element })
@@ -434,6 +436,11 @@ function renderList(node: Md.List, key: Key, context: MarkdownRenderContext): Re
   )
 }
 
+/** Whether inline content holds a formula at any depth, such as inside emphasis or a link. */
+function hasInlineMath(nodes: readonly Md.RootContent[]): boolean {
+  return nodes.some(node => node.type === 'inlineMath' || ('children' in node && hasInlineMath(node.children)))
+}
+
 function renderListItem(
   item: Md.ListItem,
   loose: boolean,
@@ -448,7 +455,7 @@ function renderListItem(
     if (head !== undefined && 'paragraph' in head) {
       head.paragraph = head.paragraph.length > 0 ? [checkbox, ' ', ...head.paragraph] : [checkbox]
     } else {
-      entries.unshift({ paragraph: [checkbox] })
+      entries.unshift({ paragraph: [checkbox], math: false })
     }
   }
   // Newline placement and tight-paragraph unwrapping mirror
@@ -461,6 +468,7 @@ function renderListItem(
     if (loose || index !== 0 || !isParagraph) parts.push('\n')
     if (!isParagraph) parts.push(entry.element)
     else if (loose) parts.push(<p key={`p-${index}`}>{entry.paragraph}</p>)
+    else if (entry.math) parts.push(<div key={`p-${index}`} className={css.formulaLine}>{entry.paragraph}</div>)
     else parts.push(<Fragment key={`p-${index}`}>{entry.paragraph}</Fragment>)
   }
   const tail = entries[entries.length - 1]
