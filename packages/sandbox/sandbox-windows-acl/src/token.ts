@@ -42,6 +42,41 @@ export function openCurrentProcessToken(api: Win32Bindings): NativePtr {
 }
 
 /**
+ * Read one variable-size token information class.
+ * @param api - the binding table.
+ * @param token - the token to query.
+ * @param informationClass - the TOKEN_INFORMATION_CLASS value.
+ * @param label - the class name used in failures.
+ * @returns the filled buffer; SID and ACL pointers inside it address its own memory.
+ */
+function readTokenInformation(api: Win32Bindings, token: NativePtr, informationClass: number, label: string): Buffer {
+  const neededSlot = allocUint32()
+  api.getTokenInformation(token, informationClass, null, 0, neededSlot) // expected to fail with ERROR_INSUFFICIENT_BUFFER
+  const needed = decodeUint32(neededSlot)
+  if (needed === 0) throwLastError(api, 'GetTokenInformation', `${label} size query`)
+  const buffer = Buffer.alloc(needed)
+  if (api.getTokenInformation(token, informationClass, buffer, buffer.length, neededSlot) === 0) {
+    throwLastError(api, 'GetTokenInformation', label)
+  }
+  return buffer
+}
+
+/**
+ * Copy a SID out of a token information buffer.
+ * @param api - the binding table.
+ * @param sidPtr - the SID inside the buffer.
+ * @param label - the SID name used in failures.
+ * @returns the copied SID.
+ */
+function copyTokenSid(api: Win32Bindings, sidPtr: NativePtr, label: string): NativePtr {
+  const sidLength = api.getLengthSid(sidPtr)
+  if (sidLength === 0) throwLastError(api, 'GetLengthSid', label)
+  const copy = allocBytes(sidLength)
+  if (api.copySid(sidLength, copy, sidPtr) === 0) throwLastError(api, 'CopySid', label)
+  return copy
+}
+
+/**
  * Find and copy the token's logon session SID (S-1-5-5-x-y, attribute
  * SE_GROUP_LOGON_ID). The restricted token needs it for WinSta0/desktop and
  * other per-logon objects; the POC extracts it the same way.
@@ -50,16 +85,8 @@ export function openCurrentProcessToken(api: Win32Bindings): NativePtr {
  * @returns a copied logon SID (thrown when the token carries none).
  */
 export function findLogonSid(api: Win32Bindings, token: NativePtr): NativePtr {
-  const neededSlot = allocUint32()
-  api.getTokenInformation(token, abi.TokenGroups, null, 0, neededSlot) // expected to fail with ERROR_INSUFFICIENT_BUFFER
-  const needed = decodeUint32(neededSlot)
-  if (needed === 0) throwLastError(api, 'GetTokenInformation', 'TokenGroups size query')
-  if (needed < abi.TOKEN_GROUPS_OFFSET) throwWin32(api, 'GetTokenInformation', api.getLastError(), `implausible TokenGroups size ${needed}`)
-
-  const groups = Buffer.alloc(needed)
-  if (api.getTokenInformation(token, abi.TokenGroups, groups, groups.length, neededSlot) === 0) {
-    throwLastError(api, 'GetTokenInformation', 'TokenGroups')
-  }
+  const groups = readTokenInformation(api, token, abi.TokenGroups, 'TokenGroups')
+  if (groups.length < abi.TOKEN_GROUPS_OFFSET) throwWin32(api, 'GetTokenInformation', api.getLastError(), `implausible TokenGroups size ${groups.length}`)
   const groupCount = groups.readUInt32LE(0)
   for (let index = 0; index < groupCount; index++) {
     const sidPtr = decodePtrAt(groups, abi.TOKEN_GROUPS_OFFSET + index * abi.SID_AND_ATTRIBUTES_SIZE)
@@ -67,13 +94,23 @@ export function findLogonSid(api: Win32Bindings, token: NativePtr): NativePtr {
     // >>> 0: JS bitwise & is signed 32-bit; SE_GROUP_LOGON_ID has bit 31 set.
     const isLogonId = ((attributes & abi.SE_GROUP_LOGON_ID) >>> 0) === (abi.SE_GROUP_LOGON_ID >>> 0)
     if (sidPtr === null || !isLogonId) continue
-    const sidLength = api.getLengthSid(sidPtr)
-    if (sidLength === 0) throwLastError(api, 'GetLengthSid', `logon SID group ${index}`)
-    const copy = allocBytes(sidLength)
-    if (api.copySid(sidLength, copy, sidPtr) === 0) throwLastError(api, 'CopySid', `logon SID group ${index}`)
-    return copy
+    return copyTokenSid(api, sidPtr, `logon SID group ${index}`)
   }
   throw new Error(`CreateRestrictedToken prerequisite failed: no logon SID found among ${groupCount} token groups`)
+}
+
+/**
+ * Copy the SID of the account the token belongs to.
+ * @param api - the binding table.
+ * @param token - the token to query.
+ * @returns a copied user SID.
+ */
+export function findUserSid(api: Win32Bindings, token: NativePtr): NativePtr {
+  // TOKEN_USER { SID_AND_ATTRIBUTES User; } — the SID pointer comes first.
+  const information = readTokenInformation(api, token, abi.TokenUser, 'TokenUser')
+  const sidPtr = decodePtrAt(information, 0)
+  if (sidPtr === null) throw new Error('findUserSid: the token names no user')
+  return copyTokenSid(api, sidPtr, 'user SID')
 }
 
 /**
@@ -104,21 +141,16 @@ export function makeWellKnownSid(api: Win32Bindings, type: number): NativePtr {
  * write SID under workspace-write, Everyone under read-only), so each new
  * object's own DACL passes pass-2 while object creation itself stays gated by
  * the parent container's DACL (files outside the granted trees remain
- * uncreatable). Fails closed: any Win32 failure throws before the spawn.
+ * uncreatable). `AclSandbox` merges a second ACE for the token's own
+ * user, which the ordinary access check needs under an elevated caller.
+ * Fails closed: any Win32 failure throws before the spawn.
  * @param api - the binding table.
  * @param token - the restricted token to adjust (requires TOKEN_ADJUST_DEFAULT).
- * @param sidPtr - the restricting SID whose full-access ACE joins the default DACL.
+ * @param sidPtr - the SID whose full-access ACE joins the default DACL.
  */
 export function setTokenDefaultDaclGrant(api: Win32Bindings, token: NativePtr, sidPtr: NativePtr): void {
-  const neededSlot = allocUint32()
-  api.getTokenInformation(token, abi.TokenDefaultDacl, null, 0, neededSlot) // expected to fail with ERROR_INSUFFICIENT_BUFFER
-  const needed = decodeUint32(neededSlot)
-  if (needed === 0) throwLastError(api, 'GetTokenInformation', 'TokenDefaultDacl size query')
-  const buffer = Buffer.alloc(needed)
-  if (api.getTokenInformation(token, abi.TokenDefaultDacl, buffer, buffer.length, neededSlot) === 0) {
-    throwLastError(api, 'GetTokenInformation', 'TokenDefaultDacl')
-  }
-  const currentDacl = decodePtrAt(buffer, 0)
+  const information = readTokenInformation(api, token, abi.TokenDefaultDacl, 'TokenDefaultDacl')
+  const currentDacl = decodePtrAt(information, 0)
   if (currentDacl === null) {
     throw new Error('setTokenDefaultDaclGrant: the token carries no default DACL to extend')
   }
@@ -200,9 +232,8 @@ export interface RestrictingSidSet {
  * `AU:(AD)` + `AU:(OI)(CI)(IO)(M)` ACEs) is closed in both — documented in
  * README. INTERACTIVE/LOCAL are absent from BOTH lists too — the host's
  * Public tree grants write to INTERACTIVE, so removing it closes that
- * escape. S-1-2-1 (console logon) is intentionally absent: the package
- * README's "Console isolation is unavailable" entry records the verified
- * failure modes. FAILS CLOSED: any failure throws — never
+ * escape. S-1-2-1 (console logon) is intentionally absent; console programs
+ * start without it. FAILS CLOSED: any failure throws — never
  * spawn unrestricted.
  * @param api - the binding table.
  * @param currentToken - the process token to restrict.

@@ -17,6 +17,7 @@ import { processInformationType } from '@deepseek-ai/dsh-win32-process/src/ffi.t
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import koffi from 'koffi'
 
+import { ptrAddress } from '../src/ffi.ts'
 import type { NativePtr, Win32Bindings } from '../src/ffi.ts'
 import { AclSandbox } from '../src/index.ts'
 import * as abi from '../src/win32-abi.ts'
@@ -37,6 +38,8 @@ interface HappyStubs {
   getNamedSecurityInfoW: MockFn
   setTokenInformation: MockFn
   addMandatoryAce: MockFn
+  copySid: MockFn
+  setEntriesInAclW: MockFn
 }
 
 const state = vi.hoisted(() => ({ stubs: undefined as HappyStubs | undefined }))
@@ -68,7 +71,7 @@ function stubBindings(overrides: Partial<Win32Bindings>): Win32Bindings {
 
 /**
  * The stub the whole happy pipeline needs: token opening, capability-SID
- * parsing, workspace+temp grants, logon-SID scan, well-known SID, restricted token,
+ * parsing, workspace+temp grants, logon-SID scan, user-SID copy, well-known SID, restricted token,
  * default-DACL merge, piped/inherited spawns, drains, and exit waits all
  * succeed. Every test flips one call per branch.
  */
@@ -117,6 +120,8 @@ function happyStubs(): HappyStubs {
       info.writeUInt32LE(1, 0)
       info.writeBigUInt64LE(77n, abi.TOKEN_GROUPS_OFFSET)
       info.writeUInt32LE(abi.SE_GROUP_LOGON_ID, abi.TOKEN_GROUPS_OFFSET + 8)
+    } else if (cls === abi.TokenUser) {
+      info.writeBigUInt64LE(66n, 0) // the account's SID
     } else {
       info.writeBigUInt64LE(88n, 0) // the token's current default DACL
     }
@@ -179,7 +184,7 @@ function happyStubs(): HappyStubs {
   })
   return {
     api, setNamedSecurityInfoW, convertStringSidToSidW, closeHandle, localFree,
-    createRestrictedToken, createJobObjectW, getNamedSecurityInfoW, setTokenInformation, addMandatoryAce,
+    createRestrictedToken, createJobObjectW, getNamedSecurityInfoW, setTokenInformation, addMandatoryAce, copySid, setEntriesInAclW,
   }
 }
 
@@ -240,6 +245,33 @@ describe('AclSandbox init', () => {
     await sandbox.init()
     expect(sandbox.tempDir).toBe(resolve(temp))
     expect(setNamedSecurityInfoW).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['temp', 'workspace', 'read-only'] as const)('names the user beside the restricting SID in the %s default DACL', async (kind) => {
+    const { convertStringSidToSidW, copySid, setEntriesInAclW } = state.stubs as HappyStubs
+    const parsed = new Map<string, bigint>()
+    convertStringSidToSidW.mockImplementation((sid: string, slot: NativePtr) => {
+      parsed.set(sid, BigInt(1000 + parsed.size))
+      koffi.encode(slot, PVOID, parsed.get(sid))
+      return 1
+    })
+    const sandbox = new AclSandbox({
+      writableDirs: [scratch()],
+      tempDir: kind === 'temp' ? scratch() : null,
+      ...(kind === 'read-only' ? {} : { writeSid: 'S-1-4-9000-1' }),
+      ...(kind === 'temp' ? { tempWriteSid: 'S-1-4-9000-1-1' } : {}),
+      mode: kind === 'read-only' ? 'read-only' : 'workspace-write',
+      manageDacls: false,
+    })
+    await sandbox.init()
+    // With caller-owned DACLs every merge is a default-DACL grant; the trustee SID sits at EXPLICIT_ACCESS_W offset 40.
+    const trustees = setEntriesInAclW.mock.calls.map(call => (call[1] as Buffer).readBigUInt64LE(40))
+    const userCopy = copySid.mock.calls.find(call => call[2] === 66n)?.[1] as NativePtr
+    expect(trustees).toHaveLength(2)
+    expect(trustees[1]).toBe(ptrAddress(userCopy))
+    if (kind === 'temp') expect(trustees[0]).toBe(parsed.get('S-1-4-9000-1-1'))
+    if (kind === 'workspace') expect(trustees[0]).toBe(parsed.get('S-1-4-9000-1'))
+    expect(trustees[0]).not.toBe(trustees[1])
   })
 
   it('requires an explicit private temp directory or null under workspace-write', () => {
@@ -365,8 +397,8 @@ describe('AclSandbox init', () => {
       tempWriteSid: 'S-1-4-9000-10-1',
       mode: 'workspace-write',
     })
-    // Five SID frees/mutations fail plus the Low label SID the init allocated.
-    await expect(sandbox.init()).rejects.toThrow(/6 cleanup operation\(s\) also failed/u)
+    // The temp revocation fails, as does freeing the workspace, temp, Low label, Everyone, logon, and user SIDs.
+    await expect(sandbox.init()).rejects.toThrow(/7 cleanup operation\(s\) also failed/u)
     expect(sandbox.tempDir).toBeUndefined()
   })
 })

@@ -26,11 +26,8 @@
  * Known boundaries (inherent to restricted tokens, not this port):
  *  - writes are restricted; reads, network, and process visibility are NOT
  *    (WRITE_RESTRICTED intersects only write accesses);
- *  - console isolation is unavailable — children share the host console
- *    (CREATE_NO_WINDOW / CREATE_NEW_CONSOLE children die with
- *    STATUS_DLL_INIT_FAILED under the restriction). A workspace-write child
- *    of a process without a console dies the same way, so the runner attaches
- *    a hidden console first; direct {@link AclSandbox} callers need their own;
+ *  - console isolation is unavailable — a child shares the caller's console,
+ *    or creates its own when the caller has none;
  *  - the private temp directory and every writable directory must be owned by the
  *    caller (owner-implicit WRITE_DAC);
  *  - grants are standing ACE mutations on real directories. WORKSPACE grants
@@ -54,7 +51,7 @@ import { allocPtrSlot, decodePtr, isNullPtr, throwLastError, win32 } from './ffi
 import type { NativePtr, Win32Bindings } from './ffi.ts'
 import { assertPrivateTempDisjoint } from './path-boundary.ts'
 import { drainPipe, spawnSandboxed, spawnSandboxedInherited, waitForExit } from './spawn.ts'
-import { createRestrictedToken, findLogonSid, makeWellKnownSid, openCurrentProcessToken, restrictTokenIntegrity, setTokenDefaultDaclGrant } from './token.ts'
+import { createRestrictedToken, findLogonSid, findUserSid, makeWellKnownSid, openCurrentProcessToken, restrictTokenIntegrity, setTokenDefaultDaclGrant } from './token.ts'
 import * as abi from './win32-abi.ts'
 
 export { AclWriteGrant } from './grant.ts'
@@ -283,6 +280,8 @@ export class AclSandbox {
       }
       const logonSid = findLogonSid(api, currentToken)
       this.sidAllocations.push(logonSid)
+      const userSid = findUserSid(api, currentToken)
+      this.sidAllocations.push(userSid)
       const writeSids = [this.writeSidPtr, this.tempWriteSidPtr].filter((sid): sid is NativePtr => sid !== undefined)
       restrictedToken = createRestrictedToken(
         api, currentToken, logonSid, writeSids,
@@ -304,6 +303,15 @@ export class AclSandbox {
       // objects in one session's temp tree from acquiring the shared
       // workspace capability.
       setTokenDefaultDaclGrant(api, restrictedToken, this.tempWriteSidPtr ?? this.writeSidPtr ?? worldSid)
+      // Under an elevated administrator the inherited default DACL names
+      // Administrators and SYSTEM but not the user, and LUA_TOKEN leaves
+      // Administrators deny-only. The confined process then fails the
+      // ordinary access check on objects it just created: a console program
+      // without an inherited console dies with STATUS_DLL_INIT_FAILED, and
+      // PowerShell captures no output from the programs it starts. The user
+      // SID is not a restricting SID, so this ACE never satisfies the write
+      // pass-2 check and opens nothing to another session's confined process.
+      setTokenDefaultDaclGrant(api, restrictedToken, userSid)
       if (api.closeHandle(currentToken) === 0) throwLastError(api, 'CloseHandle', 'current process token')
       currentTokenOpen = false
       this.api = api

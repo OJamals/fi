@@ -44,10 +44,12 @@ try {
     return { exitCode, stdout: child.collected.stdout.readFrom(0).text.trim(), stderr: child.collected.stderr.readFrom(0).text.trim() }
   }
 
+  // fi also resolves PowerShell to an absolute path; the packaging environment does not list its directory.
+  const powershell = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
   const node = join(resources, 'runtime', 'primary-runtime', 'dependencies', 'node', 'bin', 'node.exe')
   for (const mode of ['workspace-write', 'read-only']) {
     const outside = join(scratch, `${mode}.txt`)
-    const shell = await run(mode, ['powershell.exe', '-NoLogo', '-NonInteractive', '-NoProfile', '-Command', [
+    const shell = await run(mode, [powershell, '-NoLogo', '-NonInteractive', '-NoProfile', '-Command', [
       `try{Set-Content -LiteralPath ${quote(join(workspace, `${mode}.txt`))} -Value ok -ErrorAction Stop;'inside=written'}catch{'inside=denied'}`,
       `try{Set-Content -LiteralPath ${quote(outside)} -Value ok -ErrorAction Stop;'outside=written'}catch{'outside=denied'}`,
       `try{'data='+(Get-Content -LiteralPath ${quote(data)} -ErrorAction Stop)}catch{'data=denied'}`,
@@ -55,6 +57,7 @@ try {
     ].join(';')])
     report.runs[mode] = shell
     check(`${mode} exit code`, shell.exitCode, 0)
+    check(`${mode} error output`, shell.stderr, '')
     check(`${mode} access`, shell.stdout.split(/\r?\n/u).join(),
       `inside=${mode === 'read-only' ? 'denied' : 'written'},outside=denied,data=readable,node=win32`)
     check(`${mode} write outside the workspace`, existsSync(outside), false)
@@ -67,7 +70,7 @@ try {
     writeFileSync(redirected, 'readable')
     execFileSync('reg.exe', ['add', 'HKCU\\Software\\fi-store-check', '/v', 'probe', '/d', '1', '/f'], { stdio: 'ignore', windowsHide: true })
     // Recorded without an expected value: the application avoids AppData because package permissions can deny this read.
-    report.runs.redirectedRead = await run('read-only', ['powershell.exe', '-NoLogo', '-NonInteractive', '-NoProfile', '-Command',
+    report.runs.redirectedRead = await run('read-only', [powershell, '-NoLogo', '-NonInteractive', '-NoProfile', '-Command',
       `try{Get-Content -LiteralPath ${quote(redirected)} -ErrorAction Stop}catch{'denied'}`])
   }
 } catch (error) {

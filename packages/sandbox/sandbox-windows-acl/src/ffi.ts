@@ -84,8 +84,6 @@ export interface Win32Bindings extends Win32ProcessBindings {
   getTempPathW(length: number, buffer: Buffer): number
   setEnvironmentVariableW(name: string, value: string): number
   setConsoleCtrlHandler(handler: null, add: number): number
-  allocConsole(): number
-  setStdHandle(stdHandle: number, handle: NativePtr): number
   createFileW(
     fileName: string,
     desiredAccess: number,
@@ -267,8 +265,6 @@ function bindings(): Win32Bindings {
     getTempPathW: bind(kernel32, 'GetTempPathW', 'uint32', ['uint32', PVOID]),
     setEnvironmentVariableW: bind(kernel32, 'SetEnvironmentVariableW', 'int', ['str16', 'str16']),
     setConsoleCtrlHandler: bind(kernel32, 'SetConsoleCtrlHandler', 'int', [PVOID, 'int']),
-    allocConsole: bind(kernel32, 'AllocConsole', 'int', []),
-    setStdHandle: bind(kernel32, 'SetStdHandle', 'int', ['int', PVOID]),
     createFileW: bind(kernel32, 'CreateFileW', PVOID, [
       'str16', 'uint32', 'uint32', PVOID, 'uint32', 'uint32', PVOID,
     ]),

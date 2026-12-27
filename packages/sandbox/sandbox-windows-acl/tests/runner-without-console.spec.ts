@@ -1,5 +1,6 @@
 /**
- * Console attachment with stub bindings on every platform, and the real runner started without a console on Windows.
+ * The real runner started without a console on Windows, as Desktop starts it. Under an elevated administrator these
+ * programs run only because the restricted token's default DACL names the user.
  */
 
 import { spawn } from 'node:child_process'
@@ -10,42 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { text } from 'node:stream/consumers'
 import { fileURLToPath } from 'node:url'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ensureConsole } from '../src/console.ts'
-import type { NativePtr, Win32Bindings } from '../src/ffi.ts'
-
-/** Binding table with a caller's three redirected streams. */
-function bindings(overrides: Partial<Win32Bindings>) {
-  const setStdHandle = vi.fn(() => 1)
-  const table: Partial<Win32Bindings> = {
-    getStdHandle: vi.fn((selector: number) => BigInt(100 - selector) as NativePtr),
-    allocConsole: vi.fn(() => 1),
-    setStdHandle,
-    getLastError: vi.fn(() => 6),
-    formatMessageW: vi.fn(() => 0),
-    ...overrides,
-  }
-  return { api: table as Win32Bindings, setStdHandle }
-}
-
-describe('ensureConsole', () => {
-  it('attaches a console and restores the caller\'s standard handles', () => {
-    const { api, setStdHandle } = bindings({})
-    ensureConsole(api)
-    expect(setStdHandle.mock.calls).toEqual([[-10, 110n], [-11, 111n], [-12, 112n]])
-  })
-
-  it('keeps a console the process already has', () => {
-    const { api, setStdHandle } = bindings({ allocConsole: () => 0, getLastError: () => 5 })
-    ensureConsole(api)
-    expect(setStdHandle).not.toHaveBeenCalled()
-  })
-
-  it('fails before any child starts when Windows refuses the console or its handles', () => {
-    expect(() => { ensureConsole(bindings({ allocConsole: () => 0 }).api) }).toThrow(/AllocConsole/u)
-    expect(() => { ensureConsole(bindings({ setStdHandle: () => 0 }).api) }).toThrow(/SetStdHandle/u)
-  })
-})
+import { afterEach, describe, expect, it } from 'vitest'
 
 describe.skipIf(process.platform !== 'win32')('windows-acl runner without a console', () => {
   let scratch: string | undefined
@@ -54,7 +20,7 @@ describe.skipIf(process.platform !== 'win32')('windows-acl runner without a cons
     scratch = undefined
   })
 
-  it.each(['read-only', 'workspace-write'])('runs console programs through hidden windows in %s mode', async (mode) => {
+  it.each(['read-only', 'workspace-write'])('runs console programs and the programs they start in %s mode', async (mode) => {
     scratch = await mkdtemp(join(tmpdir(), 'dsh-acl-no-console-'))
     const workspace = join(scratch, 'workspace')
     const temp = join(scratch, 'temp')
@@ -74,11 +40,19 @@ describe.skipIf(process.platform !== 'win32')('windows-acl runner without a cons
     const state = await run([process.execPath, fixture])
     expect(state).toMatchObject({ exitCode: 0, stderr: '' })
     expect(JSON.parse(state.stdout)).toEqual({ attached: true, visible: false })
-    expect(await run(['cmd.exe', '/d', '/c', 'echo ready'])).toEqual({ exitCode: 0, stdout: 'ready', stderr: '' })
+
+    const powershell = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    const capture = `$value = & '${process.execPath}' -p 6*7; "captured=$value"`
+    expect(await run([powershell, '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', capture]))
+      .toEqual({ exitCode: 0, stdout: 'captured=42', stderr: '' })
+
+    const hidden = "console.log(require('node:child_process').spawnSync(process.execPath, ['-e', '1'], { windowsHide: true, stdio: 'ignore' }).status)"
+    expect(await run([process.execPath, '-e', hidden])).toEqual({ exitCode: 0, stdout: '0', stderr: '' })
+
     for (const directory of [workspace, scratch]) {
       const target = join(directory, 'written.txt')
       await run([process.execPath, '-e', "require('node:fs').writeFileSync(process.argv[1], 'x')", target])
       expect(existsSync(target), target).toBe(mode === 'workspace-write' && directory === workspace)
     }
-  })
+  }, 60_000)
 })

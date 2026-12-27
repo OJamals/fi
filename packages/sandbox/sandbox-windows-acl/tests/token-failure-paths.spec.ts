@@ -1,7 +1,7 @@
 /**
  * Restricted-token failure-path tests with minimal stub binding tables: every
  * checked Win32 call in the token
- * pipeline — open, logon-SID scan, well-known SID creation, default-DACL
+ * pipeline — open, logon-SID scan, user-SID copy, well-known SID creation, default-DACL
  * merge, restricted-token creation — has a failing counterpart, and each
  * failure closes or frees what it created before throwing. Pure stubs — no
  * real Win32 calls, so these run on every platform; the real-FFI round-trip
@@ -15,7 +15,8 @@ import koffi from 'koffi'
 import { allocBytes, isNullPtr } from '../src/ffi.ts'
 import type { NativePtr, Win32Bindings } from '../src/ffi.ts'
 import {
-  createRestrictedToken, findLogonSid, makeWellKnownSid, openCurrentProcessToken, restrictTokenIntegrity, setTokenDefaultDaclGrant,
+  createRestrictedToken, findLogonSid, findUserSid, makeWellKnownSid, openCurrentProcessToken, restrictTokenIntegrity,
+  setTokenDefaultDaclGrant,
 } from '../src/token.ts'
 import * as abi from '../src/win32-abi.ts'
 
@@ -220,6 +221,33 @@ describe('findLogonSid failure paths', () => {
     const copy = findLogonSid(api, token)
     expect(isNullPtr(copy)).toBe(false)
     expect(copySid).toHaveBeenCalledWith(12, copy, 77n)
+  })
+})
+
+describe('findUserSid', () => {
+  const token = 9n as NativePtr
+  /** Binding table whose TokenUser read stores `sidPtr` in TOKEN_USER.User.Sid. */
+  const userApi = (sidPtr: bigint, copySid = vi.fn(() => 1)): Win32Bindings => stubBindings({
+    getTokenInformation: vi.fn((_token: unknown, cls: number, info: Buffer | null, _length: number, needed: NativePtr) => {
+      expect(cls).toBe(abi.TokenUser)
+      koffi.encode(needed, 'uint32', 16)
+      if (info === null) return 0 // the size probe is expected to "fail"
+      info.writeBigUInt64LE(sidPtr, 0)
+      return 1
+    }),
+    getLengthSid: vi.fn(() => 28),
+    copySid,
+  })
+
+  it('copies the user SID out of the token information buffer', () => {
+    const copySid = vi.fn(() => 1)
+    const copy = findUserSid(userApi(66n, copySid), token)
+    expect(isNullPtr(copy)).toBe(false)
+    expect(copySid).toHaveBeenCalledWith(28, copy, 66n)
+  })
+
+  it('rejects a token that names no user', () => {
+    expect(() => findUserSid(userApi(0n), token)).toThrow(/names no user/u)
   })
 })
 

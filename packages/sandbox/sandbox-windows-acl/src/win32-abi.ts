@@ -36,6 +36,8 @@ export const LUA_TOKEN = 0x4
 export const WRITE_RESTRICTED = 0x8
 /** WELL_KNOWN_SID_TYPE value for Everyone. */
 export const WinWorldSid = 1
+/** TOKEN_INFORMATION_CLASS value for the token's user account. */
+export const TokenUser = 1
 /** TOKEN_INFORMATION_CLASS value for token groups. */
 export const TokenGroups = 2
 /** TOKEN_INFORMATION_CLASS value for the token default DACL. */
@@ -91,14 +93,6 @@ export const CONTAINER_INHERIT_ACE = 0x2
 export const MAX_PATH = 260
 /** Successful Win32 status code. */
 export const ERROR_SUCCESS = 0
-/** Win32 error reported when a process already has a console. */
-export const ERROR_ACCESS_DENIED = 5
-/** GetStdHandle and SetStdHandle selector for standard input. */
-export const STD_INPUT_HANDLE = -10
-/** GetStdHandle and SetStdHandle selector for standard output. */
-export const STD_OUTPUT_HANDLE = -11
-/** GetStdHandle and SetStdHandle selector for standard error. */
-export const STD_ERROR_HANDLE = -12
 /** Win32 error reported when an immediate byte-range lock cannot be obtained. */
 export const ERROR_LOCK_VIOLATION = 33
 /** Generic read access bit. */
