@@ -27,7 +27,7 @@ import { desktopTargetBuildPaths, resolveDesktopBuildTarget } from './desktop-bu
 import { installWindowsDirectoryInstaller } from './windows-directory-installer.mjs'
 import { preserveWindowsRuntimeSignature, signWindowsCode } from './windows-runtime-signature.mjs'
 import { prepareWindowsAsarUnpack, verifyWindowsAsarUnpack } from './windows-asar-unpack.mjs'
-import { packagesWindowsStore } from './windows-store-package.mjs'
+import { packagesWindowsStore, verifyWindowsStoreNames, WINDOWS_STORE_RUNTIME_EXCLUSIONS } from './windows-store-package.mjs'
 import { recordPackagingEvent } from './packaging-run.mjs'
 import { installMacOSApplication } from './install-macos-application.mjs'
 import { archiveMacOSPrimaryRuntime } from './archive-primary-runtime.mjs'
@@ -167,7 +167,7 @@ export function createElectronBuilderConfig(
     ],
     asarUnpack: unpack,
     extraResources: [
-      { from: buildPaths.runtime, to: 'runtime', filter: ['**/*', '!cli{,/**/*}', '!pnpm{,/**/*}'] },
+      { from: buildPaths.runtime, to: 'runtime', filter: ['**/*', '!cli{,/**/*}', '!pnpm{,/**/*}', ...store ? WINDOWS_STORE_RUNTIME_EXCLUSIONS : []] },
       { from: fileURLToPath(new URL('../resources/icon-windows.png', import.meta.url)), to: 'icon.png' },
       { from: fileURLToPath(new URL('../resources/fi-tabs', import.meta.url)), to: 'fi-tabs' },
       { from: fileURLToPath(new URL('../../../LICENSE', import.meta.url)), to: 'LICENSE' },
@@ -231,6 +231,7 @@ export function createElectronBuilderConfig(
         preparedRuntimeVersion ?? productVersion, { platform: resolvedPlatform, arch: resolvedArch })
       // Unsigned Windows builds skip electron-builder's afterSign hook.
       if (packagesWindows && unsigned) await verifyWindowsAsarUnpack(buildPaths.dsh, resourcesDir, windowsCode)
+      if (store) await verifyWindowsStoreNames(context.appOutDir)
     },
     afterSign: async context => {
       if (windowsSigner !== undefined) {

@@ -1,5 +1,8 @@
 /** Microsoft Store packaging mode and the identity Partner Center assigned to fi Desktop. */
 
+import { readdir } from 'node:fs/promises'
+import { join } from 'node:path'
+
 /** Child-process switch that `package-target.ts --store` sets; a dotenv file or parent shell never selects it. */
 export const WINDOWS_STORE_PACKAGE_ENV = 'DSH_DESKTOP_STORE_PACKAGE'
 
@@ -13,6 +16,29 @@ export const WINDOWS_STORE_IDENTITY = Object.freeze({
   publisherDisplayName: 'omarjam',
   displayName: 'fi Desktop',
 })
+
+/**
+ * Runtime files the Store package omits. python-docx ships the unpacked source of its `default.docx` template,
+ * which it never reads, and Windows packages cannot contain that source's `_rels` directories.
+ */
+export const WINDOWS_STORE_RUNTIME_EXCLUSIONS = Object.freeze([
+  '!primary-runtime/dependencies/python/Lib/site-packages/docx/templates/default-docx-template{,/**/*}',
+])
+
+/**
+ * Reject names that a Windows package reserves for its own relationship files. MakeAppx reports them only as
+ * "The filename, directory name, or volume label syntax is incorrect", without a path.
+ * @param {string} root - Assembled application directory.
+ * @returns {Promise<void>} Resolves when the package can contain every file.
+ */
+export async function verifyWindowsStoreNames(root) {
+  const reserved = (await readdir(root, { recursive: true, withFileTypes: true }))
+    .filter(entry => entry.isDirectory() && entry.name.toLowerCase() === '_rels')
+    .map(entry => join(entry.parentPath, entry.name))
+  if (reserved.length > 0) {
+    throw new Error(`desktop package: a Microsoft Store package cannot contain _rels directories: ${reserved.join(', ')}`)
+  }
+}
 
 /**
  * Read whether the current electron-builder process creates the Microsoft Store package.

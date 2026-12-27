@@ -1,17 +1,24 @@
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { Arch } from 'electron-builder'
 import AppXTarget from 'app-builder-lib/out/targets/AppxTarget.js'
 import { AppInfo } from 'app-builder-lib/out/appInfo.js'
+import { FileMatcher } from 'app-builder-lib/out/fileMatcher.js'
 import * as yaml from 'js-yaml'
 import sharp from 'sharp'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import desktopPackage from '../package.json' with { type: 'json' }
 import { renderStoreTile, STORE_TILE_PATHS, STORE_TILES } from '../scripts/render-store-tiles.ts'
-import { createWindowsStoreAppx, packagesWindowsStore, WINDOWS_STORE_IDENTITY } from '../scripts/windows-store-package.mjs'
+import { createWindowsStoreAppx, packagesWindowsStore, verifyWindowsStoreNames, WINDOWS_STORE_IDENTITY } from '../scripts/windows-store-package.mjs'
 import { isWindowsStorePackage, windowsStoreDirectories } from '../src/windows-store.ts'
+
+// electron-builder exports this JavaScript function without a declaration.
+const { copyFiles } = createRequire(import.meta.url)('app-builder-lib/out/fileMatcher.js') as {
+  copyFiles: (matchers: FileMatcher[]) => Promise<void>
+}
 
 const storeEnvironment = {
   DSH_DESKTOP_APP_ID: 'com.example.installer',
@@ -66,6 +73,28 @@ describe('Microsoft Store package', () => {
     for (const version of ['1.0.7-alpha.1', '0.9.0', '1.0', '1.70000.0', '1.0.7+build']) {
       expect(() => createWindowsStoreAppx(version)).toThrow(/cannot accept version/u)
     }
+  })
+
+  it('omits the template source that a Windows package cannot contain and keeps the template', async () => {
+    scratch = await mkdtemp(join(tmpdir(), 'fi-store-runtime-'))
+    const source = join(scratch, 'source')
+    const templates = 'primary-runtime/dependencies/python/Lib/site-packages/docx/templates'
+    const reserved = `${templates}/default-docx-template/word/_rels/document.xml.rels`
+    const kept = [`${templates}/default.docx`, `${templates}/default-header.xml`, 'primary-runtime/dependencies/python/python.exe']
+    for (const path of [reserved, ...kept]) {
+      await mkdir(dirname(join(source, path)), { recursive: true })
+      await writeFile(join(source, path), path)
+    }
+    for (const store of ['1', '0']) {
+      const output = join(scratch, store)
+      const config = createElectronBuilderConfig({ ...storeEnvironment, DSH_DESKTOP_STORE_PACKAGE: store }, 'win32', 'x64')
+      const filter = config.extraResources.find(entry => entry.to === 'runtime')?.filter
+      if (filter === undefined) throw new Error('runtime resource filter missing')
+      await copyFiles([new FileMatcher(source, output, value => value, filter)])
+      for (const path of kept) expect(await readFile(join(output, path), 'utf8')).toBe(path)
+    }
+    await expect(verifyWindowsStoreNames(join(scratch, '1'))).resolves.toBeUndefined()
+    await expect(verifyWindowsStoreNames(join(scratch, '0'))).rejects.toThrow(/cannot contain _rels directories: .*default-docx-template/u)
   })
 
   it('writes the reserved product identity into the Windows manifest', async () => {

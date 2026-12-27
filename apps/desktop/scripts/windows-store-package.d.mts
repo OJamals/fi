@@ -9,6 +9,16 @@ export const WINDOWS_STORE_IDENTITY: {
   readonly displayName: string
 }
 
+/** Runtime files the Store package omits, as electron-builder filter patterns. */
+export const WINDOWS_STORE_RUNTIME_EXCLUSIONS: readonly string[]
+
+/**
+ * Reject names that a Windows package reserves for its own relationship files.
+ * @param root - Assembled application directory.
+ * @returns Resolves when the package can contain every file.
+ */
+export function verifyWindowsStoreNames(root: string): Promise<void>
+
 /** electron-builder `appx` settings owned by the Store package. */
 export interface WindowsStoreAppx {
   readonly identityName: string
