@@ -1,7 +1,7 @@
 {
   "name": "@fi/web-search-subscription",
   "description": "Opt-in native web search through Codex, Grok, Antigravity, or Claude subscription OAuth",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "private": true,
   "type": "module",
   "main": "lib/index.js",

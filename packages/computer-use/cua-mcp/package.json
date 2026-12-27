@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-cua-mcp",
   "description": "Serve app and window operations through the fi-cli cua-mcp profile with MCP user approval.",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "publishConfig": {
     "access": "public"
   },
