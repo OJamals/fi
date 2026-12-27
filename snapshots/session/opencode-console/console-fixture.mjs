@@ -7,7 +7,7 @@ export const inject = ['credentials']
 /** Seed a non-secret grant and admit only the two scripted OpenCode endpoints. */
 export async function apply(ctx) {
   const error = process.env.DSH_OPENCODE_FIXTURE_ERROR
-  if (error !== undefined && !['FreeTierError', 'FreeTierRecovery', 'SsoRequired', 'InsufficientFunds'].includes(error)) throw new Error('unknown OpenCode fixture failure')
+  if (error !== undefined && !['FreeTierError', 'FreeTierRecovery', 'SsoRequired', 'InsufficientFunds', 'DisabledToolCall'].includes(error)) throw new Error('unknown OpenCode fixture failure')
   await ctx.credentials.modifyRecord('fi-opencode/opencode-console', async () => ({
     kind: 'grant', payload: {
       type: 'oauth', server: 'https://opencode.ai/console', access: 'snapshot-access', refresh: 'snapshot-refresh',
@@ -58,7 +58,12 @@ export async function apply(ctx) {
           response.end(JSON.stringify({ error: { type: 'server_error', message: 'Upstream request failed: Insufficient account funds' } }))
           return
         }
-        if (error !== undefined && !(error === 'FreeTierRecovery' && request.url === '/zen/v1/chat/completions')) {
+        if (error === 'DisabledToolCall' && !body.messages.some(message => message.role === 'tool')) {
+          response.writeHead(200, { 'content-type': 'text/event-stream' })
+          response.end('data: {"id":"snapshot-tool-call","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call-1","type":"function","function":{"name":"shell","arguments":"{\\"command\\":\\"pwd\\"}"}}]},"finish_reason":null}]}\n\ndata: {"id":"snapshot-tool-call","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":5,"completion_tokens":1}}\n\ndata: [DONE]\n\n')
+          return
+        }
+        if (error !== undefined && error !== 'DisabledToolCall' && !(error === 'FreeTierRecovery' && request.url === '/zen/v1/chat/completions')) {
           response.writeHead(403, { 'content-type': 'application/json' })
           response.end(JSON.stringify({ error: { type: error === 'FreeTierRecovery' ? 'FreeTierError' : error, message: 'failure-diagnostic-must-not-leak' } }))
           return

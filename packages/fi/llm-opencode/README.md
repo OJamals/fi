@@ -44,7 +44,9 @@ A model lists reasoning efforts through Console `capabilities.reasoning` or regi
 
 Google routes build their request with pi-ai's OpenAI Chat adapter, and `callGeminiChat` from [`@fi/llm-antigravity`](../llm-antigravity/README.md) translates it to a bare Gemini request posted to `{baseURL}/models/{id}:streamGenerateContent?alt=sse` with `x-goog-api-key` and the OpenCode client headers. The path comes from the catalog entry, never from the SDK body. Endpoint admission, redirect rejection, and the `402`, `429`, and `403` classification apply as on other routes; the OpenAI-compatible free-tier retry does not. Without a selected effort, Gemini 3 models return thought summaries.
 
-OpenAI-compatible inference retries `403 FreeTierError` with auth2api-compatible streaming and tool selection. Chat backends rejecting restricted selection with HTTP 400 or 5xx get one `auto` attempt; local validation still rejects undeclared or disabled tools. If `https://opencode.ai/inference/openai/v1/chat/completions` still returns `403 FreeTierError`, one final attempt sends the original request to `https://opencode.ai/zen/v1/chat/completions`, preserving the model, grant, organization, headers, and conversation. This route recovery requires SSE and never applies to other endpoints, protocols, authentication errors, or SSO failures. Persistent free-tier rejection reports `POLICY_REJECTED`. Structured `403 SsoRequired` reports `SSO_REQUIRED` with reconnect instructions. The Console's exact `402` insufficient-funds body and `429 FreeUsageLimitError` report the terminal `QUOTA` failure instead of a retryable error. OpenCode Go's `429` usage-limit body also reports `QUOTA`, and its `403` subscription-required body reports `SUBSCRIPTION_REQUIRED` rather than an authentication failure, without the free-tier retry; no provider response fields are exposed. Other errors retain shared SDK handling.
+OpenAI-compatible inference retries `403 FreeTierError` with auth2api-compatible streaming and tool selection. Chat backends rejecting restricted selection with HTTP 400 or 5xx get one `auto` attempt. If `https://opencode.ai/inference/openai/v1/chat/completions` still returns `403 FreeTierError`, one final attempt sends the original request to `https://opencode.ai/zen/v1/chat/completions`, preserving the model, grant, organization, headers, and conversation. This route recovery requires SSE and never applies to other endpoints, protocols, authentication errors, or SSO failures. Persistent free-tier rejection reports `POLICY_REJECTED`. Structured `403 SsoRequired` reports `SSO_REQUIRED` with reconnect instructions. The Console's exact `402` insufficient-funds body and `429 FreeUsageLimitError` report the terminal `QUOTA` failure instead of a retryable error. OpenCode Go's `429` usage-limit body also reports `QUOTA`, and its `403` subscription-required body reports `SUBSCRIPTION_REQUIRED` rather than an authentication failure, without the free-tier retry; no provider response fields are exposed. Other errors retain shared SDK handling.
+
+In a Session, a model call to an undeclared, disabled, or malformed tool name does not end the turn: the adapter forwards it and the tool registry returns an error result that the model can correct. Compatibility declarations never execute. A `tools.guard()` denies a model call when the latest logged request header declares that name for compatibility, even if a real tool of the same name was registered after the request was sent. Real `read` and `shell` tools declared in the header run normally, as do calls made by a running tool such as `run_code`. [Shared replay conversion](../../llm/llm-pi-ai/README.md#replay-and-vocabulary) keeps a malformed name from failing later requests. A direct call without a Session has no tool registry, so the adapter reports an undeclared or disabled name there as `INVALID_RESPONSE`.
 
 <a id="model-experience"></a>
 ## Model Experience
@@ -57,11 +59,25 @@ The model receives FI's recorded system prompt, conversation, and actual tool de
 
 #### Token effect
 
-Provider responses supply token counts and cache usage; absent advertised capacities use the configured defaults. OpenCode prompt assembly adds missing `read` and `shell` compatibility declarations before the request header is logged. Their schemas require string `path` and `command` fields respectively; empty schemas fail Console free-tier validation. Existing same-name tools retain their definitions. Added declarations consume input tokens and cannot execute; direct adapter calls without a Session receive the same declarations during conversion.
+Provider responses supply token counts and cache usage; absent advertised capacities use the configured defaults. OpenCode prompt assembly adds missing `read` and `shell` compatibility declarations before the request header is logged. Their schemas require string `path` and `command` fields respectively; empty schemas fail Console free-tier validation. Existing same-name tools retain their definitions. Added declarations consume input tokens; direct adapter calls without a Session receive the same declarations during conversion.
 
 #### KV Cache effect
 
 Replay preserves ordered conversation blocks and supported native signatures. Session routing headers encode OpenCode's descending timestamp and remain stable for a durable session during the adapter's lifetime. They are model-hidden metadata.
+
+### Denied compatibility call
+
+#### What the model sees
+
+A model that calls an added `read` or `shell` declaration receives the error result `Error: "<name>" is disabled and never runs; call another declared tool instead`. In a preset where only `run_code` is callable, a call to the real `read` tool instead receives the tool registry's instruction to call it from inside a `run_code` program.
+
+#### Token effect
+
+Each denied call adds the logged call, this one-line result, and one more model request to the turn.
+
+#### KV Cache effect
+
+The call and its result are appended to the conversation; the system prompt and tool declarations do not change.
 
 ## Known Limitations and Deferred Work
 

@@ -81,11 +81,14 @@ const imageMessage = (attachment: ImageAttachmentRef): GenerateOptions['messages
   role: 'user', content: [{ type: 'text', text: 'Describe this.' }, { type: 'image', attachment }],
 }]
 
-async function run(adapter: OpenCodeAdapter, messages: GenerateOptions['messages']): Promise<StreamChunk[]> {
+async function collect(source: AsyncIterable<StreamChunk>): Promise<StreamChunk[]> {
   const chunks: StreamChunk[] = []
-  for await (const chunk of adapter.stream({ provider: 'opencode-console', model: 'friendly', messages })) chunks.push(chunk)
+  for await (const chunk of source) chunks.push(chunk)
   return chunks
 }
+
+const run = (adapter: OpenCodeAdapter, messages: GenerateOptions['messages']): Promise<StreamChunk[]> =>
+  collect(adapter.stream({ provider: 'opencode-console', model: 'friendly', messages }))
 
 const dirs: string[] = []
 const contexts: Context[] = []
@@ -143,6 +146,22 @@ describe('OpenCode image wire formats', () => {
     const captured = serve(catalog('@ai-sdk/openai-compatible', ['text', 'image']), '@ai-sdk/openai-compatible')
     expect((await run(adapterWith(attachments), imageMessage(ref))).at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
     expect(JSON.stringify(captured[0]!['messages'])).toMatch(/"type":"image_url","image_url":\{"url":"data:image\/png;base64,[A-Za-z0-9+/=]+"/)
+  })
+
+  it('sends an image to a model with undeclared input only through the image probe stream', async () => {
+    const { attachments, ref } = await store()
+    const captured = serve(catalog('@ai-sdk/openai-compatible', undefined), '@ai-sdk/openai-compatible')
+    const call = await adapterWith(attachments).prepareCall('opencode-console', 'friendly')
+    const options = { provider: 'opencode-console', model: 'friendly', messages: imageMessage(ref) }
+    await expect(collect(call.stream(options))).rejects.toMatchObject({ code: 'UNSUPPORTED_CONTENT' })
+    if (call.streamWithImages === undefined) throw new Error('expected an image probe stream for undeclared input')
+    expect((await collect(call.streamWithImages(options))).at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
+    expect(captured).toHaveLength(1)
+    expect(JSON.stringify(captured[0]!['messages'])).toContain('"type":"image_url"')
+    const { orgId: _orgId, orgName: _orgName, ...personal } = grant
+    const personalCall = await new OpenCodeAdapter(() => config, async () => personal).prepareCall('opencode-console', 'friendly')
+    expect(personalCall.imageProbeScope).toEqual(expect.any(String))
+    expect(personalCall.imageProbeScope).not.toBe(call.imageProbeScope)
   })
 
   it('sends a Responses image as an input_image data URL', async () => {

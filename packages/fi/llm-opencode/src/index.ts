@@ -14,7 +14,7 @@ import { consoleUrl } from './protocol.ts'
 import type { ConsoleOptions } from './protocol.ts'
 import { providerSettingsFor } from '@fi/provider-compat'
 import type {} from '@deepseek-ai/dsh-system-prompt'
-import { withCompatibilityTools } from './compatibility.ts'
+import { denyCompatibilityCall, withCompatibilityTools } from './compatibility.ts'
 import clientCapture from './client-capture.json' with { type: 'json' }
 
 const metadata = providerSettingsFor('opencodeConsole')
@@ -80,6 +80,7 @@ export default class OpenCodeService extends Service {
       if (provider === undefined || !Object.hasOwn(config.providers.get(), provider)) return assembly
       return { ...assembly, tools: withCompatibilityTools(assembly.tools) }
     })
+    this.ctx.inject(['tools'], (child) => { child.tools.guard(denyCompatibilityCall) })
     let registration: AdapterRegistrationHandle | undefined
     const sync = (): void => {
       const routes = Object.keys(config.providers.get())
