@@ -451,7 +451,7 @@ function spawnJobProcess(
     startupInfo = allocStartupInfo()
     encodeStartupInfo(startupInfo, {
       cb: abi.STARTUPINFOW_SIZE,
-      // Preserve console inheritance: CREATE_NO_WINDOW can fail restricted-token DLL initialization.
+      // SW_HIDE hides a console the child creates and leaves an inherited one unchanged.
       dwFlags: abi.STARTF_USESTDHANDLES | abi.STARTF_USESHOWWINDOW,
       wShowWindow: abi.SW_HIDE,
       hStdInput: stdio.stdin,
