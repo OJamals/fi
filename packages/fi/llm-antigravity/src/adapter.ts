@@ -57,7 +57,7 @@ import type {
   SaveImageAttachment,
 } from '@deepseek-ai/dsh-attachment'
 import { requestImageDimensions } from '@deepseek-ai/dsh-attachment'
-import { chatFailureMessage, QUOTA_EXHAUSTED_HEADER } from './failure-hints.ts'
+import { chatFailureMessage, QUOTA_EXHAUSTED_HEADER, VERIFICATION_REQUIRED_HEADER } from './failure-hints.ts'
 import { ANTIGRAVITY_STATIC_CATALOG, antigravityModelName } from './catalog.ts'
 import {
   antigravityModelCapabilities,
@@ -470,8 +470,9 @@ export class AntigravityAdapter extends LlmAdapter {
     })
 
     if (!response.ok || response.body === null) {
-      const code = response.status !== 429 ? 'fi-antigravity/upstream'
-        : response.headers.has(QUOTA_EXHAUSTED_HEADER) ? QUOTA_EXCEEDED_CODE : 'RATE_LIMIT'
+      const code = response.headers.has(VERIFICATION_REQUIRED_HEADER) ? 'fi-antigravity/verification-required'
+        : response.status !== 429 ? 'fi-antigravity/upstream'
+          : response.headers.has(QUOTA_EXHAUSTED_HEADER) ? QUOTA_EXCEEDED_CODE : 'RATE_LIMIT'
       const retryAfterSeconds = Number(response.headers.get('retry-after'))
       yield {
         type: 'finish',

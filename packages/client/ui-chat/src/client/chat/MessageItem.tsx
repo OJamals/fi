@@ -55,6 +55,7 @@ function failureMessage(
   t: ChatViewSlotProps['t'],
   quota?: TurnErrorNode['quota'],
 ): string {
+  if (code === 'fi-antigravity/verification-required') return t('message.failure.antigravityVerification')
   if (code === 'ACCOUNT_SIGNED_OUT') return t('message.failure.accountSignedOut')
   if (code === 'ACCOUNT_SIGN_IN_REQUIRED') return t('message.failure.accountSignInRequired')
   if (code === 'QUOTA' || code === 'ACCOUNT_QUOTA') return quotaMessage(quota, t)
