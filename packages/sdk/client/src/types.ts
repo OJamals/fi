@@ -28,7 +28,10 @@ export interface HarnessClientOptions {
   profile?: string
   /** Ordered per-launch profile patches; relative paths resolve before spawn. */
   patches?: string[]
-  /** Explicit Harness home for this child; relative paths resolve before spawn. */
+  /**
+   * Explicit Harness home for this child; relative paths resolve before spawn.
+   * Wins over `FI_HOME` and `DSH_HOME` in the child environment.
+   */
   dshHome?: string
   /** Working directory for the dsh process itself. */
   processCwd?: string
