@@ -17,6 +17,19 @@ describe('task-specific SDK declarations', () => {
     },
   )
 
+  it.each(['Run the tests again', 'Looks good, commit it', 'Add a migration for the users table', 'What changed in the config?'])(
+    'documents editing and commands with any project request: %s', (request) => {
+      expect([...select(request, true)]).toEqual(expect.arrayContaining(['read', 'grep', 'write', 'bash']))
+      expect(select(request, true).has('web_search')).toBe(false)
+    },
+  )
+
+  it.each(['Check the release notes for Vite', 'What is the recommended way to cache pages?', 'Read the official docs'])(
+    'documents web lookups for questions about published guidance: %s', (request) => {
+      expect(select(request, true).has('web_fetch')).toBe(true)
+    },
+  )
+
   it.each(['Search this repo', 'Search src/index.ts', 'Search the latest project files', '搜索代码库中的函数'])(
     'keeps searches for workspace content local: %s', (request) => {
       const selected = select(request)

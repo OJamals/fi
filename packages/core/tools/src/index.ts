@@ -58,6 +58,9 @@ declare module '@deepseek-ai/dsh-llm' {
  */
 const PTC_ONLY_INSTRUCTION = `\`${RUN_CODE_NAME}\` is the only tool you can call directly — a tool call naming any other tool fails. Reach every tool the SDK declares below from inside the program.`
 
+/** Follows the names of undocumented bindings under `ptc`, where no other tool is callable directly. */
+const BINDINGS_ONLY_INSTRUCTION = `\n\nEvery name above is a binding inside a \`${RUN_CODE_NAME}\` program, not a tool you can call directly. Your only direct tool call is \`${RUN_CODE_NAME}\`.`
+
 const SDK_RENDERERS: Record<string, (schemas: ToolSdkSchema[]) => string> = {
   typescript: renderToolsSdk,
   python: renderToolsSdkPy,
@@ -993,6 +996,8 @@ export class ToolRuntime extends Service {
         const text = deferredKey === '[]'
           ? sdk
           : sdk + '\n\nAdditional SDK bindings available by name: ' + deferredKey
+            // Without this closing rule, some models call a listed binding as a direct tool.
+            + (mode === 'ptc' ? BINDINGS_ONLY_INSTRUCTION : '')
         const entry: CachedSdkSection = { version, chain, language: runtime.language, compact, deferredKey, text }
         if (scope === undefined) this.globalSdkCache = entry
         else this.scopedSdkCache.set(scope, entry)

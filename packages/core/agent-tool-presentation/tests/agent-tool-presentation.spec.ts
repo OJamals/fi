@@ -313,6 +313,59 @@ describe('the tool-presentation row', () => {
     }
   })
 
+  it('adds guidance when a chat needs it and keeps it until compaction', async ({ onTestFinished }) => {
+    const ctx = await host()
+    onTestFinished(() => ctx.fiber.dispose())
+    await ctx.plugin(SessionProjections)
+    for (const tool of ['read', 'web_search']) {
+      ctx.tools.register(defineTool({
+        name: tool, description: 'Documented ' + tool + '.', parameters: {},
+        output: { schema: { type: 'string' }, render: () => [] }, execute: async () => tool,
+      }))
+    }
+    ctx.systemPrompt.section({ name: 'app:web-surface', order: 0, text: 'Web surface.' })
+    const config: Config = { mode: 'ptc', adaptive: true }
+    const { agent, inner } = await mount(ctx, config)
+    const ask = (target: Agent, text: string, compact = false) => {
+      const nodes = [...target.session.surface.nodes]
+      target.session.append('user/message', createUserMessage({
+        content: [{ type: 'text', text }], source: { kind: 'user' },
+      }), compact
+        ? { surfaceOp: { op: 'replace', startSeq: nodes[0]!, endSeq: nodes.at(-1)! }, sourceEventSeqs: nodes }
+        : { surfaceOp: 'append' })
+    }
+    const sections = async (target: Agent) => {
+      const { sections } = await ctx.systemPrompt.assemble({ agent: target, scope: target })
+      return Object.fromEntries(sections.map(section => [section.name, section.text]))
+    }
+    const prompt = async (text: string, compact = false) => {
+      ask(agent, text, compact)
+      return sections(agent)
+    }
+    const documented = (shown: Record<string, string>) => ['read', 'web_search'].filter(tool => shown['tools:sdk']!.includes('Documented ' + tool))
+    const page = await prompt('Summarize this page')
+    expect(page['app:web-surface']).toBe('Web surface.')
+    expect(documented(page)).toEqual([])
+    expect(documented(await prompt('Read src/index.ts'))).toEqual(['read'])
+    const both = await prompt('Search the web for the latest Vite release')
+    expect(documented(both)).toEqual(['read', 'web_search'])
+    for (const text of ['thanks', 'yes', 'Write a haiku', 'Read src/app.ts']) expect(await prompt(text)).toEqual(both)
+    expect(documented(await prompt('No tools. Explain promises.'))).toEqual([])
+    expect(await prompt('Read src/app.ts')).toEqual(both)
+
+    // A process restart loses the in-memory record, so the visible requests select the same guidance again.
+    const resumed = await mount(ctx, config, 'resumed')
+    for (const text of ['Summarize this page', 'Read src/index.ts', 'Search the web for the latest Vite release', 'thanks']) {
+      ask(resumed.agent, text)
+    }
+    expect(await sections(resumed.agent)).toEqual(both)
+
+    const lift = inner.tools.restrict({ deny: ['web_search'] })
+    expect((await prompt('Read src/main.ts'))['tools:sdk']).not.toContain('web_search')
+    lift()
+    expect(documented(await prompt('Read src/index.ts', true))).toEqual(['read'])
+  })
+
   it('rejects non-PTC adaptation, invalid windows and paths outside the project root', async () => {
     await expect(apply(new Context(), { mode: 'both', adaptive: true })).rejects.toThrow('requires mode: ptc')
     expect(() => Config({ mode: 'ptc', adaptive: true, requestWindow: 0 })).toThrow()

@@ -2045,6 +2045,23 @@ describe('the run_code dispatch bridge', () => {
  * shadow, not a process-wide fact.
  */
 describe('per-agent presentation', () => {
+  it('keeps native tools callable when a selection omits their declarations', async () => {
+    const { ctx, systemPrompt } = await setup({ mode: 'native' })
+    onTestFinished(() => ctx.fiber.dispose())
+    ctx.tools.register(defineTool({
+      name: 'late_lookup',
+      description: 'Lookup instructions.',
+      parameters: {},
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      execute: () => Promise.resolve('done'),
+    }))
+    const { scope, agent } = await mintAgentScope(ctx)
+    scope.ctx.tools.presentAs('both', () => new Set())
+    const assembly = await systemPrompt.assemble({ agent, scope: agent })
+    expect(assembly.tools.map(tool => tool.name)).toEqual(expect.arrayContaining(['late_lookup', RUN_CODE_NAME]))
+    expect(assembly.sections.find(section => section.name === 'tools:sdk')?.text).toMatch(/\["late_lookup"\]$/u)
+  })
+
   it('reads deferred schema fields only when the scope requests the declaration', async () => {
     const { ctx, systemPrompt } = await setup({ mode: 'native' })
     onTestFinished(() => ctx.fiber.dispose())
@@ -2065,10 +2082,14 @@ describe('per-agent presentation', () => {
       expect(assembly.tools.map(tool => tool.name)).toEqual([RUN_CODE_NAME])
       return assembly.sections.find(section => section.name === 'tools:sdk')?.text
     }
-    expect(await render()).toContain('["late_lookup"]')
+    expect(await render()).toMatch(new RegExp([
+      '\\["late_lookup"\\]\n\nEvery name above is a binding inside a `run_code` program, not a tool you can call directly\\. ',
+      'Your only direct tool call is `run_code`\\.$',
+    ].join(''), 'u'))
     expect(parameters).not.toHaveBeenCalled()
     selected.add('late_lookup')
     expect(await render()).toContain('Lookup instructions.')
+    expect(await render()).not.toContain('Every name above')
     expect(parameters).toHaveBeenCalledTimes(1)
     // Repeated assembly with the same selection reuses the cached SDK section.
     expect(await render()).toContain('Lookup instructions.')

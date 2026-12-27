@@ -152,7 +152,7 @@
               adaptive: true
               requestWindow: 6
               workspacePreferences: true
-              semanticMemoryBytes: 768
+              semanticMemoryBytes: 909
               semanticMemoryItems: 2
               semanticMemoryCandidates: 24
               semanticMemoryThreshold: 0.4

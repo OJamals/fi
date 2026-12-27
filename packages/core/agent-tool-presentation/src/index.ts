@@ -20,6 +20,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
+import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 import type { ToolPresentationMode } from '@deepseek-ai/dsh-tools'
 // Type-only: brings the `ctx.tools` Context merge into this program.
 import type {} from '@deepseek-ai/dsh-tools'
@@ -27,6 +28,16 @@ import { StaticModel } from 'mini-semantic-search'
 import { conversationProjection } from './conversations.ts'
 import { loadRelations } from './relations.ts'
 import { installAdaptiveSdk } from './adaptive.ts'
+
+declare module '@deepseek-ai/dsh-llm' {
+  interface MessageSourceMap {
+    /**
+     * Hints and excerpts recalled from other chats in the project. Readers can preserve the text without recognizing the source.
+     * @persistenceAttribution
+     */
+    'project-memory': { kind: 'project-memory' } & Extract<ContextFormed, { form: 'recall' }>
+  }
+}
 
 /** Cordis plugin name. */
 export const name = 'tool-presentation'
@@ -58,14 +69,14 @@ export interface Config {
   /** Share checkpointed preferences across registered project chats, including folders without code markers. */
   workspacePreferences?: boolean
   /**
-   * `'auto'` (default) injects relevant project hints and excerpts into the system prompt and exposes
-   * `recall_memory` on demand; `'on-demand'` skips per-turn prompt injection and exposes `recall_memory`
+   * `'auto'` (default) sends relevant project hints and excerpts with each request and exposes
+   * `recall_memory` on demand; `'on-demand'` sends none and exposes `recall_memory`
    * in the SDK so the model pulls project memory only when needed.
    */
   memoryMode?: ProjectMemoryMode
   /** Maximum UTF-8 bytes of project conversation excerpts and framing. Zero disables semantic recall. */
   semanticMemoryBytes?: number
-  /** Maximum number of prior exchanges to include in a prompt. */
+  /** Maximum number of prior exchanges to send with a request. */
   semanticMemoryItems?: number
   /** Maximum exchanges to check for independent word associations when sentence retrieval returns nothing. */
   semanticMemoryCandidates?: number

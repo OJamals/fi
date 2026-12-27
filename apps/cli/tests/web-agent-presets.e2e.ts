@@ -16,7 +16,7 @@ import {
 } from '@deepseek-ai/dsh-app-boot'
 import { provideCmdline } from '@deepseek-ai/dsh-cmdline'
 import { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
-import { assembleContextFor, type Agent } from '@deepseek-ai/dsh-agent'
+import { agentEvents, assembleContextFor, type Agent, type PreStepDecision } from '@deepseek-ai/dsh-agent'
 import type { PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { dump, load } from 'js-yaml'
@@ -214,6 +214,33 @@ beforeAll(async () => {
   ctx = await bootWeb(await mkdtemp(join(tmpdir(), 'dsh-web-presets-')))
 }, 120_000)
 
+/** Run the step listeners for the latest request and record the project memory they add. */
+async function remember(app: Context, agent: Agent) {
+  const { session } = agent
+  const request = session.deriveMessages().findLast(message => message.role === 'user' && message.source.kind === 'user')
+  if (request?.role !== 'user') throw new Error('Missing request')
+  const assembly = await app.systemPrompt.assemble(assembleContextFor(agent))
+  const decision = await agentEvents(app, agent).waterfall(
+    'agent/pre-step', { messages: [request], turn: 1, step: 1, signal: new AbortController().signal },
+    () => Promise.resolve<PreStepDecision>({ kind: 'enter', messages: [request] }),
+  )
+  if (decision.kind === 'reject') throw new Error('Rejected step')
+  for (const message of decision.messages) {
+    if (message.source.kind === 'project-memory') session.append('user/message', message, { surfaceOp: 'append' })
+  }
+  const messages = session.deriveMessages()
+  const texts = (from: number) => messages.slice(from).flatMap(message => message.role === 'user' && message.source.kind === 'project-memory'
+    ? message.content.flatMap(block => block.type === 'text' ? [block.text] : []) : [])
+  const line = texts(0).findLast(text => text.startsWith('Project hints'))
+  return {
+    assembly,
+    /** Hints that currently apply. */
+    hints: line?.endsWith(': none.') ? undefined : line,
+    /** Excerpts sent with the latest request. */
+    excerpts: texts(messages.findIndex(message => message.id === request.id)).find(text => !text.startsWith('Project hints')),
+  }
+}
+
 describe('shipped Automatic Cordis', () => {
   it('shares completed preferences beyond the recent chat window after restart without loading unrelated transcripts', async () => {
     const home = await mkdtemp(join(tmpdir(), 'fi-project-preferences-'))
@@ -241,14 +268,8 @@ describe('shipped Automatic Cordis', () => {
         }), { surfaceOp: 'append' })
         agent.session.append('turn/end', { turn, reason: { kind: 'completed' } })
       }
-      const hints = async (agent: Agent) => {
-        const assembly = await app.systemPrompt.assemble(assembleContextFor(agent))
-        return assembly.sections.find(section => section.name === 'project:observations')?.text
-      }
-      const excerpts = async (agent: Agent) => {
-        const assembly = await app.systemPrompt.assemble(assembleContextFor(agent))
-        return assembly.sections.find(section => section.name === 'project:conversations')?.text
-      }
+      const hints = async (agent: Agent) => (await remember(app, agent)).hints
+      const excerpts = async (agent: Agent) => (await remember(app, agent)).excerpts
       const design = 'What color is the landing page?'
       const first = await open(alias)
       message(first.agent, 1, 'I prefer concise answers. Always use Vitest.')
@@ -282,7 +303,7 @@ describe('shipped Automatic Cordis', () => {
         const recalled = await excerpts(reader.agent)
         expect(recalled).toContain('indigo')
         expect(recalled).not.toContain('never-copy-this')
-        expect(Buffer.byteLength(recalled ?? '') + 2).toBeLessThanOrEqual(768)
+        expect(Buffer.byteLength(recalled ?? '') + 2).toBeLessThanOrEqual(909)
         expect(observations).not.toHaveBeenCalled()
       } finally {
         observations.mockRestore()
@@ -306,6 +327,11 @@ describe('shipped Automatic Cordis', () => {
       message(reader.agent, 7, design)
       expect(await excerpts(reader.agent)).toContain('orange')
       expect(await excerpts(reader.agent)).not.toContain('indigo')
+      const saved = await open()
+      const savedId = saved.agent.id
+      message(saved.agent, 1, design)
+      expect(await excerpts(saved.agent)).toContain('orange')
+      await saved.dispose()
       message(correction.agent, 3, 'Forget project memory')
       message(reader.agent, 8, design)
       expect(await excerpts(reader.agent)).toBeUndefined()
@@ -334,6 +360,16 @@ describe('shipped Automatic Cordis', () => {
         fallbackReads.mockRestore()
         await afterRestart.dispose()
       }
+
+      const resumed = await app.agents.resume({
+        resumeSessionId: savedId, setup: agentCtx => app.agentPresets.mount(agentCtx).then(() => undefined),
+      })
+      const visible = () => JSON.stringify(resumed.agent.session.deriveMessages())
+      expect(visible()).toContain('orange')
+      message(resumed.agent, 2, 'Draft the introduction.')
+      await remember(app, resumed.agent)
+      expect(visible()).not.toContain('orange')
+      await resumed.dispose()
     } finally {
       await app.fiber.dispose()
       await rm(home, { recursive: true, force: true })
@@ -377,9 +413,9 @@ describe('shipped Automatic Cordis', () => {
       const recall = async (workspace: typeof project, text = 'Fix tests') => {
         const handle = await chat(workspace, text)
         try {
-          const assembly = await app.systemPrompt.assemble(assembleContextFor(handle.agent))
+          const { assembly, hints } = await remember(app, handle.agent)
           expect(assembly.tools.map(tool => tool.name)).toEqual(['run_code'])
-          return assembly.sections.find(section => section.name === 'project:observations')?.text
+          return hints
         } finally {
           await handle.dispose()
         }
@@ -430,14 +466,18 @@ describe('shipped Automatic Cordis', () => {
       }), { surfaceOp: 'append' })
       log.append('turn/end', { turn: 3, reason: { kind: 'completed' } })
       const isolated = await chat(other, 'What color is the landing page?')
-      const separate = await app.systemPrompt.assemble(assembleContextFor(isolated.agent))
-      expect(separate.sections.find(section => section.name === 'project:conversations')).toBeUndefined()
+      expect((await remember(app, isolated.agent)).excerpts).toBeUndefined()
       await isolated.dispose()
       const sourceId = evidence.agent.id
       await evidence.dispose()
       expect(await again(2)).toContain('  read_image: {')
       await app.workspaceRegistry.archiveSession(sourceId)
-      expect(await again(3)).not.toContain('  read_image: {')
+      // The open chat keeps its documentation. New chats no longer learn from the archived one.
+      expect(await again(3)).toContain('  read_image: {')
+      const later = await chat(project, 'Review renderer')
+      expect((await remember(app, later.agent)).assembly.sections.find(section => section.name === 'tools:sdk')?.text)
+        .not.toContain('  read_image: {')
+      await later.dispose()
       await target.dispose()
     } finally {
       await app.fiber.dispose()

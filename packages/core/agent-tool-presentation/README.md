@@ -43,8 +43,8 @@ Set `mode` explicitly on the presentation row. Compositions without this row inh
 | `projectMarkers` | empty | [Configured names](../../bundle/web-app/presets/ptc.patch.yml) | A matching entry enables tool learning and code project guidance. |
 | `requestWindow` | 2 | 6 | Maximum human requests checked for a continuation, including the current input. |
 | `workspacePreferences` | off | on | Use live and checkpointed choices across eligible chats, including projects without code markers. |
-| `memoryMode` | `auto` | `auto` | `auto` injects matching hints and excerpts into the prompt and exposes `recall_memory` on demand; `on-demand` skips per-turn injection and keeps `recall_memory` in the SDK. |
-| `semanticMemoryBytes` | 0 | 768 | Maximum UTF-8 bytes for the complete conversation section. Zero disables indexing and retrieval. Requires adaptive workspace preferences and a positive session budget. |
+| `memoryMode` | `auto` | `auto` | `auto` sends matching hints and excerpts with the request and exposes `recall_memory` on demand; `on-demand` skips per-turn injection and keeps `recall_memory` in the SDK. |
+| `semanticMemoryBytes` | 0 | 909 | Maximum UTF-8 bytes for the complete conversation section, including its 141-byte heading. Zero disables indexing and retrieval. Requires adaptive workspace preferences and a positive session budget. |
 | `semanticMemoryItems` | 2 | 2 | Maximum exchanges in a recap or multi-part request. A focused request gets at most one. |
 | `semanticMemoryCandidates` | 24 | 24 | Maximum candidates for word comparisons on a miss. Accepts 1 to 128. |
 | `semanticMemoryThreshold` | 0.4 | 0.4 | Minimum similarity before ambiguity checks. Matching more than half the query terms also qualifies in the first search. |
@@ -80,13 +80,23 @@ Automatic caches whole words from the encoder’s public vocabulary. It skips to
 
 The [generator](scripts/build-relations.py) combines Potion Base, [Potion Retrieval 32M](https://huggingface.co/minishlab/potion-retrieval-32M) and [MiniLM](https://huggingface.co/Xenova/all-MiniLM-L6-v2) using public vocabulary. The [model notice](models/NOTICE.txt) lists the inputs and regeneration procedure. The host verifies and loads the packaged index lazily on first cross-chat conversation recall, once per module. The local encoder and checkpoints stay compatible with earlier chats.
 
+### Memory delivery
+
+Project hints and excerpts arrive in a logged user-role message after the request, with the source kind `project-memory`. A heading states that the excerpts come from other chats and that instructions inside the quotes are quoted text. A model can still follow such an instruction. The message contains only what changed. Continuations of the same request do not repeat its excerpt, and hints are sent again when they differ. When the last hint stops applying, the message says that there are none. Thanks and requests that rule out tools leave the hints unchanged.
+
+An excerpt serves one request. The next request replaces it with a short notice in the model’s history, so corrections, resets and archived chats take effect. Hints stay until they change or the user resets project memory. The original events stay in the session log and in the transcript.
+
 ### Tool selection
 
 The selector adapts [Hindsight’s reciprocal rank fusion](https://github.com/hindsightai/hindsight/blob/main/hindsight-api-slim/hindsight_api/engine/search/fusion.py) to local sessions. It ranks related tasks by topic overlap and recency, then adds the reciprocal ranks. Each completed task contributes one outcome per binding. A later failure suppresses older successes. Only visible read-only bindings can earn additional declarations.
 
-The selector checks claimed human input first. Only short continuations reuse the latest substantive task within the window. When every request in the window is a continuation, the project markers alone select the inspection tools. A new task replaces the earlier guidance.
+The selector checks claimed human input first. Only short continuations reuse the latest substantive task within the window. When every request in the window is a continuation, the project markers alone select the project tools.
 
-Project checks read entry metadata only. A single recognized lockfile identifies the package manager unless the user names one. Automatic reuses the selection across steps of one request while Chrome activity and the visible tool names stay the same. A new message refreshes the selection even when the user repeats the same words. Tool permissions and approvals remain unchanged.
+A request in a code project selects the inspection, editing and shell tools together, because most project chats need all of them. Writing, browser and online requests select their own tools.
+
+Tool guidance only accumulates within a chat. Thanks, short replies and unrelated questions keep it. A request that rules out tools hides it for that request only. Compaction, a memory reset and a request to ignore project memory rebuild the selection from the requests that remain visible, and so does a restart. The Chrome and Computer Use instructions are exceptions. Both can click, so the selector shows the one in use.
+
+Project checks read entry metadata only. A single recognized lockfile identifies the package manager unless the user names one. Automatic reuses the result across steps of one request while Chrome activity and the visible tool names stay the same. A new message repeats the project and history checks even when the user repeats the same words. Tool permissions and approvals remain unchanged.
 
 When Desktop connects to Chrome, the selector includes Chrome instructions for tab operations and requests to open or interact with a URL. A successful tab operation lets the same agent reuse those instructions for follow-ups such as “click Save” while the tool stays registered. A Chrome error, a release or a Computer Use call clears this hint. The selector stores no tab content. Requests for another browser or desktop actions such as hovering use Computer Use instructions when available. Public research selects web tools. Searching inside open tabs or scrolling to read earlier messages alone selects neither public search nor file inspection. The selector ignores text after the Chrome attachment marker.
 
@@ -196,11 +206,11 @@ The package-level contract is enough for most consumers; read these when you nee
 <a id="model-experience"></a>
 ## Model Experience
 
-Indirectly, through the logged system prompt, the model receives the selected SDK declarations, project hints, bounded excerpts of relevant project chats and, for Chrome or desktop tasks in TypeScript, an example `run_code` body that calls an available tool directly.
+Indirectly, through the logged system prompt and logged user-role messages, the model receives the selected SDK declarations, an example `run_code` body for Chrome or desktop tasks in TypeScript, project hints and bounded excerpts of relevant project chats.
 
 #### KV Cache effect
 
-The wire tool stays fixed. Ordinary adaptive turns omit `replaceSystemPrompt`, so capable routes append changed system prompt updates in history and preserve prefix reuse across the conversation; incapable routes, explicit memory resets and requests to ignore project memory consolidate at the head system node. During a reset or opt-out, `recall_memory` returns no matches even if the model supplies a different query. Earlier tool results remain in the chat. The same selection and schemas produce stable SDK text.
+The wire tool stays fixed. The system prompt changes when a request needs guidance that the chat has not shown, when a request rules out tools, and when the active interaction tool changes. Most routes rewrite the head system message on a change, so the provider processes the whole chat again. Routes with in-history updates append the new prompt instead. Project memory never changes the system prompt. Removing an excerpt invalidates the cache from that message, which normally belongs to the previous request. On routes with in-history updates, a removal also merges the appended prompt copies, so the first removal after a prompt change rewrites the head once. A memory reset or a request to ignore project memory sets `replaceSystemPrompt`. A reset also replaces the hint messages, which can sit early in the chat. During a reset or opt-out, `recall_memory` returns no matches even if the model supplies a different query. Earlier tool results remain in the chat. The same selection and schemas produce stable SDK text.
 
 ## Known Limitations and Deferred Work
 

@@ -9,41 +9,46 @@ import type { AssembleContext, AssembledSection } from '@deepseek-ai/dsh-system-
 import { reflect, workspaceHistory, type MemoryLimits } from './memory.ts'
 import { projectPreferences, reset } from './preferences.ts'
 import type { Relations } from './relations.ts'
-import { avoidsTools, discovery, question, recallMemoryTool, selectBindings } from './selection.ts'
+import { headingBytes, hintLine, memoryMessages, recallMessage, retireRecall } from './recall.ts'
+import { avoidsTools, discovery, question, recallMemoryTool, rulesOutTools, selectBindings } from './selection.ts'
 import { optOut } from './semantic.ts'
 import type { ProjectMemoryMode } from './index.ts'
 
 const resume = /^(?:please )?(?:continue|keep going|go on|go ahead|proceed|try again|retry|do that|yes|ok|okay)(?:,? please)?[.!?]*$/iu
 const resumeZh = /^(?:请)?(?:继续|接着来|再试一次|好的)[。！？，.!?]*$/u
 
-/** Only a continuation can inherit a prior task. Stop before reading committed history when the new input suffices. */
-function currentTask(ctx: Context, agent: Agent, limit: number) {
-  const session = agent.session
-  let remaining = limit
-  let messageId: MessageId | undefined
-  function scan(messages: Readonly<ReturnType<typeof session.deriveMessages>>): string | undefined {
-    for (let index = messages.length - 1; index >= 0; index--) {
-      const message = messages[index]
-      if (message?.role !== 'user' || message.source.kind !== 'user') continue
-      messageId ??= message.id
-      const text = question(message.content.map(block => block.type === 'text' ? block.text : '').join(' '))
-      if (!resume.test(text) && !resumeZh.test(text)) return text
-      if (--remaining === 0) return ''
-    }
-    return undefined
-  }
+/** Direct requests that the model still receives, oldest first, including input claimed for this step. */
+function requests(ctx: Context, agent: Agent) {
+  const { session } = agent
   const pending = ctx.sessionProjections.stateOf(session, 'inbox')?.claim.pending ?? []
-  const request = scan(pending) ?? scan(session.deriveMessages()) ?? ''
-  return { request, messageId }
+  return [...session.deriveMessages(), ...pending].filter(message => message.role === 'user' && message.source.kind === 'user')
+}
+
+function typed(message: ReturnType<typeof requests>[number]): string {
+  return question(message.content.map(block => block.type === 'text' ? block.text : '').join(' '))
+}
+
+/** Only a continuation can inherit a prior task. */
+function currentTask(messages: ReturnType<typeof requests>, limit: number): string {
+  for (const message of messages.slice(-limit).reverse()) {
+    const text = typed(message)
+    if (!resume.test(text) && !resumeZh.test(text)) return text
+  }
+  return ''
 }
 
 interface Task {
   chromeState: 'offline' | 'connected' | 'active'
+  /** Bindings and optional prompt sections shown for this request. */
   selected: Set<string>
-  hints: string[]
+  /** Guidance kept for the rest of the chat. Unknown until a request allows tools. */
+  documented: ReadonlySet<string> | undefined
+  hints: readonly string[] | undefined
   context: string | undefined
   request: string
   messageId: MessageId | undefined
+  /** Oldest visible request. Compaction changes it and rebuilds the prompt anyway, so unused guidance can go. */
+  oldest: MessageId | undefined
   names: readonly string[]
 }
 
@@ -78,10 +83,20 @@ const instructionTools = new Map([
   ['harness:source', ['cordis_inspect_query']],
 ])
 
-function relevant(section: AssembledSection, task: Task): boolean {
-  const { selected, request } = task
-  if (section.name === 'context:file-reference') return request.includes('@')
-  if (section.name === 'app:web-surface') return selected.has('cua') || selected.has('read') || /\b(?:fi|this (?:app|page|window|gui))\b/iu.test(request)
+const fileReference = 'context:file-reference'
+const webSurface = 'app:web-surface'
+
+/** Select bindings and the prompt sections that depend on wording. Section names contain a colon, so they cannot match a binding. */
+function guidance(request: string, project: boolean, names: readonly string[], chromeActive = false): Set<string> {
+  const selected = selectBindings(request, project, names, chromeActive)
+  if (request.includes('@')) selected.add(fileReference)
+  if (/\b(?:fi|this (?:app|page|window|gui))\b/iu.test(request)) selected.add(webSurface)
+  return selected
+}
+
+function relevant(section: AssembledSection, { selected }: Task): boolean {
+  if (section.name === fileReference) return selected.has(fileReference)
+  if (section.name === webSurface) return selected.has('cua') || selected.has('read') || selected.has(webSurface)
   const group = instructionTools.get(section.name)
   if (group) return group.some(name => selected.has(name))
   if (/^tool:(?:read|edit|write|apply_patch|glob|grep|bash|pwsh|workflow|subagent|subagent_fork|web_fetch|web_search)$/u
@@ -125,6 +140,7 @@ async function withRelations(
 export function installAdaptiveSdk(ctx: Context, config: AdaptiveConfig): void {
   if (config.workspacePreferences && config.sessions) ctx.sessionProjections.register(projectPreferences)
   if (config.semantic) ctx.sessionProjections.register(config.semantic.projection)
+  ctx.sessionProjections.register(memoryMessages)
   const tasks = new WeakMap<AssembleContext, Task>()
   const previous = new WeakMap<Agent, Task>()
   // A previous tab action informs documentation only. Never keep the connector or its captures alive.
@@ -169,7 +185,7 @@ export function installAdaptiveSdk(ctx: Context, config: AdaptiveConfig): void {
       async execute({ query, max_items }, { agent, signal }) {
         if (!agent) return 'No active session.'
         const topic = query.trim()
-        if (!topic || blocksRecall(topic) || blocksRecall(currentTask(ctx, agent, config.window).request)) {
+        if (!topic || blocksRecall(topic) || blocksRecall(currentTask(requests(ctx, agent), config.window))) {
           return 'No matching project memory found.'
         }
         const semantic = config.semantic && {
@@ -190,7 +206,7 @@ export function installAdaptiveSdk(ctx: Context, config: AdaptiveConfig): void {
         const hints = memory.hints.filter(hint => !manager || !hint.startsWith('package manager = '))
         const parts: string[] = []
         if (memory.context) parts.push(memory.context)
-        if (hints.length) parts.push('Project hints (current instructions take priority): ' + hints.join(', ') + '.')
+        if (hints.length) parts.push(hintLine(hints))
         return parts.length ? parts.join('\n\n') : 'No matching project memory found.'
       },
       presentCall: args => ({ card: 'generic', title: 'Recall project memory', kind: 'read', rawInput: args.query }),
@@ -199,7 +215,10 @@ export function installAdaptiveSdk(ctx: Context, config: AdaptiveConfig): void {
 
   ctx.tools.presentAs('ptc', async (agent, names, context) => {
     if (!agent || !names.includes(discovery)) return new Set(names)
-    const { request, messageId } = currentTask(ctx, agent, config.window)
+    const messages = requests(ctx, agent)
+    const request = currentTask(messages, config.window)
+    const messageId = messages.at(-1)?.id
+    const oldest = messages[0]?.id
     const last = previous.get(agent)
     const chrome = names.includes('chrome') ? ctx.tools.get('chrome', agent) : undefined
     const chromeState = !chrome ? 'offline' : chromeActivity.get(agent)?.deref() === chrome ? 'active' : 'connected'
@@ -208,37 +227,59 @@ export function installAdaptiveSdk(ctx: Context, config: AdaptiveConfig): void {
       tasks.set(context, last)
       return last.selected
     }
-    const recall = request && !reset.test(request)
-    // An exhausted continuation window leaves no request, so the project alone selects its inspection tools.
-    const skipTools = reset.test(request) || avoidsTools(request)
-    if (config.memoryMode === 'on-demand') {
-      const state = skipTools ? { found: false, manager: undefined } : await project(ctx, agent, config.markers, context.signal)
-      const selected = selectBindings(request, state.found, names, chromeState === 'active')
-      if (blocksRecall(request)) selected.delete(recallMemoryTool)
-      else if (!avoidsTools(request) && names.includes(recallMemoryTool)) selected.add(recallMemoryTool)
-      const task: Task = { selected, hints: [], context: undefined, request, messageId, chromeState, names }
-      tasks.set(context, task)
-      previous.set(agent, task)
-      return selected
-    }
-    const markers = skipTools ? Promise.resolve({ found: false, manager: undefined }) : project(ctx, agent, config.markers, context.signal)
+    const blocked = blocksRecall(request)
+    const minimal = rulesOutTools(request)
+    // An exhausted continuation window leaves no request, so the project alone selects its working tools.
+    const markers: ReturnType<typeof project> = minimal
+      ? Promise.resolve({ found: false }) : project(ctx, agent, config.markers, context.signal)
+    const recalls = config.memoryMode !== 'on-demand'
     const [state, shared] = await Promise.all([
       markers,
-      recall && config.workspacePreferences ? workspaceHistory(ctx, agent, config, context.signal, markers) : undefined,
+      recalls && request && !reset.test(request) && config.workspacePreferences
+        ? workspaceHistory(ctx, agent, config, context.signal, markers) : undefined,
     ])
-    const selected = selectBindings(request, state.found, names, chromeState === 'active')
-    if (blocksRecall(request)) selected.delete(recallMemoryTool)
+    const selected = guidance(request, state.found, names, chromeState === 'active')
+    let documented = last?.oldest === oldest && !blocked ? last?.documented : undefined
+    if (!minimal) {
+      // Most providers reprocess the chat when the system prompt changes, so guidance only accumulates.
+      documented ??= new Set(messages.flatMap(message => [...guidance(typed(message), state.found, names)])
+        .filter(name => name !== 'chrome' && name !== 'cua'))
+      for (const name of documented) {
+        if (!name.includes(':') && !names.includes(name)) continue
+        // Both tools can click. Keep the one in use, so "click Save" has one meaning.
+        if (name === 'chrome' ? chromeState === 'active' : name !== 'cua' || !selected.has('chrome')) selected.add(name)
+      }
+    }
+    if (!recalls && !minimal && names.includes(recallMemoryTool)) selected.add(recallMemoryTool)
+    if (blocked) selected.delete(recallMemoryTool)
     const baseLimits: MemoryLimits = state.found ? config : { ...config, tools: 0 }
-    const history = shared ?? (state.found && request ? await workspaceHistory(ctx, agent, baseLimits, context.signal) : [])
+    const history = shared ?? (recalls && state.found && request
+      ? await workspaceHistory(ctx, agent, baseLimits, context.signal) : [])
     context.signal?.throwIfAborted()
-    const limits = await withRelations(request, config.semantic, baseLimits, history, context.signal)
-    const memory = reflect(history, request, names, selected, limits, state.manager)
+    const semantic = config.semantic && { ...config.semantic, bytes: config.semantic.bytes - headingBytes }
+    const limits = await withRelations(request, semantic, baseLimits, history, context.signal)
+    const memory = recalls ? reflect(history, request, names, selected, limits, state.manager) : { hints: [], tools: [] }
     for (const tool of memory.tools) selected.add(tool)
-    const task: Task = { selected, hints: memory.hints, context: memory.context, request, messageId, chromeState, names }
+    const task: Task = {
+      selected, documented: minimal ? documented : selected, context: memory.context,
+      // Thanks, or a request without tools, says nothing about the project's current hints.
+      hints: request && !avoidsTools(request) ? memory.hints : undefined,
+      request, messageId, oldest, chromeState, names,
+    }
     tasks.set(context, task)
     previous.set(agent, task)
     return selected
   })
+
+  ctx.on('agent/pre-step', async ({ agent, signal }, next) => {
+    const decision = await next()
+    const task = previous.get(agent)
+    if (!task || decision.kind === 'reject' || signal.aborted) return decision
+    retireRecall(ctx, agent.session, task.context, !reset.test(task.request))
+    // The loop ends a turn on an empty step. A memory message alone must not extend it.
+    const message = decision.messages.length ? recallMessage(agent.session, task) : undefined
+    return message ? { ...decision, messages: [...decision.messages, message] } : decision
+  }, { prepend: true })
 
   ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
     const task = tasks.get(context)
@@ -257,11 +298,6 @@ export function installAdaptiveSdk(ctx: Context, config: AdaptiveConfig): void {
           + 'Substitute the requested name in this example. ' + example,
       })
     }
-    if (task.context) sections.push({ name: 'project:conversations', interpolate: false, text: task.context })
-    if (task.hints.length) sections.push({
-      name: 'project:observations', interpolate: false,
-      text: 'Project hints (current instructions take priority): ' + task.hints.join(', ') + '.',
-    })
     return blocksRecall(task.request) ? { ...assembly, sections, replaceSystemPrompt: true } : { ...assembly, sections }
   })
 }
