@@ -1660,9 +1660,15 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-llm`
 
-- `source`: [`packages/llm/llm/src/index.ts:172`](../packages/llm/llm/src/index.ts)
+- `source`: [`packages/llm/llm/src/index.ts:187`](../packages/llm/llm/src/index.ts)
 
 ```ts config-catalog
+/** Plugin configuration of the LLM service. */
+export interface LlmRuntimeConfig extends ImageProbeConfig {
+  /** How long in milliseconds model lists omit a model its provider rejected as unknown. */
+  modelRejectionTtlMs: number
+}
+
 /** Bounds for isolated image checks and their cache. */
 export interface ImageProbeConfig {
   /** Directory for account-scoped results. Omission keeps results in memory. */

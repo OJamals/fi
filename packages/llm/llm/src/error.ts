@@ -27,6 +27,13 @@ export const CONTEXT_WINDOW_EXCEEDED_CODE = 'CONTEXT_WINDOW_EXCEEDED'
 /** Canonical provider-neutral code for an exhausted account quota or balance. */
 export const QUOTA_EXCEEDED_CODE = 'QUOTA'
 
+/**
+ * Canonical provider-neutral code for a model id the selected provider does not
+ * serve to this account. Adapters throw it for an id absent from an
+ * authenticated catalog; `LlmRuntime` assigns it when a provider rejects the id.
+ */
+export const MODEL_NOT_FOUND_CODE = 'MODEL_NOT_FOUND'
+
 /** Account-token quota that can be replenished through the first-party billing page. */
 export const ACCOUNT_QUOTA_EXCEEDED_CODE = 'ACCOUNT_QUOTA'
 

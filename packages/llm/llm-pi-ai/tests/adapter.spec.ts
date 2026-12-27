@@ -9,7 +9,7 @@ import type {
   SaveImageAttachment,
   StoredImageAttachment,
 } from '@deepseek-ai/dsh-attachment'
-import LlmRuntime, { createToolResultMessage, createUserMessage, offloadedImageText, requestImageHandleText, textOnlyImageText, CONTEXT_WINDOW_EXCEEDED_CODE, LlmError, ReasoningEffortId, userAgent } from '@deepseek-ai/dsh-llm'
+import LlmRuntime, { createToolResultMessage, createUserMessage, offloadedImageText, requestImageHandleText, textOnlyImageText, CONTEXT_WINDOW_EXCEEDED_CODE, LlmError, MODEL_NOT_FOUND_CODE, ReasoningEffortId, userAgent } from '@deepseek-ai/dsh-llm'
 import * as LlmPiAi from '@deepseek-ai/dsh-llm-pi-ai'
 import { PiAiAdapter } from '@deepseek-ai/dsh-llm-pi-ai'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
@@ -442,6 +442,41 @@ describe('PiAiAdapter provider routing', () => {
     const result = await assemble(ctx, { model: 'deepseek-flash', messages: [] })
     expect(result.finish).toMatchObject({ kind: 'error', failure: { code } })
     expect(server.paths).toEqual(['/chat/completions'])
+  })
+
+  // Bodies recorded from the OpenCode proxy, Kilo, Flux, and OpenRouter, plus Anthropic's documented one.
+  it.each([
+    ['openai-completions', 400, { error: { message: 'The model opencode/gone is not supported by this server', type: 'invalid_request_error', code: 'model_not_found' } }],
+    ['openai-completions', 404, { error: 'The requested model \'gone\' does not exist. Please use an exact model id.', error_type: 'model_not_found' }],
+    ['openai-completions', 400, { type: 'error', error: { type: 'invalid_request_error', message: 'Unknown model: gone' } }],
+    ['openai-completions', 400, { error: { message: 'gone is not a valid model ID', code: 400 }, user_id: 'u' }],
+    ['openai-responses', 400, { error: { message: 'gone is not a valid model ID', code: 400 } }],
+    ['anthropic-messages', 404, { type: 'error', error: { type: 'not_found_error', message: 'model: gone' } }],
+  ] as const)('stops listing a saved model that a %s endpoint rejects (%s %j)', async (api, status, body) => {
+    vi.stubEnv('PI_TEST_KEY', 'test-key')
+    const server = await mockServer([{ status, body: JSON.stringify(body) }])
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(LlmPiAi, { providers: {
+      gateway: { apiKeyEnv: 'PI_TEST_KEY', api, baseURL: server.url, models: [{ id: 'gone' }, { id: 'kept' }] },
+    } })
+    const result = await assemble(ctx, { provider: 'gateway', model: 'gone', messages: [] })
+    expect(result.finish).toMatchObject({ kind: 'error', failure: { code: MODEL_NOT_FOUND_CODE, status } })
+    expect((await ctx.llm.listModels('gateway')).map(model => model.id)).toEqual(['kept'])
+  })
+
+  it('keeps listing a saved model when the endpoint refuses the request without naming it', async () => {
+    vi.stubEnv('PI_TEST_KEY', 'test-key')
+    const body = { error: { type: 'invalid_request_error', message: 'Invalid OpenCode provider scope or model' } }
+    const server = await mockServer([{ status: 400, body: JSON.stringify(body) }])
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(LlmPiAi, { providers: {
+      gateway: { apiKeyEnv: 'PI_TEST_KEY', api: 'openai-completions', baseURL: server.url, models: [{ id: 'opencode-go/step-5' }] },
+    } })
+    const result = await assemble(ctx, { provider: 'gateway', model: 'opencode-go/step-5', messages: [] })
+    expect(result.finish).toMatchObject({ kind: 'error', failure: { code: 'INVALID_REQUEST', status: 400 } })
+    await expect(ctx.llm.listModels('gateway')).resolves.toHaveLength(1)
   })
 
   it('classifies a gateway 500 that relays an upstream 401 as SERVER with the rendered message', async () => {

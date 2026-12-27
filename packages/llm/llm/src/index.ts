@@ -35,8 +35,9 @@ import type { ResolvedRetryPolicy } from './retry-policy.ts'
 import type { ProviderRequestId } from './brand.ts'
 import { callConfigEquals } from './call-config.ts'
 import type { ConfigureCall, LlmCallConfig, LlmCallConfigAdapterDefaults } from './call-config.ts'
-import { HarnessError, INVALID_CREDENTIAL_CODE } from './error.ts'
+import { HarnessError, INVALID_CREDENTIAL_CODE, MODEL_NOT_FOUND_CODE } from './error.ts'
 import { normalizeLlmFailure } from './adapter-failure.ts'
+import { rejectsModel } from './model-rejection.ts'
 import { normalizeApiKey } from './api-key.ts'
 import {
   contentHasFile, contentHasImage, fileHandleText, projectFilesToText, projectImagesForTextModel, projectToolUpdates,
@@ -180,6 +181,12 @@ export interface ImageProbeConfig {
   imageProbeTtlMs: number
   /** Minimum delay in milliseconds before retrying an inconclusive check. */
   imageProbeRetryMs: number
+}
+
+/** Plugin configuration of the LLM service. */
+export interface LlmRuntimeConfig extends ImageProbeConfig {
+  /** How long in milliseconds model lists omit a model its provider rejected as unknown. */
+  modelRejectionTtlMs: number
 }
 
 const positiveLimit = () => Schema.number().min(1).max(2_147_483_647).step(1)
@@ -374,15 +381,16 @@ export class LlmRuntime extends TypertRemoteService {
     (request: LlmModelDiscoveryRequest, signal?: AbortSignal) => Promise<readonly LlmDiscoveredModel[]>
   >()
 
-  static Config: Schema<ImageProbeConfig> = Schema.object({
+  static Config: Schema<LlmRuntimeConfig> = Schema.object({
     imageProbeCacheDirectory: Schema.string().min(1),
     imageProbeTimeoutMs: positiveLimit().default(30_000),
     imageProbeMaxTokens: positiveLimit().default(512),
     imageProbeTtlMs: positiveLimit().default(86_400_000),
     imageProbeRetryMs: positiveLimit().default(60_000),
+    modelRejectionTtlMs: positiveLimit().default(86_400_000),
   })
 
-  constructor(ctx: Context, private readonly probeConfig: ImageProbeConfig = LlmRuntime.Config()) {
+  constructor(ctx: Context, private readonly config: LlmRuntimeConfig = LlmRuntime.Config()) {
     super(ctx, 'llm')
   }
 
@@ -502,7 +510,8 @@ export class LlmRuntime extends TypertRemoteService {
       const retryPolicy = adapter.providerRetryPolicy(provider)
         ?? resolveRetryPolicy(undefined, `llm: provider "${provider}" retryPolicy`)
       registrations.push({
-        probes: new ImageProbes(this.probeConfig),
+        probes: new ImageProbes(this.config),
+        rejectedModels: new Map(),
         adapter,
         provider: { id: info.id, name: info.name },
         retryPolicy,
@@ -752,13 +761,16 @@ export class LlmRuntime extends TypertRemoteService {
   /**
    * Discover models advertised by one registered provider. Catalog membership
    * does not constrain core routing. Catalog-driven entry points may restrict
-   * selection and submission to the advertised models.
+   * selection and submission to the advertised models. A model the provider
+   * rejected as unknown is omitted for `modelRejectionTtlMs`, or until a call
+   * to it succeeds or its route is registered again. Exact resolution and
+   * dispatch of an omitted model remain available.
    * @param provider - registered provider route to inspect.
    * @returns detached model metadata in adapter-preferred order.
    */
   async listModels(provider: string): Promise<LlmModelInfo[]> {
-    const adapter = this.registration(provider).adapter
-    const models = await adapter.listModels(provider)
+    const registration = this.registration(provider)
+    const models = await registration.adapter.listModels(provider)
     const seen = new Set<string>()
     return models.map((model) => {
       if (
@@ -782,7 +794,38 @@ export class LlmRuntime extends TypertRemoteService {
         ...model.description === undefined ? {} : { description: model.description },
         ...inputModalities === undefined ? {} : { inputModalities },
       }
-    })
+    }).filter(model => !this.omitsModel(registration, model.id))
+  }
+
+  /** Whether a provider's rejection of this model is recent enough to keep it out of model lists. */
+  private omitsModel(registration: AdapterRegistration, model: string): boolean {
+    const rejectedAt = registration.rejectedModels.get(model)
+    return rejectedAt !== undefined && Date.now() - rejectedAt < this.config.modelRejectionTtlMs
+  }
+
+  /**
+   * Record what one terminal chunk says about its model, and give a rejection
+   * its provider-neutral code. Model lists change only for the registration
+   * that dispatched the call; a replaced route starts without rejections.
+   */
+  private settleModel(registration: AdapterRegistration, model: string, chunk: StreamChunk): StreamChunk {
+    if (chunk.type !== 'finish' || chunk.reason.kind === 'aborted') return chunk
+    const provider = registration.provider.id
+    const { rejectedModels } = registration
+    const current = this.adapters.get(provider) === registration
+    if (chunk.reason.kind !== 'error') {
+      if (rejectedModels.delete(model) && current) this.emitAdaptersUpdated()
+      return chunk
+    }
+    const { failure } = chunk.reason
+    if (!rejectsModel(failure, model)) return chunk
+    const omitted = this.omitsModel(registration, model)
+    rejectedModels.set(model, Date.now())
+    if (!omitted && current) {
+      this.ctx.logger.warn(`llm: provider "${provider}" does not serve model "${model}"; model lists omit it`)
+      this.emitAdaptersUpdated()
+    }
+    return { ...chunk, reason: { kind: 'error', failure: Object.freeze({ ...failure, code: MODEL_NOT_FOUND_CODE }) } }
   }
 
   /**
@@ -1107,8 +1150,9 @@ export class LlmRuntime extends TypertRemoteService {
     prepared?: PreparedDispatch,
   ): AsyncGenerator<StreamChunk> {
     let iterator: AsyncIterator<StreamChunk>
+    let registration: AdapterRegistration
     try {
-      const registration = prepared?.registration ?? this.registration(options.provider)
+      registration = prepared?.registration ?? this.registration(options.provider)
       const adapter = registration.adapter
       let modelInfo: LlmResolvedModelInfo
       let resolvedConfig: LlmCallConfig
@@ -1183,7 +1227,7 @@ export class LlmRuntime extends TypertRemoteService {
             : { done: false, value: next.value }
         } catch (error: unknown) {
           completed = true
-          yield adapterFailureChunk(error, options.signal)
+          yield this.settleModel(registration, options.model, adapterFailureChunk(error, options.signal))
           return
         }
         if (item.done) {
@@ -1192,7 +1236,7 @@ export class LlmRuntime extends TypertRemoteService {
         }
         // End the adapter-owned try before yielding: consumer/middleware
         // failures resumed into this generator must remain thrown.
-        yield withoutHtmlErrorPage(item.value)
+        yield this.settleModel(registration, options.model, withoutHtmlErrorPage(item.value))
       }
     } finally {
       if (!completed) {
@@ -1255,6 +1299,8 @@ function adapterFailureChunk(error: unknown, signal?: AbortSignal): StreamChunk 
 
 interface AdapterRegistration {
   readonly probes: ImageProbes
+  /** Models this route's provider rejected as unknown, with the time of the latest rejection. */
+  readonly rejectedModels: Map<string, number>
   readonly adapter: LlmAdapter
   readonly provider: LlmProviderInfo
   readonly retryPolicy: ResolvedRetryPolicy

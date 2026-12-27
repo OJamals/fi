@@ -58,6 +58,7 @@ function failureMessage(
   if (code === 'ACCOUNT_SIGNED_OUT') return t('message.failure.accountSignedOut')
   if (code === 'ACCOUNT_SIGN_IN_REQUIRED') return t('message.failure.accountSignInRequired')
   if (code === 'QUOTA' || code === 'ACCOUNT_QUOTA') return quotaMessage(quota, t)
+  if (code === 'MODEL_NOT_FOUND') return t('message.failure.modelNotFound')
   return code === 'AUTH' ? t('message.failure.auth') : message
 }
 

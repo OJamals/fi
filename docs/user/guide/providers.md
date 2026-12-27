@@ -207,7 +207,7 @@ A provider works in three stages: sign-in, model discovery, and generation. A la
 | `CREDENTIAL_REVOKED`, `MISSING_CREDENTIAL` | The sign-in expired or was revoked, or no credential is stored | Select **Sign in again**, or add the key in **Settings → Models**. |
 | `QUOTA` | The plan's allowance or balance is used up | Wait for the reset, add credit with the provider, or choose another model. |
 | `RATE_LIMIT` | The provider is refusing requests for now | Wait, then select **Continue generating**. |
-| `MODEL_NOT_FOUND`, `UNKNOWN_MODEL`, or a message that starts with `404` | The account, configuration, or endpoint does not offer the model | Fetch the models again and select one from the list. |
+| `MODEL_NOT_FOUND`, `UNKNOWN_MODEL`, or a message that starts with `404` | The account, configuration, or endpoint does not offer the model. After a provider rejects a model this way, fi leaves it out of the model picker for 24 hours or until you restart fi | Select another model. If the provider has a saved list, delete the old model from it in **Settings → Models**; fetching models adds new entries but keeps old ones. |
 
 Providers add their own codes and limits. See [GitHub Copilot, Cursor, Kiro, and Cline](../../../packages/fi/llm-subscriptions/README.md#known-limitations-and-deferred-work), [OpenCode Console](../../../packages/fi/llm-opencode/README.md#known-limitations-and-deferred-work), [Antigravity](../../../packages/fi/llm-antigravity/README.md#known-limitations-and-deferred-work), [Ollama Cloud](../../../packages/fi/llm-ollama/README.md#known-limitations-and-deferred-work), and [API-key and custom providers](../../../packages/llm/llm-pi-ai/README.md#failures-and-recovery).
 

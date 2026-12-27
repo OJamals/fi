@@ -1058,7 +1058,10 @@ fileRequestText(ref: FileAttachmentRef): string
 /**
  * Discover models advertised by one registered provider. Catalog membership
  * does not constrain core routing. Catalog-driven entry points may restrict
- * selection and submission to the advertised models.
+ * selection and submission to the advertised models. A model the provider
+ * rejected as unknown is omitted for `modelRejectionTtlMs`, or until a call
+ * to it succeeds or its route is registered again. Exact resolution and
+ * dispatch of an omitted model remain available.
  * @param provider - registered provider route to inspect.
  * @returns detached model metadata in adapter-preferred order.
  */
