@@ -513,26 +513,23 @@ describe('dsh web keyless CLI smoke', () => {
       // The adapter appends each changed prompt as a system message; the latest one applies.
       const prompts = requests.map(request => request.messages?.findLast(message => message.role === 'system')
         ?.content?.map(block => block.text ?? '').join('') ?? request.system)
-      expect(prompts[6]).not.toMatch(/Track every background job|Use the glob tool|Start independent subagent|web_search results/u)
-      expect(prompts[15]).not.toContain('  read: {')
-      expect(prompts[16]).toContain('  read: {')
       expect(prompts[1]).toContain('  web_fetch: {')
       expect(prompts[2]).toContain('  web_search: {')
       expect(prompts[3]).toContain('  web_search: {')
-      expect(prompts[4]).not.toContain('  web_search: {')
+      // Guidance accumulates within a chat, so later requests keep what earlier ones documented.
+      expect(prompts[4]).toContain('  web_search: {')
       expect(prompts[4]).toContain('  cordis_inspect_query: {')
       expect(prompts[5]).toContain('  grep: {')
-      expect(prompts[5]).not.toContain('  web_search: {')
-      expect(prompts[5]).not.toContain('  cordis_inspect_query: {')
-      for (const prompt of prompts.slice(6, 8)) {
-        expect(prompt).not.toContain('  read: {')
-        expect(prompt).not.toContain('  write: {')
-        expect(prompt).not.toContain('  apply_patch: {')
-      }
-      // Six human messages include the task and five continuations. The next one falls back to the project.
-      for (const prompt of prompts.slice(8, 14)) expect(prompt).toContain('  apply_patch: {')
-      expect(prompts[14]).toContain('  read: {')
-      expect(prompts[14]).not.toContain('  apply_patch: {')
+      expect(prompts[5]).toContain('  web_search: {')
+      expect(prompts[5]).toContain('  cordis_inspect_query: {')
+      // A request without a tool task leaves the prompt, and with it the provider's cached prefix, unchanged.
+      expect(prompts[6]).toBe(prompts[5])
+      // Only a request that rules out tools omits the guidance, and only for itself.
+      expect(prompts[7]).not.toMatch(/Track every background job|Use the glob tool|Start independent subagent|web_search results/u)
+      for (const tool of ['read', 'write', 'apply_patch']) expect(prompts[7]).not.toContain(`  ${tool}: {`)
+      for (const tool of ['read', 'apply_patch', 'web_search']) expect(prompts[8]).toContain(`  ${tool}: {`)
+      // Continuations keep the prompt, also past the request window and when the project markers change.
+      for (const prompt of prompts.slice(9)) expect(prompt).toBe(prompts[8])
     } finally {
       const closed = child.exitCode === null
         ? new Promise<void>((resolveClose) => { child.once('close', () => { resolveClose() }) })
