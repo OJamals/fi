@@ -1,6 +1,7 @@
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import Loader from '@deepseek-ai/cordis-plugin-loader'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -536,6 +537,97 @@ describe('startup reporting after factory teardown', () => {
     expect(failures).toEqual([])
     expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('config-driven restore'))
     warn.mockRestore()
+    await ctx.fiber.dispose()
+  })
+})
+
+describe('configured startup beside Loader siblings', () => {
+  const rootIds = (ctx: Context): SessionId[] => ctx.agents.roots().map(agent => agent.session.id)
+
+  /** Mount AgentLoop as a Loader entry while the persistence entry's import stays pending until `releaseBackend`. */
+  async function mountBesidePendingBackend(root: string, agent: { id: string; sessionId?: SessionId }) {
+    const ctx = await makeCoreContext()
+    ctx.llm.registerAdapter(['mock'], new MockAdapter([textResponse('done')]))
+    await ctx.plugin(Loader)
+    const backendImport = Promise.withResolvers<typeof JsonlSessionPersistence>()
+    ctx.loader.builtins['pending-persistence'] = backendImport.promise
+    ctx.loader.builtins['agent-loop'] = AgentLoop
+    const backend = ctx.loader.create({ name: 'cordis:pending-persistence', config: { root } })
+    const loopId = await ctx.loader.create({
+      name: 'cordis:agent-loop',
+      config: { agents: [{ ...agent, provider: 'mock', model: 'mock' }] },
+    })
+    const loop = ctx.loader.resolve(loopId).fiber!
+    await loop.await()
+    // Let an ungated startup reach publication before a negative assertion.
+    await new Promise(resolve => setTimeout(resolve, 20))
+    return {
+      ctx,
+      loop,
+      releaseBackend: async () => {
+        backendImport.resolve(JsonlSessionPersistence)
+        await backend
+      },
+    }
+  }
+
+  it('stores a fresh session when the backend mounts after AgentLoop', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-cfg-late-fresh-'))
+    dirs.push(root)
+    const { ctx, releaseBackend } = await mountBesidePendingBackend(root, { id: 'main' })
+    expect(rootIds(ctx)).toEqual([])
+
+    await releaseBackend()
+    await expect.poll(() => ctx.agents.roots()).toHaveLength(1)
+    const agent = ctx.agents.roots()[0]!
+    const idle = waitForIdle(ctx, agent)
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'store me' }], source: { kind: 'user' } }))
+    await idle
+    await ctx.sessions.flush(agent.session)
+    expect(JSON.stringify(await readStoredEvents(ctx, agent.session.id))).toContain('store me')
+    await ctx.fiber.dispose()
+  })
+
+  it('resumes an exact id when the backend mounts after AgentLoop', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-cfg-late-exact-'))
+    dirs.push(root)
+    const sessionId = SessionId('config-late-exact')
+    const seeded = await makeCoreContext()
+    await seeded.plugin(JsonlSessionPersistence, { root })
+    seeded.llm.registerAdapter(['mock'], new MockAdapter([textResponse('saved')]))
+    await seeded.plugin(AgentLoop, { agents: [{ id: 'main', sessionId, provider: 'mock', model: 'mock' }] })
+    await expect.poll(() => seeded.agents.get(sessionId)).toBeDefined()
+    const first = seeded.agents.get(sessionId) as Agent
+    const idle = waitForIdle(seeded, first)
+    first.followup(createUserMessage({ content: [{ type: 'text', text: 'earlier turn' }], source: { kind: 'user' } }))
+    await idle
+    await seeded.fiber.dispose()
+
+    const { ctx, releaseBackend } = await mountBesidePendingBackend(root, { id: 'main', sessionId })
+    expect(ctx.agents.get(sessionId)).toBeUndefined()
+
+    await releaseBackend()
+    await expect.poll(() => ctx.agents.get(sessionId)).toBeDefined()
+    expect(JSON.stringify(ctx.agents.get(sessionId)?.session.deriveMessages())).toContain('earlier turn')
+    await ctx.fiber.dispose()
+  })
+
+  it('disposes without starting the agent while a Loader sibling is still importing', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-cfg-late-dispose-'))
+    dirs.push(root)
+    const { ctx, loop, releaseBackend } = await mountBesidePendingBackend(root, { id: 'main' })
+    expect(rootIds(ctx)).toEqual([])
+    const created = vi.fn()
+    const failed = vi.fn()
+    ctx.on('agent/created', created)
+    ctx.on('agent-loop/config-start-failed', failed)
+
+    await loop.dispose()
+    await releaseBackend()
+    await ctx.loader.await()
+    expect(rootIds(ctx)).toEqual([])
+    expect(created).not.toHaveBeenCalled()
+    expect(failed).not.toHaveBeenCalled()
     await ctx.fiber.dispose()
   })
 })

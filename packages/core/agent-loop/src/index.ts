@@ -295,7 +295,7 @@ export interface Config {
    * omission defaults to {@link DEFAULT_MAX_PARALLEL_TOOL_CALLS}.
    */
   maxParallelToolCalls: Volatile<number>
-  /** Agents created or resumed at plugin startup. */
+  /** Agents created after the Loader settles, or resumed once persistence mounts. */
   agents: (AgentOptions & {
     /** Stable config label used in logs and as the fresh combined-id prefix. */
     id: string
@@ -306,6 +306,12 @@ export interface Config {
     /** Persisted session to resume instead of creating a fresh session. */
     resumeSessionId?: SessionId
   })[]
+}
+
+/** The optional Loader's settlement wait; a context without a Loader provides no `loader` service. */
+interface LoaderReadiness {
+  /** Resolve once no Loader entry has a pending import or lifecycle task. */
+  await(): Promise<void>
 }
 
 /** Reject self-contained identity conflicts before any configured agent starts. */
@@ -375,18 +381,10 @@ export class AgentLoop extends Service implements AgentFactory {
       const meta = cwd === undefined ? {} : { cwd }
       if (resumeSessionId === undefined || resumeSessionId === '') {
         const configuredId = sessionId ?? brandString<SessionId>(`${id}-session-${randomUUID()}`)
-        const persistence = sessionId === undefined ? undefined : ctx.get('sessionPersistence')
-        if (persistence === undefined) {
-          const startup = this.create(configuredId, options, meta).then(() => undefined, (error: unknown) => {
-            this.reportConfiguredStartupFailure(id, 'restore', configuredId, error)
-          })
-          this.ownership.trackStartup(startup)
-        } else {
-          const startup = this.restoreOrCreateConfigured(ctx, persistence, configuredId, options, meta).catch((error: unknown) => {
-            this.reportConfiguredStartupFailure(id, 'restore', configuredId, error)
-          })
-          this.ownership.trackStartup(startup)
-        }
+        const startup = this.startConfigured(ctx, configuredId, sessionId !== undefined, options, meta).catch((error: unknown) => {
+          this.reportConfiguredStartupFailure(id, 'restore', configuredId, error)
+        })
+        this.ownership.trackStartup(startup)
         continue
       }
       ctx.effect(() => {
@@ -423,6 +421,30 @@ export class AgentLoop extends Service implements AgentFactory {
         this.ctx.logger.warn(`agent "${configId}": config-start-failed listener threw: ${errorChain(listenerError)}`)
       }
     }
+  }
+
+  /**
+   * Start one configured agent that has no `resumeSessionId`. Loader siblings
+   * mount in import-completion order, so the optional persistence backend is
+   * read only after the Loader settles; an earlier read would leave the session
+   * without a write handle for its whole lifetime. A context without a Loader
+   * starts immediately.
+   */
+  private async startConfigured(
+    ownerCtx: Context,
+    sessionId: SessionId,
+    exactIdentity: boolean,
+    agentOptions: AgentOptions,
+    meta: Pick<SessionHeader, 'cwd'>,
+  ): Promise<void> {
+    const loader = ownerCtx.get('loader') as LoaderReadiness | undefined
+    if (loader !== undefined) {
+      await this.ownership.waitWhileActive(loader.await())
+      if (!this.ownership.isActive()) return
+    }
+    const persistence = exactIdentity ? ownerCtx.get('sessionPersistence') : undefined
+    if (persistence === undefined) await this.create(sessionId, agentOptions, meta)
+    else await this.restoreOrCreateConfigured(ownerCtx, persistence, sessionId, agentOptions, meta)
   }
 
   /** Restore a materialized exact config identity on remount, or create it on first use. */

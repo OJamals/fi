@@ -27,7 +27,7 @@ Mount `dsh-agent-loop` in any composition that should run agents. It supplies th
 
 ### Configure declarative agents
 
-Agents declared in the config start automatically when the plugin loads. Each entry needs an `id` label; a model call additionally requires both `provider` and `model` (`agent/request` may supply a missing pair before dispatch).
+Agents declared in the config start automatically after the Loader settles, so a persistence backend mounted beside `dsh-agent-loop` stores their sessions regardless of row or import order. An entry with `resumeSessionId` starts when persistence mounts, and a context without a Loader starts its agents immediately. Each entry needs an `id` label; a model call additionally requires both `provider` and `model` (`agent/request` may supply a missing pair before dispatch).
 
 ```yaml
 - name: '@deepseek-ai/dsh-agent-loop'
