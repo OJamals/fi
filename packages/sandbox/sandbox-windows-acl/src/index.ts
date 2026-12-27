@@ -28,7 +28,9 @@
  *    (WRITE_RESTRICTED intersects only write accesses);
  *  - console isolation is unavailable — children share the host console
  *    (CREATE_NO_WINDOW / CREATE_NEW_CONSOLE children die with
- *    STATUS_DLL_INIT_FAILED under the restriction);
+ *    STATUS_DLL_INIT_FAILED under the restriction). A workspace-write child
+ *    of a process without a console dies the same way, so the runner attaches
+ *    a hidden console first; direct {@link AclSandbox} callers need their own;
  *  - the private temp directory and every writable directory must be owned by the
  *    caller (owner-implicit WRITE_DAC);
  *  - grants are standing ACE mutations on real directories. WORKSPACE grants

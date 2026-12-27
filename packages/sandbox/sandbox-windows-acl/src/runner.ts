@@ -37,6 +37,9 @@
  * CreateProcessAsUserW, verified empirically). Read-only leaves the ambient
  * temp entries untouched (writes there are denied anyway).
  *
+ * A runner that starts without a console attaches a hidden one for the child to
+ * inherit; the restricted token cannot create one.
+ *
  * Failure contract: every runner-side failure (bad args, missing
  * directories, token/grant/spawn errors) prints `windows-acl-run: <detail>`
  * to stderr and exits 127 — the seam's RUNNER_FAILURE_RULES matches that
@@ -48,6 +51,7 @@ import { SUBPROCESS_CONTROL_ENV, SUBPROCESS_CONTROL_FD } from '@deepseek-ai/dsh-
 import { closeSync, existsSync, mkdtempSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { ensureConsole } from './console.ts'
 import { win32 } from './ffi.ts'
 import { AclSandbox, assertTempRootOutsideWorkspace } from './index.ts'
 import { tempWriteSid, workspaceWriteSid } from './workspace-sid.ts'
@@ -132,6 +136,7 @@ async function main(): Promise<number> {
   }
 
   const api = await win32()
+  ensureConsole(api)
   // Ignore this process's own CTRL+C: the confined child (same console) keeps
   // handling its own; the runner must survive to revoke grants and mirror the
   // child's exit code.

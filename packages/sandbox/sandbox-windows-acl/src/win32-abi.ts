@@ -91,6 +91,14 @@ export const CONTAINER_INHERIT_ACE = 0x2
 export const MAX_PATH = 260
 /** Successful Win32 status code. */
 export const ERROR_SUCCESS = 0
+/** Win32 error reported when a process already has a console. */
+export const ERROR_ACCESS_DENIED = 5
+/** GetStdHandle and SetStdHandle selector for standard input. */
+export const STD_INPUT_HANDLE = -10
+/** GetStdHandle and SetStdHandle selector for standard output. */
+export const STD_OUTPUT_HANDLE = -11
+/** GetStdHandle and SetStdHandle selector for standard error. */
+export const STD_ERROR_HANDLE = -12
 /** Win32 error reported when an immediate byte-range lock cannot be obtained. */
 export const ERROR_LOCK_VIOLATION = 33
 /** Generic read access bit. */

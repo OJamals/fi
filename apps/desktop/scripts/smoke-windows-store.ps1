@@ -106,14 +106,14 @@ try {
   if ($crashes.Count -gt 0) { Add-Failure "fi wrote $($crashes[0].Name)" }
 
   $probe = Join-Path $scratch 'probe.mjs'
-  Copy-Item -LiteralPath (Join-Path (Split-Path $PSScriptRoot -Parent) 'tests\fixtures\windows-store-command.mjs') -Destination $probe
+  Copy-Item -LiteralPath (Join-Path (Split-Path $PSScriptRoot -Parent) 'tests\fixtures\windows-confined-commands.mjs') -Destination $probe
   $result = Join-Path $ReportDirectory 'commands.json'
   $launcher = Join-Path $scratch 'probe.cmd'
   $executable = Join-Path $installed.InstallLocation 'app\fi.exe'
   Set-Content -LiteralPath $launcher -Encoding ASCII -Value @(
-    '@echo off', 'set ELECTRON_RUN_AS_NODE=1', "`"$executable`" `"$probe`" `"$resources`" `"$result`" > `"$scratch\probe.log`" 2>&1")
+    '@echo off', 'set ELECTRON_RUN_AS_NODE=1', "`"$executable`" `"$probe`" `"$resources`" `"$result`" --store > `"$scratch\probe.log`" 2>&1")
   Invoke-CommandInDesktopPackage -PackageFamilyName $family -AppId 'fi' -Command $env:ComSpec -Args "/d /c `"$launcher`"" -PreventBreakaway
-  $deadline = (Get-Date).AddSeconds(120)
+  $deadline = (Get-Date).AddSeconds(300)
   while (-not (Test-Path -LiteralPath $result) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 }
   if (Test-Path -LiteralPath "$scratch\probe.log") { Get-Content -LiteralPath "$scratch\probe.log" | Out-Host }
   if (-not (Test-Path -LiteralPath $result)) { throw 'Store check: the command check returned no report' }
@@ -126,12 +126,7 @@ try {
   Assert-Equal (Test-Path -LiteralPath (Join-Path $env:APPDATA 'fi-store-check')) $false 'AppData write visible outside the package'
   Assert-Equal (Test-Path -LiteralPath $redirected) $true 'AppData write redirected to the package'
   Assert-Equal (Test-Path -LiteralPath 'HKCU:\Software\fi-store-check') $false 'registry write visible outside the package'
-  if ($report.PSObject.Properties['error']) { throw "Store check: $($report.error)" }
-  Assert-Equal $report.shell.exitCode 0 'confined shell exit code'
-  Assert-Equal (($report.shell.stdout -split "`r?`n") -join ',') 'inside=written,outside=denied,data=readable' 'confined shell access'
-  Assert-Equal $report.escaped $false 'write outside the workspace'
-  Assert-Equal $report.bundledNode.exitCode 0 'confined bundled Node exit code'
-  Assert-Equal $report.bundledNode.stdout $report.node 'confined bundled Node version'
+  foreach ($failure in $report.failures) { Add-Failure $failure }
   if ($failures.Count -gt 0) { throw "Store check: $($failures.Count) failure(s): $($failures -join '; ')" }
   Write-Host "Store check: fi Desktop $Version installed, started and ran confined commands"
 } finally {
