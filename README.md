@@ -8,7 +8,7 @@
 
 fi is an open-source coding app for macOS, Windows, and Linux.<br>Switch models in the same chat and let agents work across your code, desktop, and browser.
 
-**[Download fi 1.0.7 for macOS][mac]** · [Windows 1.0.6][win] · [Linux 1.0.6][linux] · [Project memory](#project-memory) · [Chrome connector](#fi-for-chrome) · [Get started](#get-started)
+**[Download fi 1.0.7][stable]** · [macOS][mac] · [Windows][win] · [Linux][linux] · [Project memory](#project-memory) · [Chrome connector](#fi-for-chrome) · [Get started](#get-started)
 
 [![Latest stable release](https://img.shields.io/github/v/release/OJamals/fi?label=stable)](https://github.com/OJamals/fi/releases/latest) [![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
@@ -26,12 +26,12 @@ Build a drum machine with Codex, then ask Claude to add a bass line in the same 
 
 ## What’s new in 1.0.7
 
-[fi Desktop 1.0.7][stable] is available for [macOS on Apple silicon][mac]. [Windows x64][win] and [Linux x64][linux] stay on 1.0.6 for now.
+[fi Desktop 1.0.7][stable] is available for [macOS on Apple silicon][mac], [Windows x64][win] and [Linux x64][linux].
 
 [stable]: https://github.com/OJamals/fi/releases/tag/v1.0.7
 [mac]: https://github.com/OJamals/fi/releases/download/v1.0.7/fi-1.0.7-mac-arm64.dmg
-[win]: https://github.com/OJamals/fi/releases/download/v1.0.6/fi-1.0.6-win-x64-unsigned.exe
-[linux]: https://github.com/OJamals/fi/releases/download/v1.0.6/fi-1.0.6-linux-x64.AppImage
+[win]: https://github.com/OJamals/fi/releases/download/v1.0.7/fi-1.0.7-win-x64-unsigned.exe
+[linux]: https://github.com/OJamals/fi/releases/download/v1.0.7/fi-1.0.7-linux-x64.AppImage
 
 - **[Browse plugins in one place](#plugins-and-app-control).** **Plugins → Browse** lists the Claude, Codex and fi catalogs. See what a plugin contains before you install it, then turn each skill, MCP server and hook on or off.
 - **[Reuse more of the provider cache](docs/agent-presets.md).** Automatic keeps its instructions stable within a chat, so providers reprocess less of the conversation on each request.
@@ -109,7 +109,7 @@ Turn on **Agent Teams** or **Automation tasks** under **Plugins → Installed �
 
 ## Get started
 
-1. Download fi for [macOS][mac], [Windows][win], or [Linux][linux] and open a project folder.
+1. [Download fi 1.0.7][stable] for macOS, Windows, or Linux and open a project folder.
 2. In **Settings → Models**, sign in with a subscription or add an [API key or custom endpoint](docs/user/guide/providers.md).
 3. Choose a model beside the message box. Ask “How do I run this project’s tests?” Then switch models and ask “Run them and explain any failures.”
 
@@ -120,11 +120,11 @@ Review [tool permissions](docs/SAFETY.md) before granting access to files, comma
 <details>
 <summary>Installer files and updates</summary>
 
-| Platform | Version | Installer | Signing |
-|---|---|---|---|
-| macOS · Apple silicon | 1.0.7 | [DMG][mac] | Signed and notarized |
-| Windows · x64 | 1.0.6 | [EXE][win] | Unsigned |
-| Linux · x64 | 1.0.6 | [AppImage][linux] | Unsigned |
+| Platform | 1.0.7 stable | Signing |
+|---|---|---|
+| macOS · Apple silicon | [DMG][mac] | Signed and notarized |
+| Windows · x64 | [EXE][win] | Unsigned |
+| Linux · x64 | [AppImage][linux] | Unsigned |
 
 On macOS, drag fi into Applications. On Linux, make the AppImage executable. Desktop checks for updates automatically. Stable installations stay on the stable channel. You can also choose **Check for Updates** in the app menu.
 
