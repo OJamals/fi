@@ -39,7 +39,7 @@ The provider advertises `agentOptions: true`, with `outputSchema`/`depthLimit`/`
 | `dshBin` | SDK dependency | Explicit fi CLI module, resolved and checked at plugin load; omission uses the SDK dependency |
 | `profile` | `sdk` | Named child profile |
 | `patches` | `[]` | Ordered per-launch profile patch files, resolved and checked at plugin load |
-| `dshHome` | required | Absolute isolated Harness home for every nested child process |
+| `dshHome` | required | Absolute isolated Harness home for every nested child process; wins over `FI_HOME` or `DSH_HOME` in the parent environment or `env` |
 | `cwd` | parent session cwd | Working-directory override for the child process and its SDK session |
 | `provider` | `deepseek-official` | Provider route sent in the child's `initialize` |
 | `model` | `deepseek-v4-flash` | Model sent in the child's `initialize` |

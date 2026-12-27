@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   DEFAULT_INITIALIZE_TIMEOUT_MS,
   installedDshBin,
@@ -16,6 +16,7 @@ import {
 const cleanups: string[] = []
 afterEach(() => {
   for (const path of cleanups.splice(0)) rmSync(path, { recursive: true, force: true })
+  vi.unstubAllEnvs()
 })
 
 function manifestPair(dsh: object, client: object): { dshUrl: string; clientUrl: string; root: string } {
@@ -81,6 +82,25 @@ describe('SDK dsh launch resolution', () => {
       disposeGraceMs: 34,
     })
     expect(launch.environment()).toEqual({ PATH: '/bin', DSH_HOME: join(caller, 'home') })
+  })
+
+  it('keeps an inherited FI_HOME from overriding an explicit dshHome', () => {
+    const home = resolve('/tmp', 'sdk-explicit-home')
+    vi.stubEnv('FI_HOME', '/parent/home')
+    const inherited = resolveDshLaunch({ dshBin: '/bin/dsh', dshHome: home }).environment()
+    expect(inherited.DSH_HOME).toBe(home)
+    expect(inherited).not.toHaveProperty('FI_HOME')
+    expect(process.env.FI_HOME).toBe('/parent/home')
+
+    const env = { PATH: '/bin', FI_HOME: '/parent/home', FI_TOOLS_MODE: 'kept' }
+    const replaced = resolveDshLaunch({ dshBin: '/bin/dsh', dshHome: home, env }).environment()
+    expect(replaced).toStrictEqual({ PATH: '/bin', FI_TOOLS_MODE: 'kept', DSH_HOME: home })
+    expect(env).toStrictEqual({ PATH: '/bin', FI_HOME: '/parent/home', FI_TOOLS_MODE: 'kept' })
+  })
+
+  it('passes FI_HOME through when dshHome is omitted', () => {
+    const env = { FI_HOME: '/parent/home' }
+    expect(resolveDshLaunch({ dshBin: '/bin/dsh', env }).environment()).toStrictEqual({ FI_HOME: '/parent/home' })
   })
 
   it('falls back to the same package source entry through an absolute tsx loader', () => {
