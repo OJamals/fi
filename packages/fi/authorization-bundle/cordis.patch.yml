@@ -11,6 +11,11 @@
 - id: desktop-product-telemetry
   disabled: true
 
+# AI content reports use the repository's Bug form, which asks for the provider and model.
+- id: ui-message-feedback
+  config:
+    reportUrl: https://github.com/OJamals/fi/issues/new?template=bug.md&title=AI%20content%20report
+
 - insert:
     - id: fi-authorization-controller
       name: '@fi/api-authorization-controller'

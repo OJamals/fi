@@ -1,0 +1,4 @@
+# Gives the feedback dialog a report address, as a distribution's bundle does.
+- id: ui-message-feedback
+  config:
+    reportUrl: https://reports.invalid/new?title=AI%20content%20report

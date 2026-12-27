@@ -4,8 +4,10 @@
  * detail box, and the hint while a target is open; a chip toggles the
  * category through the injected verb; Submit routes to the controller and
  * stays enabled with an empty draft; a failure code renders a warning toast;
- * and the acknowledgement toast mounts from the toast sequence and retires
- * through dismissToast once its fade completes.
+ * the acknowledgement toast mounts from the toast sequence and retires
+ * through dismissToast once its fade completes; the hint and acknowledgement
+ * say whether feedback leaves the Host; and the report link appears only for a
+ * configured address.
  */
 import { useSyncExternalStore } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -16,13 +18,14 @@ import { FEEDBACK_CATEGORIES } from '@deepseek-ai/dsh-command-feedback'
 import { FeedbackDialog } from '../src/client/FeedbackDialog.tsx'
 import type { FeedbackDialogState } from '../src/client/dialog.ts'
 import { en, zh } from '../src/client/locales.ts'
+import type { FeedbackPage } from '../src/page.ts'
 
 afterEach(cleanup)
 
 const t = makeTranslate(zh, commonZh)
 
-/** Render the entry over a fixed state and recording verbs. */
-function mount(overrides: Partial<FeedbackDialogState> = {}) {
+/** Render the entry over a fixed state, page facts, and recording verbs. */
+function mount(overrides: Partial<FeedbackDialogState> = {}, page: FeedbackPage = { localOnly: false }) {
   const state: FeedbackDialogState = {
     target: { kind: 'session' }, category: null, text: '', submitting: false, failure: null, toast: 0,
     ...overrides,
@@ -36,7 +39,7 @@ function mount(overrides: Partial<FeedbackDialogState> = {}) {
   }
   const useDialog = (<T,>(select: (v: FeedbackDialogState) => T): T =>
     useSyncExternalStore(() => () => {}, () => select(state))) as never
-  const props = { useDialog, ...verbs, t } as Parameters<typeof FeedbackDialog>[0]
+  const props = { useDialog, page, ...verbs, t } as Parameters<typeof FeedbackDialog>[0]
   return { ...render(<FeedbackDialog {...props} />), ...verbs }
 }
 
@@ -44,6 +47,8 @@ describe('FeedbackDialog', () => {
   it('owns the conversation-log disclosure and stability category in both supported locales', () => {
     expect(zh['dialog.hint']).toBe('填写详情以帮助我们改进体验，提交内容会包括当前对话的日志')
     expect(en['dialog.hint']).toBe('Add details to help us improve. Your submission will include the current conversation log.')
+    expect(zh['dialog.hintLocal']).toBe('填写详情，提交只会将反馈保存到当前对话')
+    expect(en['dialog.hintLocal']).toBe('Add details. Submitting only saves them with this conversation.')
     expect(zh['category.service-stability']).toBe('稳定性和速度')
     expect(en['category.service-stability']).toBe('Stability and speed')
   })
@@ -66,6 +71,33 @@ describe('FeedbackDialog', () => {
     )
     expect(ui.getByLabelText(zh['dialog.detail']).getAttribute('placeholder')).toBe(zh['dialog.hint'])
     expect(ui.getByRole('button', { name: commonZh.submit }).hasAttribute('disabled')).toBe(false)
+  })
+
+  it('says feedback stays with the conversation when the Host shares nothing', () => {
+    const ui = mount({}, { localOnly: true })
+    expect(ui.getByLabelText(zh['dialog.detail']).getAttribute('placeholder')).toBe(zh['dialog.hintLocal'])
+    cleanup()
+
+    const settled = mount({ target: null, toast: 1 }, { localOnly: true })
+    expect(settled.getByRole('alert').textContent).toBe(zh['toast.recordedLocal'])
+  })
+
+  it('links to the configured report page in a separate browsing context, warning that reports are public', () => {
+    const ui = mount({ text: 'private draft' }, { localOnly: true, reportUrl: 'https://tracker.example/new?title=Report' })
+
+    const link = ui.getByRole('link', { name: zh['dialog.report'] })
+    // The address is used as configured: nothing the person typed travels in it.
+    expect(link.getAttribute('href')).toBe('https://tracker.example/new?title=Report')
+    expect(link.getAttribute('target')).toBe('_blank')
+    expect(link.getAttribute('rel')).toBe('noopener noreferrer')
+    expect(ui.getByRole('dialog').textContent).toContain(zh['dialog.reportNotice'])
+  })
+
+  it('offers no report link without a configured address', () => {
+    const ui = mount()
+
+    expect(ui.queryByRole('link')).toBeNull()
+    expect(ui.getByRole('dialog').textContent).not.toContain(zh['dialog.reportNotice'])
   })
 
   it('selects a chip, and clears it when the selected chip is clicked again', () => {

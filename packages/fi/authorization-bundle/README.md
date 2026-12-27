@@ -56,6 +56,8 @@ The composer Model pane places the subscription routes under a labeled Subscript
 
 This GUI bundle configures `image_gen` for Codex, Grok, and Antigravity; Codex is the explicit image default. Failed requests do not switch providers. The [image-generation package](../tool-image-generation/README.md) owns reference-image editing, limits, and result behavior.
 
+The feedback dialog's `reportUrl` opens the public fi repository's Bug form with the title “AI content report”. The [feedback package](../../client/ui-message-feedback/README.md#report-harmful-ai-content) owns the link's behavior.
+
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 

@@ -12,6 +12,15 @@
       "path": "../../../vendor/cordis"
     },
     {
+      "path": "../../../vendor/schemastery"
+    },
+    {
+      "path": "../../host/webserver"
+    },
+    {
+      "path": "../../session/session-telemetry"
+    },
+    {
       "path": "../../api/remotes/tsconfig.client.json"
     },
     {

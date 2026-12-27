@@ -27,6 +27,7 @@ import { MessageFeedbackActions } from './MessageFeedbackActions.tsx'
 import type { FeedbackDialogInjected, MessageFeedbackInjected } from './slots.ts'
 import { FeedbackSurface } from './surface.ts'
 import { en, zh } from './locales.ts'
+import { FEEDBACK_PAGE_GLOBAL, type FeedbackPage } from '../page.ts'
 
 export type {
   MessageFeedbackActionFailure, MessageFeedbackActionResult, MessageFeedbackStatus,
@@ -67,6 +68,8 @@ export const inject = ['slots', 'remote', 'remote.messageFeedback', 'remote.sess
  */
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'ui-message-feedback: dictionaries')
+  // A Host that published nothing keeps the conversation-log disclosure.
+  const page = (globalThis as { [FEEDBACK_PAGE_GLOBAL]?: FeedbackPage })[FEEDBACK_PAGE_GLOBAL] ?? { localOnly: false }
 
   const surfaces = new Map<SessionId, FeedbackSurface>()
   const surfaceFor = (sessionId: SessionId): FeedbackSurface => {
@@ -121,6 +124,7 @@ export function apply(ctx: ClientContext): void {
       const { dialog } = surfaceFor(sessionId)
       return {
         hooks: { dialog: dialog.state },
+        page,
         edit: (draft) => { dialog.edit(draft) },
         submit: () => dialog.submitDraft(),
         dismiss: () => { dialog.dismiss() },

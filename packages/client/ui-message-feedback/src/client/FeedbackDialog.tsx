@@ -39,11 +39,11 @@ const FAILURE_COPY: Partial<Record<string, 'error.conflict' | 'error.noteTooLarg
 
 /**
  * Render one Session's feedback dialog and toast.
- * @param props - the dialog hook, the draft verbs, and the locale seat.
+ * @param props - the dialog hook, the page facts, the draft verbs, and the locale seat.
  * @returns the modal while a target is open and either toast while it is showing.
  */
 export function FeedbackDialog({
-  useDialog, edit, submit, dismiss, dismissFailure, dismissToast, t,
+  useDialog, page, edit, submit, dismiss, dismissFailure, dismissToast, t,
 }: FeedbackDialogProps) {
   const state = useDialog(s => s)
   // The toast centers over the composer card this entry renders inside of.
@@ -67,7 +67,7 @@ export function FeedbackDialog({
       {toast > 0 && failure === null && (
         <Toast
           key={toast}
-          text={t('toast.recorded')}
+          text={t(page.localOnly ? 'toast.recordedLocal' : 'toast.recorded')}
           tone="success"
           anchor={card}
           onDone={onToastDone}
@@ -117,11 +117,17 @@ export function FeedbackDialog({
         <textarea
           className={css.detail}
           aria-label={t('dialog.detail')}
-          placeholder={t('dialog.hint')}
+          placeholder={t(page.localOnly ? 'dialog.hintLocal' : 'dialog.hint')}
           value={state.text}
           readOnly={state.submitting}
           onChange={(event) => { edit({ text: event.target.value }) }}
         />
+        {page.reportUrl !== undefined && (
+          <p className={css.report}>
+            <a href={page.reportUrl} target="_blank" rel="noopener noreferrer">{t('dialog.report')}</a>
+            <span>{t('dialog.reportNotice')}</span>
+          </p>
+        )}
       </Modal>
     </>
   )

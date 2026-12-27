@@ -300,6 +300,8 @@ One `MessageFeedbackController` per Session backs every message control in that 
 
 Either unrecorded rating opens the Session's feedback dialog, the `feedback-dialog` entry of `conversation.input.overlay`: the shared Modal card with seven category chips and a detail box. Submit puts the selected judgment carrying the chosen category and the trimmed description, or neither; success closes the dialog and shows the acknowledgement toast, while failure keeps the dialog and draft open and shows a warning toast. The same dialog opens for the Session from a bare `/feedback` — a decoration `ui-commands` routes as an `action` — and then records through `sessionFeedback.record`; `/feedback <text>` keeps the Host command path. Clicking a recorded rating retracts it without opening the dialog.
 
+The dialog's hint and acknowledgement follow the Host's telemetry sharing status, and an optional `reportUrl` adds a link for reporting harmful AI content; the [package README](../../packages/client/ui-message-feedback/README.md#where-feedback-goes) owns both contracts.
+
 ## Boundaries and limitations
 
 - The operation queue is process-local; cold writer exclusion relies on the selected persistence provider.

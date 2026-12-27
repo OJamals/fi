@@ -228,6 +228,10 @@ describe.each(MODE === 'record' ? ['deepseek-official'] : ['deepseek-official', 
     await like.hover()
     await like.click()
     const dialog = page.getByRole('dialog', { name: 'Submit feedback' })
+    // This Host uploads on feedback, so the dialog keeps saying so; no report address is configured.
+    expect(await dialog.getByRole('textbox', { name: 'Feedback details' }).getAttribute('placeholder'))
+      .toBe('Add details to help us improve. Your submission will include the current conversation log.')
+    expect(await dialog.getByRole('link').count()).toBe(0)
     await dialog.getByRole('button', { name: 'Instruction understanding and following', exact: true }).click()
     await dialog.getByRole('textbox', { name: 'Feedback details' }).fill('Clear and complete.')
     expect(captured()).toHaveLength(releasedCount)

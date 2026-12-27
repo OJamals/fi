@@ -6,11 +6,11 @@
  * conversation.input.overlay, decorates the Host's /feedback command with an
  * action that opens the dialog, one surface per Session backs every entry in
  * that Session, a reconnect refreshes only Sessions that were already read,
- * and registration plus surface disposal ride the plugin fiber (HMR safety).
- * The node half stays inert.
+ * registration plus surface disposal ride the plugin fiber (HMR safety), and
+ * the page facts the node half publishes reach the dialog entry.
  */
 import { Context, Service } from '@deepseek-ai/cordis'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup } from '@testing-library/react'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -20,9 +20,12 @@ import type { MessageFeedbackItem, MessageFeedbackVersion } from '@deepseek-ai/d
 import type { CommandDecoration } from '@deepseek-ai/dsh-client-ui-commands/client'
 import type { FeedbackDialogInjected, MessageFeedbackInjected } from '../src/client/slots.ts'
 import { apply, inject } from '../src/client/index.ts'
-import { apply as nodeApply } from '../src/index.ts'
+import { FEEDBACK_PAGE_GLOBAL } from '../src/page.ts'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
 
 const sid = (k: string): SessionId => k as SessionId
 const MSG = 'm-1' as MessageId
@@ -144,6 +147,21 @@ describe('ui-message-feedback browser plugin', () => {
     const face = b.dialogEntry()!.inject!(sid('s1'))
     expect(face.hooks.dialog.getSnapshot()).toMatchObject({ target: null, toast: 0 })
     expect(face.dismissFailure).toBeTypeOf('function')
+  })
+
+  it('hands the dialog the page facts the Host published', async () => {
+    vi.stubGlobal(FEEDBACK_PAGE_GLOBAL, { localOnly: true, reportUrl: 'https://tracker.example/new' })
+    const b = await bench()
+    await b.fiber.await()
+
+    expect(b.dialogEntry()!.inject!(sid('s1')).page).toEqual({ localOnly: true, reportUrl: 'https://tracker.example/new' })
+  })
+
+  it('keeps the conversation-log disclosure when the Host published nothing', async () => {
+    const b = await bench()
+    await b.fiber.await()
+
+    expect(b.dialogEntry()!.inject!(sid('s1')).page).toEqual({ localOnly: false })
   })
 
   it('opens one dialog per Session from the message entry and the decoration', async () => {
@@ -328,9 +346,5 @@ describe('ui-message-feedback browser plugin', () => {
 
     expect(b.ctx.slots.entries('conversation.chat.assistant-actions')).toHaveLength(1)
     expect(b.entry()).toMatchObject({ id: 'feedback' })
-  })
-
-  it('the node half applies without host-side behavior', () => {
-    expect(() => { nodeApply() }).not.toThrow()
   })
 })

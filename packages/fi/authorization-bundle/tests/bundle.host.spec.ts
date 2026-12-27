@@ -84,6 +84,8 @@ describe('the bundle layer', () => {
       .toMatchObject({ selectionPolicy: 'available' })
     expect(effective.find(entry => entry.id === 'session-telemetry-otel')?.config)
       .toMatchObject({ mode: 'DISABLED' })
+    expect(effective.find(entry => entry.id === 'ui-message-feedback')?.config)
+      .toEqual({ reportUrl: 'https://github.com/OJamals/fi/issues/new?template=bug.md&title=AI%20content%20report' })
     expect(effective.find(entry => entry.id === 'deepseek-account')).toMatchObject({ disabled: true })
     expect(effective.find(entry => entry.id === 'llm-deepseek-account')).toMatchObject({ disabled: true })
     expect(effective.find(entry => entry.id === 'web-search-deepseek')).toMatchObject({

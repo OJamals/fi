@@ -16,6 +16,7 @@ import { newEnglishPage, saveFailureShot, scrollIntoView } from './support.ts'
 // Borrowed read-only: this scenario needs any settled assistant message to
 // address, not a new recording (message-actions / sidebar-scrollbar pattern).
 const SEED = fileURLToPath(new URL('../../../snapshots/web/seeded-history/session.v3.jsonl', import.meta.url))
+const REPORT_OVERLAY = fileURLToPath(new URL('./message-feedback.overlay.yml', import.meta.url))
 const MODE = webSnapshotMode()
 const SEED_ID = 'message-feedback-web-e2e'
 const POSITIVE_NOTE = 'Clear and complete.'
@@ -28,7 +29,7 @@ describe('web e2e: durable per-message feedback', () => {
   let tripwire: ReturnType<typeof watchConsole>
 
   beforeAll(async () => {
-    scaffold = await launchWebScaffold({})
+    scaffold = await launchWebScaffold({ extraOverlayPath: REPORT_OVERLAY })
     await seedSession(scaffold, await readFile(SEED, 'utf8'), SEED_ID)
     browser = await chromium.launch()
     page = await newEnglishPage(browser)
@@ -76,7 +77,7 @@ describe('web e2e: durable per-message feedback', () => {
     await dialog.getByRole('textbox', { name: 'Feedback details' }).fill(POSITIVE_NOTE)
     await dialog.getByRole('button', { name: 'Submit', exact: true }).click()
     await expect.poll(() => dialog.count(), { timeout: 10_000 }).toBe(0)
-    await page.getByRole('alert').filter({ hasText: 'Thanks for your feedback' }).waitFor({ timeout: 10_000 })
+    await page.getByRole('alert').filter({ hasText: 'Feedback saved with this conversation' }).waitFor({ timeout: 10_000 })
     const rated = page.getByRole('button', { name: 'Remove rating' }).first()
     await expect.poll(() => rated.getAttribute('aria-pressed'), { timeout: 10_000 }).toBe('true')
 
@@ -85,7 +86,12 @@ describe('web e2e: durable per-message feedback', () => {
     await page.getByRole('button', { name: 'Bad response' }).first().click()
     await dialog.waitFor({ timeout: 10_000 })
     await expect.poll(() => dialog.getByRole('textbox', { name: 'Feedback details' }).getAttribute('placeholder'))
-      .toBe('Add details to help us improve. Your submission will include the current conversation log.')
+      .toBe('Add details. Submitting only saves them with this conversation.')
+    // The address is asserted, never followed: opening it is the person's own act.
+    const report = dialog.getByRole('link', { name: 'Report harmful AI content' })
+    expect(await report.getAttribute('href')).toBe('https://reports.invalid/new?title=AI%20content%20report')
+    expect(await report.getAttribute('target')).toBe('_blank')
+    await dialog.getByText('Reports are public, so leave out anything private.').waitFor()
     await dialog.getByRole('button', { name: 'Task result', exact: true }).click()
     const details = dialog.getByRole('textbox', { name: 'Feedback details' })
     await details.fill('x'.repeat(8193))
@@ -172,7 +178,7 @@ describe('web e2e: durable per-message feedback', () => {
     await dialog.getByRole('textbox', { name: 'Feedback details' }).fill('Feedback from the Session menu.')
     await dialog.getByRole('button', { name: 'Submit', exact: true }).click()
     await expect.poll(() => dialog.count()).toBe(0)
-    await page.getByRole('alert').filter({ hasText: 'Thanks for your feedback' }).waitFor()
+    await page.getByRole('alert').filter({ hasText: 'Feedback saved with this conversation' }).waitFor()
     expect(feedbackEvents().slice(before)).toMatchObject([
       { type: 'feedback/record', data: { category: 'product-interaction', text: 'Feedback from the Session menu.' } },
     ])

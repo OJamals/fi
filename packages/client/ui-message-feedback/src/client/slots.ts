@@ -18,6 +18,7 @@ import type { MessageFeedbackItem, MessageFeedbackRating } from '@deepseek-ai/ds
 import type {} from './locales.ts'
 import type { MessageFeedbackActionResult, MessageFeedbackView } from './controller.ts'
 import type { FeedbackDialogState } from './dialog.ts'
+import type { FeedbackPage } from '../page.ts'
 
 /** Injected business face of one assistant-message feedback entry. */
 export interface MessageFeedbackInjected {
@@ -60,6 +61,8 @@ export interface FeedbackDialogInjected {
     /** The Session's dialog and toast state. */
     dialog: HostObservable<FeedbackDialogState>
   }
+  /** Where recorded feedback goes and where to report AI content, fixed for the page's lifetime. */
+  page: FeedbackPage
   /**
    * Replace part of the draft: the category (null clears it) or the text.
    * @param draft - the members to replace.
