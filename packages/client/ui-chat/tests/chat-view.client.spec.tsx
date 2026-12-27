@@ -2308,6 +2308,15 @@ describe('ChatView', () => {
     expect(view.queryByRole('button', { name: '去充值' })).toBeNull()
   })
 
+  it('tells the user to verify the Google account when Antigravity requires it', () => {
+    const h = makeHarness({ nodes: [user(1, 'try'), turnError(3, 'fi-antigravity/verification-required')] })
+    const view = render(<h.ChatView {...h.props} />)
+    expect(view.getByRole('status').textContent).toBe(
+      '本轮运行失败Google 要求先验证账号，才会接受 Antigravity 请求。请用同一账号打开 Google Antigravity 应用并完成验证，'
+      + '然后前往 设置 → 模型 重新登录 Antigravity。fi-antigravity/verification-required',
+    )
+  })
+
   it('renders the max-tokens notice with localized guidance, distinct from turn errors', () => {
     const h = makeHarness({ nodes: [user(1, 'try'), assistant(2, 'truncated'), turnMaxTokens(3)] })
     const view = render(<h.ChatView {...h.props} />)

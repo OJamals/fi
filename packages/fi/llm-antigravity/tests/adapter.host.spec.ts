@@ -912,6 +912,37 @@ describe('stream', () => {
     }])
   })
 
+  it.each([
+    ['names the account verification Google requires', 'VALIDATION_REQUIRED', {
+      code: 'fi-antigravity/verification-required',
+      status: 403,
+      message: 'Google asks you to verify your account before it accepts Antigravity requests (403). '
+        + 'Open the Google Antigravity app with the same account, complete the verification, then sign in to Antigravity again in fi.',
+    }],
+    ['keeps the plain message for another 403 reason', 'SERVICE_DISABLED', {
+      code: 'fi-antigravity/upstream', status: 403, message: 'Antigravity upstream answered 403',
+    }],
+  ])('%s without exposing Google error text or links', async (_case, reason, failure) => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      error: {
+        code: 403,
+        message: 'Verify your account to continue.',
+        status: 'PERMISSION_DENIED',
+        details: [{
+          '@type': 'type.googleapis.com/google.rpc.ErrorInfo',
+          reason,
+          domain: 'cloudcode-pa.googleapis.com',
+          metadata: {
+            validation_error_message: 'Verify your account to continue.',
+            validation_url: 'https://accounts.google.com/signin/continue?plt=private',
+          },
+        }],
+      },
+    }, { status: 403 })))
+    expect(await collect(new AntigravityAdapter(grants(GRANT)).stream(request())))
+      .toEqual([{ type: 'finish', reason: { kind: 'error', failure } }])
+  })
+
   it('finishes a refused prompt as a content-filter error naming the reason, without throwing', async () => {
     const fetchSpy = vi.fn<typeof globalThis.fetch>(async () => rawSseResponse([
       `data: ${JSON.stringify({

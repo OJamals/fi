@@ -1,10 +1,12 @@
 /**
- * Retry hints carried by Cloud Code failures.
+ * Retry hints and refusal reasons carried by Cloud Code failures.
  *
  * A 429 or 503 from Cloud Code names when the caller may try again: a
  * `Retry-After` header, a Google `RetryInfo` detail, or an `ErrorInfo` quota
- * reset. ErrorInfo can also identify exhausted quota. Google error messages
- * may echo private request content and never enter diagnostics.
+ * reset. ErrorInfo can also identify exhausted quota, or, on a 403, an account
+ * that Google wants verified. Google error messages may echo private request
+ * content, and its verification link identifies the account; neither enters
+ * diagnostics.
  *
  * @module @fi/llm-antigravity/failure-hints
  */
@@ -63,6 +65,19 @@ function errorDetails(body: string): unknown[] {
 /** The transport sets this marker only for Google's explicit quota reason on HTTP 429. */
 export const QUOTA_EXHAUSTED_HEADER = 'x-fi-antigravity-quota-exhausted'
 
+/** The transport sets this marker only for Cloud Code's explicit account verification reason on HTTP 403. */
+export const VERIFICATION_REQUIRED_HEADER = 'x-fi-antigravity-verification-required'
+
+/** The ErrorInfo domain Cloud Code reports; a reason identifies a failure only within its domain. */
+const CLOUD_CODE_ERROR_DOMAIN = 'cloudcode-pa.googleapis.com'
+
+function requiresVerification(body: string): boolean {
+  return errorDetails(body).some(detail =>
+    (stringField(detail, '@type') ?? '').endsWith('google.rpc.ErrorInfo')
+    && stringField(detail, 'reason') === 'VALIDATION_REQUIRED'
+    && stringField(detail, 'domain') === CLOUD_CODE_ERROR_DOMAIN)
+}
+
 /**
  * Read retry timing and quota classification without retaining provider text.
  * @param headers - upstream failure headers.
@@ -99,6 +114,10 @@ export function cloudCodeFailureHints(headers: Headers, body: string, now = Date
  * @returns the diagnostic for chat callers and recorded attempts.
  */
 export function chatFailureMessage(status: number, headers: Headers): string {
+  if (headers.has(VERIFICATION_REQUIRED_HEADER)) {
+    return 'Google asks you to verify your account before it accepts Antigravity requests (403). '
+      + 'Open the Google Antigravity app with the same account, complete the verification, then sign in to Antigravity again in fi.'
+  }
   if (status !== 429) return `Antigravity upstream answered ${status}`
   const reason = headers.has(QUOTA_EXHAUSTED_HEADER) ? 'quota exhausted' : 'rate limit reached'
   const seconds = Number(headers.get('retry-after'))
@@ -135,19 +154,23 @@ async function readErrorBody(response: Response): Promise<string> {
 
 /**
  * Only 429 and 503 bodies contribute retry details. An explicit quota refusal
- * on a 429 also marks the response as ineligible for transient retries.
+ * on a 429 also marks the response as ineligible for transient retries. A 403
+ * body contributes only the marker for a required account verification.
  * @param upstream - the failed upstream response; its body is consumed.
  * @param headers - headers to extend, for callers that already carry some.
- * @returns `headers`, with `Retry-After` set when the failure hinted a delay.
+ * @returns `headers`, with `Retry-After` set when the failure hinted a delay
+ * and a marker set when Google named exhausted quota or account verification.
  */
 export async function cloudCodeFailureHeaders(
   upstream: Response,
   headers: Headers = new Headers(),
 ): Promise<Headers> {
   const hinted = HINT_STATUSES.has(upstream.status)
-  const body = hinted ? await readErrorBody(upstream) : ''
-  if (!hinted) await upstream.body?.cancel().catch(ignore)
-  const { delayMs, quotaExhausted } = cloudCodeFailureHints(upstream.headers, body)
+  const refused = upstream.status === 403
+  const body = hinted || refused ? await readErrorBody(upstream) : ''
+  if (!hinted && !refused) await upstream.body?.cancel().catch(ignore)
+  if (refused && requiresVerification(body)) headers.set(VERIFICATION_REQUIRED_HEADER, '1')
+  const { delayMs, quotaExhausted } = cloudCodeFailureHints(upstream.headers, hinted ? body : '')
   if (upstream.status === 429 && quotaExhausted) headers.set(QUOTA_EXHAUSTED_HEADER, '1')
   if (delayMs !== undefined && delayMs > 0) headers.set('Retry-After', String(Math.ceil(delayMs / 1_000)))
   return headers

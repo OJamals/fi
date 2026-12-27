@@ -1,6 +1,8 @@
-/** Cloud Code failures expose only retry timing and explicit quota exhaustion. */
+/** Cloud Code failures expose only retry timing, explicit quota exhaustion, and required account verification. */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cloudCodeFailureHeaders, cloudCodeFailureHints, QUOTA_EXHAUSTED_HEADER } from '../src/failure-hints.ts'
+import {
+  chatFailureMessage, cloudCodeFailureHeaders, cloudCodeFailureHints, QUOTA_EXHAUSTED_HEADER, VERIFICATION_REQUIRED_HEADER,
+} from '../src/failure-hints.ts'
 
 const NOW = Date.parse('2026-11-01T10:00:00Z')
 
@@ -165,5 +167,61 @@ describe('cloudCodeFailureHeaders', () => {
     await vi.advanceTimersByTimeAsync(2_000)
     expect((await pending).has('retry-after')).toBe(false)
     expect(cancel).toHaveBeenCalledOnce()
+  })
+})
+
+describe('account verification', () => {
+  const PRIVATE = 'private-verification-text'
+  const verification = (overrides: object = {}) => ({
+    ...errorInfo({
+      validation_error_message: PRIVATE,
+      validation_url: `https://accounts.google.com/signin/continue?plt=${PRIVATE}`,
+    }),
+    reason: 'VALIDATION_REQUIRED',
+    domain: 'cloudcode-pa.googleapis.com',
+    ...overrides,
+  })
+  const refusal = (...details: unknown[]) => JSON.stringify({
+    error: { code: 403, message: PRIVATE, status: 'PERMISSION_DENIED', details },
+  })
+  const fail = (body: string, status = 403) => cloudCodeFailureHeaders(new Response(body, { status }))
+
+  it('marks only the reason and names the steps without any provider text', async () => {
+    const headers = await fail(refusal(verification()))
+    expect([...headers]).toEqual([[VERIFICATION_REQUIRED_HEADER, '1']])
+    expect(chatFailureMessage(403, headers)).toBe(
+      'Google asks you to verify your account before it accepts Antigravity requests (403). '
+      + 'Open the Google Antigravity app with the same account, complete the verification, then sign in to Antigravity again in fi.',
+    )
+  })
+
+  it.each([
+    ['another reason', refusal(verification({ reason: 'SERVICE_DISABLED' }))],
+    ['no reason', refusal(verification({ reason: undefined }))],
+    ['another domain', refusal(verification({ domain: 'example.com' }))],
+    ['no domain', refusal(verification({ domain: undefined }))],
+    ['another detail type', refusal(verification({ '@type': 'type.googleapis.com/google.rpc.Help' }))],
+    ['no detail type', refusal(verification({ '@type': undefined }))],
+    ['only a verification message', refusal()],
+    ['details that are not a list', '{"error":{"details":"VALIDATION_REQUIRED"}}'],
+    ['a truncated body', refusal(verification()).slice(0, -2)],
+    ['plain text', 'VALIDATION_REQUIRED'],
+    ['an empty body', ''],
+    ['an oversized body', ' '.repeat(64 * 1024) + refusal(verification())],
+  ])('keeps the plain 403 message for %s', async (_case, body) => {
+    const headers = await fail(body)
+    expect([...headers]).toEqual([])
+    expect(chatFailureMessage(403, headers)).toBe('Antigravity upstream answered 403')
+  })
+
+  it('takes retry timing on a 403 from the header but not the body', async () => {
+    const body = refusal({ ...errorInfo({ quotaResetDelay: '9s' }), reason: 'QUOTA_EXHAUSTED' }, retryInfo('9s'))
+    expect([...await fail(body)]).toEqual([])
+    const hinted = await cloudCodeFailureHeaders(new Response(body, { status: 403, headers: { 'retry-after': '4' } }))
+    expect([...hinted]).toEqual([['retry-after', '4']])
+  })
+
+  it.each([400, 401, 429, 503])('ignores the reason on status %i', async (status) => {
+    expect((await fail(refusal(verification()), status)).has(VERIFICATION_REQUIRED_HEADER)).toBe(false)
   })
 })

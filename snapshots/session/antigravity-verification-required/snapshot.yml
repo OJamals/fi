@@ -1,0 +1,10 @@
+version: 1
+scenario: antigravity-verification-required
+profile: headless
+composition: antigravity-verification-required
+recording: authored
+header:
+  class: antigravity-verification-required
+  pin: true
+  systemPromptSource: antigravity-rate-limit
+  toolSchemasSource: text-turn
