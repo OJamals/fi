@@ -32,6 +32,14 @@ describe('ChromeExtension in Desktop', () => {
     expect(install).toHaveProperty('disabled', false)
   })
 
+  it('offers no setup or download when the installation cannot connect to Chrome', () => {
+    vi.stubGlobal('dshDesktop', { chromeUnavailable: true })
+    const { container } = render(<ChromeExtension t={t} />)
+    expect(screen.getByText(en.chromeUnavailable)).toBeTruthy()
+    expect(screen.queryByRole('button')).toBeNull()
+    expect(container.querySelector('a')).toBeNull()
+  })
+
   it('ignores a late detection result from a bridge that has been replaced', async () => {
     const first = Promise.withResolvers<boolean>()
     vi.stubGlobal('dshDesktop', { chromeExtension: vi.fn(() => first.promise) })

@@ -3,7 +3,7 @@ import { WINDOWS_TITLEBAR_HEIGHT } from '../src/windows-layout.ts'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { IpcMainInvokeEvent } from 'electron'
 import { join } from 'node:path'
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import type { MenuItemConstructorOptions, MessageBoxOptions } from 'electron'
 import { DESKTOP_IPC, type DesktopUpdateState } from '../src/ipc.ts'
@@ -175,6 +175,7 @@ const harness = await vi.hoisted(async () => {
     getVersion: () => '1.0.0',
     getAppPath: (): string => 'desktop-test-app',
     setAppLogsPath: vi.fn(),
+    setPath: vi.fn(),
     getPath: vi.fn((name: string): string => name === 'userData' ? FI_USER_DATA : `desktop-test-${name}`),
     setAboutPanelOptions: vi.fn<(options: Electron.AboutPanelOptionsOptions) => void>(),
     requestSingleInstanceLock: () => true,
@@ -780,6 +781,28 @@ describe('desktop main startup', () => {
     expect(chrome.openChromeExtension).toHaveBeenLastCalledWith(folder, join(harness.app.getPath('userData'), 'fi-chrome'))
     await expect(invoke(channel, 'app', 'connect')).rejects.toThrow('Invalid Chrome')
     expect(chrome.writeText).not.toHaveBeenCalled()
+  })
+
+  it('leaves updates, Chrome setup and protocol registration to Windows inside a Microsoft Store package', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'fi-store-home-'))
+    try {
+      harness.app.getPath.mockImplementation((name: string) => name === 'home' ? home : name === 'appData' ? join(home, 'Roaming')
+        : name === 'userData' ? FI_USER_DATA : `desktop-test-${name}`)
+      vi.stubGlobal('process', { ...process, windowsStore: true })
+      await readyForUpdate()
+      const directories = [['userData', join(home, '.fi-store')], ['sessionData', join(home, 'Roaming', 'fi-store')]] as const
+      expect(harness.app.setPath.mock.calls).toEqual(directories)
+      for (const [, directory] of directories) expect(existsSync(directory)).toBe(true)
+      // Electron derives the log directory from user data, so the Store directories must be selected first.
+      expect(harness.app.setPath.mock.invocationCallOrder[1]).toBeLessThan(harness.app.setAppLogsPath.mock.invocationCallOrder[0]!)
+      expect(harness.hosts[0]!.environment).toMatchObject({ DSH_DESKTOP_CHROME_CONNECTOR: 'off' })
+      const labels = applicationMenuItems().map(item => item.label)
+      expect(labels).not.toContain(en.checkUpdatesMenu)
+      expect(labels).not.toContain(en.chromeTabsMenu)
+      await expect(invoke(DESKTOP_IPC.chromeExtension, 'app', 'setup')).rejects.toThrow('unavailable in the Microsoft Store')
+      expect(chrome.openChromeExtension).not.toHaveBeenCalled()
+      expect(harness.app.setAsDefaultProtocolClient).not.toHaveBeenCalled()
+    } finally { rmSync(home, { recursive: true, force: true }) }
   })
 
   it('accepts product IPC only from the current application top frame in the owned main window', async () => {

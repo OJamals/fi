@@ -1,6 +1,9 @@
 import { GitHubProvider } from 'electron-updater/out/providers/GitHubProvider.js'
 import { ElectronHttpExecutor } from 'electron-updater/out/electronHttpExecutor.js'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { DESKTOP_HOST_PROTOCOL_VERSION } from '../src/host-protocol.ts'
 import { parseDesktopRelease } from '../src/release.ts'
 import type { DesktopUpdateState } from '../src/ipc.ts'
@@ -92,6 +95,30 @@ function fixture(currentVersion = '1.1.0-alpha.1', channel: string | null = null
 }
 
 describe('desktop update coordinator', () => {
+  it('leaves an installed Microsoft Store package to Windows even when an updater feed is present', async () => {
+    const { app } = await import('electron')
+    const resources = mkdtempSync(join(tmpdir(), 'fi-store-updater-'))
+    onTestFinished(() => {
+      vi.unstubAllGlobals()
+      Object.assign(app, { isPackaged: false })
+      rmSync(resources, { recursive: true, force: true })
+    })
+    writeFileSync(join(resources, 'app-update.yml'), 'provider: github\n')
+    Object.assign(app, { isPackaged: true })
+    const updater = Object.assign(realUpdater('1.0.0'), { checkForUpdates: vi.fn(async () => null) })
+    const create = () => {
+      const coordinator = new DesktopUpdateCoordinator(state => state, async () => true, updater, undefined, () => '1.0.0')
+      coordinators.push(coordinator)
+      return coordinator
+    }
+    vi.stubGlobal('process', { ...process, resourcesPath: resources, windowsStore: true })
+    await create().check(true)
+    expect(updater.checkForUpdates).not.toHaveBeenCalled()
+    vi.stubGlobal('process', { ...process, resourcesPath: resources, windowsStore: undefined })
+    await create().check(true)
+    expect(updater.checkForUpdates).toHaveBeenCalledOnce()
+  })
+
   it.each([['1.0.0', 'v1.1.0', 'latest', false], ['1.0.0-preview.1', 'v1.0.0-preview.2', 'preview', true]] as const)
   ('checks the actual GitHub provider for %s using its release channel', async (installed, tag, channel, preview) => {
     const updater = realUpdater(installed)

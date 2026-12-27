@@ -115,6 +115,18 @@ describe('desktop package target', () => {
       .toThrow(/cannot use --prepare-only/u)
   })
 
+  it('creates the Store package only as a complete unsigned Windows build', () => {
+    expect(parseDesktopPackageInvocation(['win-x64', '--store'], 'win32', 'x64')).toMatchObject({ store: true, unsigned: true, directory: false })
+    expect(parseDesktopPackageInvocation(['win-x64', '--unsigned'], 'win32', 'x64').store).toBe(false)
+    expect(() => parseDesktopPackageInvocation(['mac-arm64', '--store'], 'darwin', 'arm64')).toThrow(/requires the win-x64 target/u)
+    for (const option of [['--dir'], ['--prepare-only'], ['--build-version', '1.0.8']]) {
+      expect(() => parseDesktopPackageInvocation(['win-x64', '--store', ...option], 'win32', 'x64')).toThrow(/--store cannot use/u)
+    }
+    expect(desktopElectronBuilderEnvironment({}, true, true)).toMatchObject({ DSH_DESKTOP_UNSIGNED: '1', DSH_DESKTOP_STORE_PACKAGE: '1' })
+    // An inherited switch cannot turn an installer build into a Store package.
+    expect(desktopElectronBuilderEnvironment({ DSH_DESKTOP_STORE_PACKAGE: '1' }, true)).not.toHaveProperty('DSH_DESKTOP_STORE_PACKAGE')
+  })
+
   it('removes ambient certificate inputs for unsigned builds and overrides an inherited signing mode', () => {
     const environment = {
       DSH_DESKTOP_WINDOWS_TOKEN_PIN: 'token-secret',

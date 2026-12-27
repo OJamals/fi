@@ -1,5 +1,6 @@
 import type { AfterPackContext, BeforePackContext } from 'app-builder-lib'
 import type { DesktopPolicyEnvironment } from './scripts/desktop-policy-environment.d.mts'
+import type { WindowsStoreAppx } from './scripts/windows-store-package.d.mts'
 
 /** Electron-builder fields asserted by the Desktop release tests. */
 export interface DesktopElectronBuilderConfig {
@@ -66,7 +67,10 @@ export interface DesktopElectronBuilderConfig {
       readonly sign: ((configuration: { path: string, hash: string, isNest: boolean }) => Promise<void>) | undefined
       readonly signingHashAlgorithms: readonly string[]
     }
+    readonly target: readonly ['nsis'] | readonly ['appx']
   }
+  /** Present only while packaging for the Microsoft Store. */
+  readonly appx?: WindowsStoreAppx
   readonly nsis: {
     readonly include: string
     readonly oneClick: false

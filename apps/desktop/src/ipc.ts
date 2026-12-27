@@ -81,11 +81,13 @@ export interface DshDesktopProductApi {
    */
   deviceInfo(): Promise<string>
   /**
-   * Use only the bundled extension and fixed browser targets.
+   * Use only the bundled extension and fixed browser targets. Absent when `chromeUnavailable` is set.
    * @param action Probe automatic loading, guide setup or launch an isolated browser.
    * @returns Whether the requested browser is available.
    */
-  chromeExtension(action: 'available' | 'setup' | 'launch'): Promise<boolean>
+  chromeExtension?(action: 'available' | 'setup' | 'launch'): Promise<boolean>
+  /** Set when Windows prevents this installation from registering the Chrome connector. */
+  readonly chromeUnavailable?: true
   readonly updates: {
     status(): Promise<DesktopUpdatePresentation>
     open(): Promise<void>

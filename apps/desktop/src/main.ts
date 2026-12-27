@@ -3,6 +3,7 @@ import type { ProductEventMap, ProductEvent } from '@deepseek-ai/dsh-client-prod
 import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
 /** Electron shell: desktop project ownership, custom protocol, windows, and lifecycle. */
 
+import { mkdirSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -61,6 +62,7 @@ import { DesktopQuitConfirmation } from './quit-confirmation.ts'
 import { DesktopTray } from './tray.ts'
 import { DesktopBackgroundNotice } from './background-notice.ts'
 import { prepareDesktopPrimaryRuntime } from './primary-runtime.ts'
+import { isWindowsStorePackage, windowsStoreDirectories } from './windows-store.ts'
 
 let focusPrimaryWindow = (): void => {}
 let stopForRecovery = async (): Promise<void> => {}
@@ -79,6 +81,16 @@ let windowsLanguage: string | undefined
 let backendReady = false
 /** Error-level console output of the primary window, attached to crash reports. */
 const rendererConsole = new RendererConsoleTail()
+
+/** Whether the Microsoft Store owns this installation; its data directories precede every path read below. */
+const storePackage = isWindowsStorePackage()
+if (storePackage) {
+  const directories = windowsStoreDirectories(app.getPath('home'), app.getPath('appData'))
+  for (const name of ['userData', 'sessionData'] as const) {
+    mkdirSync(directories[name], { recursive: true })
+    app.setPath(name, directories[name])
+  }
+}
 
 // Platform-conventional logs directory (macOS ~/Library/Logs/<name>, otherwise under userData);
 // set before ready so the first fatal report already resolves under it.
@@ -456,7 +468,8 @@ async function main(): Promise<void> {
     const hostInspectPort = developmentHostInspectPort(development)
     const host = new DesktopHostProcess(resources.node, resources.dsh, activeProject,
       hostInspectPort, { ...packagedAntigravityOAuthEnv, ...hostEnvironment, DSH_HOME: dshHome,
-        DSH_CLIENT_VERSION: desktopClientVersion(), DSH_DESKTOP_CHROME_PROFILE: chromeProfile }, onFailure,
+        DSH_CLIENT_VERSION: desktopClientVersion(), DSH_DESKTOP_CHROME_PROFILE: chromeProfile,
+        ...storePackage ? { DSH_DESKTOP_CHROME_CONNECTOR: 'off' } : {} }, onFailure,
       primaryRuntime,
       resources, (next) => { platformView.setSession(next) })
     return {
@@ -889,7 +902,7 @@ async function main(): Promise<void> {
 
   const automaticCheck = (): void => {
     if (!quitting) void mandatoryPolicy?.check('foreground-or-resume').catch((error: unknown) => { console.error(error) })
-    if (!quitting) void updateSchedule.check().catch((error: unknown) => { console.error(error) })
+    if (!quitting && !storePackage) void updateSchedule.check().catch((error: unknown) => { console.error(error) })
   }
   powerMonitor.on('resume', automaticCheck)
   app.on('will-quit', () => {
@@ -923,6 +936,7 @@ async function main(): Promise<void> {
   const extensionFolder = join(development ? join(app.getAppPath(), 'resources') : process.resourcesPath, 'fi-tabs')
   ipcMain.handle(DESKTOP_IPC.chromeExtension, async (event, action: unknown) => {
     assertProductSender(event)
+    if (storePackage) throw new Error('Chrome connector is unavailable in the Microsoft Store package')
     switch (action) {
       case 'available': return !extensionFolder.includes(',') && Boolean(await extensionBrowser())
       case 'setup': {
@@ -941,11 +955,13 @@ async function main(): Promise<void> {
       ? { label: currentDesktopLocale().messages.aboutMenu,
         click: () => { void showAbout().catch((error: unknown) => { console.error(error) }) } }
       : { label: currentDesktopLocale().messages.aboutMenu, role: 'about' },
-    { type: 'separator' },
-    { label: currentDesktopLocale().messages.checkUpdatesMenu, click: () => { void openUpdatePrompt(true) } },
-    { label: currentDesktopLocale().messages.chromeTabsMenu, click: () => {
-      shell.showItemInFolder(extensionFolder)
-    } },
+    ...storePackage ? [] : [
+      { type: 'separator' as const },
+      { label: currentDesktopLocale().messages.checkUpdatesMenu, click: () => { void openUpdatePrompt(true) } },
+      { label: currentDesktopLocale().messages.chromeTabsMenu, click: () => {
+        shell.showItemInFolder(extensionFolder)
+      } },
+    ],
     ...development ? [
       { type: 'separator' as const },
       { label: currentDesktopLocale().messages.reloadPageMenu, role: 'reload' as const },
@@ -1214,7 +1230,8 @@ async function main(): Promise<void> {
     window.focus()
   }
 
-  if (app.isPackaged || process.env.DSH_DESKTOP_DEV_APP === '1') app.setAsDefaultProtocolClient('dsh')
+  // The Store manifest declares the protocol; a registry entry written here would stay private to the package.
+  if (!storePackage && (app.isPackaged || process.env.DSH_DESKTOP_DEV_APP === '1')) app.setAsDefaultProtocolClient('dsh')
 
   app.on('activate', (_event, hasVisibleWindows) => {
     if (!hasVisibleWindows) focusPrimaryWindow()

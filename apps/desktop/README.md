@@ -42,6 +42,8 @@ Choose **Plugins → Installed → Computer Use → fi for Chrome → Set up in 
 
 **Open with extension** starts Chrome for Testing or Chromium in a separate profile when available. Launch it from fi each time. Ordinary Chrome keeps its own profile. Native Computer Use can stay off.
 
+The Microsoft Store version cannot connect to Chrome. Windows keeps its registry entries private, so Chrome cannot find fi. Use the Windows installer from GitHub for this feature.
+
 Open **fi for Chrome** from the toolbar or press **Alt+Shift+F** (**Option+Shift+F** on macOS). The popup shows **Connected** when Desktop is available. If it shows **Waiting**, start Desktop and choose **Try again** or wait for automatic reconnection. One Chrome profile connects at a time. Choose **Pause access** in that profile to switch profiles. Pausing releases all tabs and persists until you choose **Resume access**.
 
 On an ordinary HTTP or HTTPS page, choose **Assign this tab**, then ask in Desktop. You can also ask fi to find an open tab by title or site, or to open a new background tab. Search shares matching tab titles and origins with the model. Assignment permits reading visible text and controls, including open shadow roots and same-origin frames. Desktop asks before searching other tabs, assigning, opening, clicking, filling or scrolling unless the chat has **Full access**. Page reads omit the text stored in input fields, including read-only fields. Ask about visible labels or confirmation text instead. Enter passwords and other sensitive values yourself.
@@ -294,7 +296,7 @@ When extraction fails, the installer writes a report with the 7-Zip result and i
 
 ### Publish updates
 
-The [Desktop build workflow](../../.github/workflows/fi-desktop-build.yml) tests updates, the Chrome connector, Computer Use and MCP on Windows and Linux. Select `tests_only` to run the tests without building installers. A full run also checks the packaged runtimes and uploads the installers and update files as workflow artifacts.
+The [Desktop build workflow](../../.github/workflows/fi-desktop-build.yml) tests updates, the Chrome connector, Computer Use and MCP on Windows and Linux. Select `tests_only` to run the tests without building installers. A full run also checks the packaged runtimes and uploads the installers and update files as workflow artifacts. Select `store_package` to build only the [Microsoft Store package](#microsoft-store-package).
 
 `DSH_DESKTOP_AUTO_UPDATE_ENV` selects `test` or `production`; an absent value selects `test`. Set `DSH_DESKTOP_AUTO_UPDATE_ENV=production` before producing signed artifacts for a GitHub Release. Packaging then embeds the source-owned public GitHub provider for [`OJamals/fi`](https://github.com/OJamals/fi), gives it an explicit channel derived from the Desktop version because electron-builder does not infer prerelease channels for GitHub, and keeps electron-builder publishing disabled; publication remains an explicit release action, and the COS upload commands below reject the `production` environment outright. A published stable release is the official update stream for stable installations, a preview installation follows published preview prereleases, and draft releases never reach the updater. Each release carries the platform update metadata and every artifact it references; `fi Preview 04` publishes only macOS arm64, so its `preview-mac.yml` contains the arm64 ZIP entry and no x64 entry.
 
@@ -371,6 +373,27 @@ pnpm run package:desktop:win:x64:unsigned
 ```
 
 The command uses the source-owned `com.fi.app` identifier and requires the normal build dependencies, including Python and Visual C++ build tools for native modules. Set `PYTHON` to the Python executable when it is absent from `PATH`. It writes the installer to `.desktop-build/targets/win-x64/unsigned-artifacts/`, omits automatic-update configuration, strips signing credentials, and creates no release completion record. It does not require EV credentials or an update origin. The signed packaging and upload commands retain their release requirements.
+
+### Microsoft Store package
+
+On Windows x64, build the package for the reserved **fi Desktop** Store product with:
+
+```sh
+pnpm run package:desktop:win:x64:store
+```
+
+Set `DSH_DESKTOP_AUTO_UPDATE_ENV=production` in `.env.windows` first. The command needs the same build tools as the unsigned installer and writes `fi-<version>-win-x64-store.appx` to `.desktop-build/targets/win-x64/store-artifacts/`. The file is unsigned because Microsoft signs Store packages after certification. [Partner Center’s product identity](scripts/windows-store-package.mjs) is part of the build. The Store accepts only a stable `major.minor.patch` version, so a preview version fails before preparation starts. After changing `resources/icon-windows.svg`, run `pnpm run render:store-tiles` in `apps/desktop` and commit `build/appx`.
+
+The [Desktop build workflow](../../.github/workflows/fi-desktop-build.yml) builds and checks only this package when `store_package` is selected. Its artifact is separate from the installers and never belongs in a GitHub release. To repeat only the installation check, also enter the earlier run’s ID in `store_package_run`. The [installation check](scripts/smoke-windows-store.ps1) signs a temporary copy, installs it, starts fi and runs confined commands inside the package. Run it in an elevated Windows PowerShell on a disposable computer. It refuses to run where the Store version or its data already exists.
+
+A Store installation differs from the installer in these ways:
+
+| Area | Store installation |
+|---|---|
+| Updates | The Store installs them. fi shows no update command and makes no update request. |
+| Data | Conversations, settings and logs are in `%USERPROFILE%\.fi-store` and remain after uninstalling. Windows removes browser storage with the app. Nothing is shared with an installer copy. |
+| Chrome connector | Unavailable. |
+| Commands run by the agent | Windows gives them fi’s package identity. New files under `AppData` and changes to `HKEY_CURRENT_USER`, such as a global npm install or `setx`, stay private to fi and disappear when it is uninstalled. |
 
 ### Unsigned macOS test build
 
@@ -530,6 +553,7 @@ An unpackaged Electron process uses `.desktop-build/development/project` under i
 
 ## Known limitations
 
+- Commands in the Microsoft Store version cannot change `AppData` or the user registry for other programs. Windows offers an exemption, `unvirtualizedResources`, that Microsoft must approve; fi does not request it.
 - Account sign-in is not connected; the Sign in button is disabled. Windows material rendering still requires platform QA.
 
 - Release signing, notarization, update hosting, and previous-version installed-artifact qualification require the production release environment.

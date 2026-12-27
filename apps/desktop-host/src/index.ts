@@ -93,11 +93,13 @@ async function main(): Promise<void> {
   })
   process.once('disconnect', () => { void stop() })
   const { ctx } = await application
-  const chrome = await installChromeConnector(ctx, chromeConnectorRoot(resolveDshHome()))
+  // Windows hides a Store package's registry entries from Chrome, so Desktop turns the connector off there.
+  const chrome = process.env.DSH_DESKTOP_CHROME_CONNECTOR === 'off' ? undefined
+    : await installChromeConnector(ctx, chromeConnectorRoot(resolveDshHome()))
   const updateTasks = installDesktopUpdateTaskControl(ctx)
   control.updateTasks = async (action) => {
-    if (action === 'lock') await chrome.lock(true)
-    if (action === 'unlock') await chrome.lock(false)
+    if (action === 'lock') await chrome?.lock(true)
+    if (action === 'unlock') await chrome?.lock(false)
     return updateTasks(action)
   }
   control.quitInspection = installDesktopQuitInspection(ctx)

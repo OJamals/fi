@@ -8,16 +8,19 @@ import { smokePreparedRuntime } from './smoke-prepared-runtime.ts'
 import { resolveDesktopPackageTarget } from './package-target.ts'
 
 const paths = resolveDesktopTargetBuildPaths()
-const { values } = parseArgs({ options: { unsigned: { type: 'boolean', default: false } }, allowPositionals: false })
+const { values } = parseArgs({ options: {
+  unsigned: { type: 'boolean', default: false },
+  store: { type: 'boolean', default: false },
+}, allowPositionals: false })
 const target = resolveDesktopBuildTarget()
 const windows = target === 'win-x64'
 const linux = target === 'linux-x64'
-const artifacts = values.unsigned ? paths.unsignedArtifacts : paths.artifacts
+const artifacts = values.store ? paths.storeArtifacts : values.unsigned ? paths.unsignedArtifacts : paths.artifacts
 const application = linux ? join(artifacts, 'linux-unpacked') : windows ? join(artifacts, 'win-unpacked')
   : join(artifacts, target === 'mac-arm64' ? 'mac-arm64' : 'mac', 'fi.app', 'Contents')
 const resources = join(application, windows || linux ? 'resources' : 'Resources')
 const executable = windows ? join(application, 'fi.exe') : linux ? join(application, 'fi') : join(application, 'MacOS', 'fi')
 const descriptor = await verifyDesktopRuntime(paths.dsh, readDesktopRuntime(paths.dsh).release.version,
   resolveDesktopPackageTarget(target))
-if (windows && !values.unsigned) await verifyWindowsCode(application)
+if (windows && !values.unsigned && !values.store) await verifyWindowsCode(application)
 await smokePreparedRuntime(join(resources, 'app.asar', 'dsh'), executable, join(resources, 'runtime'), descriptor)

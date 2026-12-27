@@ -42,8 +42,18 @@ it('passes Chrome setup actions through the desktop product bridge', async () =>
   electron.ipcRenderer.invoke.mockResolvedValueOnce(true)
   await import('../src/preload-app.ts')
   const api = electron.contextBridge.exposeInMainWorld.mock.calls.find(([name]) => name === 'dshDesktop')?.[1] as DshDesktopProductApi
-  await expect(api.chromeExtension('available')).resolves.toBe(true)
+  expect(api).not.toHaveProperty('chromeUnavailable')
+  await expect(api.chromeExtension?.('available')).resolves.toBe(true)
   expect(electron.ipcRenderer.invoke).toHaveBeenCalledExactlyOnceWith(DESKTOP_IPC.chromeExtension, 'available')
+})
+
+it('reports the Chrome connector unavailable inside a Microsoft Store package', async () => {
+  vi.stubGlobal('location', new URL('dsh-app://app/'))
+  vi.stubGlobal('process', { ...process, windowsStore: true })
+  await import('../src/preload-app.ts')
+  const api = electron.contextBridge.exposeInMainWorld.mock.calls.find(([name]) => name === 'dshDesktop')?.[1] as DshDesktopProductApi
+  expect(api.chromeUnavailable).toBe(true)
+  expect(api).not.toHaveProperty('chromeExtension')
 })
 
 it('limits product documents to update status and a native confirmation action', async () => {

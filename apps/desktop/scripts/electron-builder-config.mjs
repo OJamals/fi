@@ -27,6 +27,7 @@ import { desktopTargetBuildPaths, resolveDesktopBuildTarget } from './desktop-bu
 import { installWindowsDirectoryInstaller } from './windows-directory-installer.mjs'
 import { preserveWindowsRuntimeSignature, signWindowsCode } from './windows-runtime-signature.mjs'
 import { prepareWindowsAsarUnpack, verifyWindowsAsarUnpack } from './windows-asar-unpack.mjs'
+import { packagesWindowsStore } from './windows-store-package.mjs'
 import { recordPackagingEvent } from './packaging-run.mjs'
 import { installMacOSApplication } from './install-macos-application.mjs'
 import { archiveMacOSPrimaryRuntime } from './archive-primary-runtime.mjs'
@@ -71,7 +72,14 @@ export function createElectronBuilderConfig(
   const unsigned = env.DSH_DESKTOP_UNSIGNED === '1'
   const packagesMacOS = targetPlatform === 'darwin' || (targetPlatform === undefined && hostPlatform === 'darwin')
   const packagesWindows = resolvedPlatform === 'win32'
-  if (resolvedPlatform === 'win32') installWindowsDirectoryInstaller()
+  const store = packagesWindowsStore(env)
+  if (store && (!packagesWindows || !unsigned)) {
+    throw new Error('desktop package: the Microsoft Store package must be an unsigned Windows build')
+  }
+  if (store && policy !== undefined) {
+    throw new Error('desktop package: the Microsoft Store package cannot enforce mandatory updates')
+  }
+  if (packagesWindows && !store) installWindowsDirectoryInstaller()
   // Unsigned local builds need no Developer ID identity and skip notarization entirely.
   const macOSSigning = packagesMacOS && !unsigned ? resolveMacOSSigningEnvironment(env) : undefined
   if (packagesMacOS && !unsigned) resolveMacOSNotarizationEnvironment(env)
@@ -101,7 +109,8 @@ export function createElectronBuilderConfig(
   if (windowsSigner !== undefined) {
     installWindowsNsisBootstrapSigner({ sign: windowsSigner })
   }
-  const unsignedProductionWindows = unsigned && packagesWindows && env.DSH_DESKTOP_AUTO_UPDATE_ENV === 'production'
+  // The Store installs its own updates, so that package carries no updater feed.
+  const unsignedProductionWindows = unsigned && packagesWindows && !store && env.DSH_DESKTOP_AUTO_UPDATE_ENV === 'production'
   const update = unsigned && !unsignedProductionWindows ? undefined : resolveDesktopAutoUpdateConfig(env, resolvedPlatform, resolvedArch)
   if (preparedRuntime !== undefined) buildPaths.dsh = preparedRuntime
   // electron-builder merges extraMetadata into the packaged manifest, so a build version here reaches
@@ -120,13 +129,13 @@ export function createElectronBuilderConfig(
     },
     productName: 'DeepSeek Harness',
     // Unsigned builds carry their own suffix so a shared file can never pass for a release artifact.
-    artifactName: `deepseek-harness-\${version}-\${os}-\${arch}${unsigned ? '-unsigned' : ''}.\${ext}`,
-    directories: { output: unsigned ? buildPaths.unsignedArtifacts : buildPaths.artifacts },
+    artifactName: `deepseek-harness-\${version}-\${os}-\${arch}${store ? '-store' : unsigned ? '-unsigned' : ''}.\${ext}`,
+    directories: { output: store ? buildPaths.storeArtifacts : unsigned ? buildPaths.unsignedArtifacts : buildPaths.artifacts },
     asar: true,
     electronDist: buildPaths.electron,
     electronFuses: { runAsNode: true },
     beforeBuild: async () => {
-      if (resolvedPlatform !== 'win32') return true
+      if (resolvedPlatform !== 'win32' || store) return true
       await promisify(execFile)('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
         fileURLToPath(new URL('./prepare-windows-installer.ps1', import.meta.url)),
         '-OutputDirectory', join(buildPaths.root, 'installer-ui')], {
@@ -262,7 +271,7 @@ export function createElectronBuilderConfig(
         publisherName: windowsSigner === undefined ? undefined : resolveWindowsUpdatePublisher(env.DSH_DESKTOP_WINDOWS_CER_FILE),
         signingHashAlgorithms: ['sha256'],
       },
-      target: ['nsis'],
+      target: store ? ['appx'] : ['nsis'],
     },
     linux: {
       executableName: 'fi',

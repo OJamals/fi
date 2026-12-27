@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--suppress XmlUnusedNamespaceDeclaration -->
+<Package
+   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+   xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities">
+  <!-- use single quotes to avoid double quotes escaping in the publisher value  -->
+  <Identity Name="omarjam.fiDesktop"
+    ProcessorArchitecture="x64"
+    Publisher='CN=42F93F03-9CDC-4315-ACB9-691595BE61BB'
+    Version="<version>.0" />
+  <Properties>
+    <DisplayName>fi Desktop</DisplayName>
+    <PublisherDisplayName>omarjam</PublisherDisplayName>
+    <Description>A coding app that works with your AI subscriptions</Description>
+    <Logo>assets\StoreLogo.png</Logo>
+  </Properties>
+  <Resources>
+    <Resource Language="en-US" />
+<Resource Language="zh-CN" />
+  </Resources>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+  <Capabilities>
+  <rescap:Capability Name="runFullTrust"/>
+  <DeviceCapability Name="microphone"/>
+</Capabilities>
+  <Applications>
+    <Application Id="fi" Executable="app\fi.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+       BackgroundColor="transparent"
+       DisplayName="fi Desktop"
+       Square150x150Logo="assets\Square150x150Logo.png"
+       Square44x44Logo="assets\Square44x44Logo.png"
+       Description="A coding app that works with your AI subscriptions">
+
+        <uap:DefaultTile Wide310x150Logo="assets\Wide310x150Logo.png" />
+
+      </uap:VisualElements>
+      <Extensions>
+          <uap:Extension Category="windows.protocol">
+            <uap:Protocol Name="dsh">
+               <uap:DisplayName>fi</uap:DisplayName>
+             </uap:Protocol>
+          </uap:Extension></Extensions>
+    </Application>
+  </Applications>
+</Package>

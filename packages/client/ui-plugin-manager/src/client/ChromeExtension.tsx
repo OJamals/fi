@@ -5,15 +5,20 @@ import type { ComputerUseProps } from './ComputerUseCard.tsx'
 import css from './IntegrationPage.module.css'
 
 type Action = 'setup' | 'launch'
-type ChromeBridge = { chromeExtension?: (action: Action | 'available') => Promise<boolean> }
+type ChromeBridge = {
+  chromeExtension?: (action: Action | 'available') => Promise<boolean>
+  /** Desktop sets this for an installation that Chrome cannot discover. */
+  chromeUnavailable?: boolean
+}
 
 /**
- * Offer a download in Web and native setup in Desktop.
+ * Offer a download in Web and native setup in Desktop, or say that this installation cannot connect.
  * @param props Localized Computer Use text.
  * @returns The Chrome connector setup controls.
  */
 export function ChromeExtension({ t }: Pick<ComputerUseProps, 't'>): ReactNode {
-  const chrome = (window as Window & { dshDesktop?: ChromeBridge }).dshDesktop?.chromeExtension
+  const desktop = (window as Window & { dshDesktop?: ChromeBridge }).dshDesktop
+  const chrome = desktop?.chromeExtension
   const [automatic, setAutomatic] = useState(false)
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState<'setup' | 'launch' | 'error'>()
@@ -38,6 +43,12 @@ export function ChromeExtension({ t }: Pick<ComputerUseProps, 't'>): ReactNode {
     } finally {
       setBusy(false)
     }
+  }
+  if (desktop?.chromeUnavailable) {
+    return <section className={css.box} data-fi-chrome="">
+      <div className={css.row}><strong>{t('chromeTitle')}</strong></div>
+      <div className={css.hint}>{t('chromeUnavailable')}</div>
+    </section>
   }
   return <section className={css.box} data-fi-chrome="" aria-busy={busy}>
     <div className={css.row}>

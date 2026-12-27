@@ -7,13 +7,21 @@ on:
         description: Run Windows and Linux tests without creating installers
         type: boolean
         default: false
+      store_package:
+        description: Build and check only the Microsoft Store package
+        type: boolean
+        default: false
+      store_package_run:
+        description: With store_package, check the package from this earlier run ID instead of building
+        type: string
+        default: ''
 
 permissions:
   contents: read
 
 jobs:
   package:
-    if: github.repository == 'OJamals/fi'
+    if: github.repository == 'OJamals/fi' && inputs.store_package != true
     strategy:
       fail-fast: false
       matrix:
@@ -112,3 +120,74 @@ jobs:
             apps/desktop/.desktop-build/targets/${{ matrix.target }}/${{ matrix.output }}/*.AppImage
             apps/desktop/.desktop-build/targets/${{ matrix.target }}/${{ matrix.output }}/*.yml
             apps/desktop/.desktop-build/targets/${{ matrix.target }}/${{ matrix.output }}/*.blockmap
+
+  # The Store package never enters the installer artifact, a GitHub release or an update feed.
+  store:
+    if: github.repository == 'OJamals/fi' && inputs.store_package == true
+    runs-on: windows-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Parse the installation check before the long build
+        shell: powershell
+        run: |
+          $errors = $null
+          $path = (Resolve-Path apps/desktop/scripts/smoke-windows-store.ps1).Path
+          [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$null, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) { throw ($errors | Out-String) }
+      - uses: pnpm/action-setup@v6
+        if: inputs.store_package_run == ''
+      - uses: actions/setup-node@v6
+        if: inputs.store_package_run == ''
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install dependencies
+        if: inputs.store_package_run == ''
+        run: pnpm install --frozen-lockfile
+      - name: Configure the application
+        if: inputs.store_package_run == ''
+        run: >-
+          node -e "require('node:fs').writeFileSync('apps/desktop/.env.windows',
+          'DSH_DESKTOP_APP_ID=com.fi.app\nDSH_DESKTOP_AUTO_UPDATE_ENV=production\n')"
+      - name: Package and smoke test
+        if: inputs.store_package_run == ''
+        run: pnpm run package:desktop:win:x64:store
+      # A failed launch check keeps the finished build available for diagnosis.
+      - name: Upload the unsigned Store package
+        if: inputs.store_package_run == ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: fi-store-win-x64
+          if-no-files-found: error
+          compression-level: 0
+          path: apps/desktop/.desktop-build/targets/win-x64/store-artifacts/*.appx
+      - name: Download the package from an earlier run
+        if: inputs.store_package_run != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: fi-store-win-x64
+          path: apps/desktop/.desktop-build/targets/win-x64/store-artifacts
+          run-id: ${{ inputs.store_package_run }}
+          github-token: ${{ github.token }}
+      - name: Install, launch and check the package
+        shell: powershell
+        run: |
+          $version = (Get-Content apps/desktop/package.json -Raw | ConvertFrom-Json).version
+          $package = @(Get-ChildItem apps/desktop/.desktop-build/targets/win-x64/store-artifacts/*.appx)
+          if ($package.Count -ne 1) { throw "Expected one Store package, found $($package.Count)" }
+          ./apps/desktop/scripts/smoke-windows-store.ps1 -Package $package[0].FullName -Version $version -ReportDirectory apps/desktop/.desktop-build/store-check
+      - name: Preserve packaging and launch diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: diagnostics-store
+          path: |
+            apps/desktop/.desktop-build/packaging-runs/
+            apps/desktop/.desktop-build/store-check/
+          retention-days: 7

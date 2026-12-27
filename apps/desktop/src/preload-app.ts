@@ -14,7 +14,10 @@ function createProductApi(): DshDesktopProductApi {
   return {
     protocolVersion: 1,
     browser: createDesktopBrowserBridge(),
-    chromeExtension: action => ipcRenderer.invoke(DESKTOP_IPC.chromeExtension, action) as Promise<boolean>,
+    ...process.windowsStore ? { chromeUnavailable: true as const } : {
+      chromeExtension: (action: 'available' | 'setup' | 'launch') =>
+        ipcRenderer.invoke(DESKTOP_IPC.chromeExtension, action) as Promise<boolean>,
+    },
     deviceInfo: () => ipcRenderer.invoke(DESKTOP_IPC.deviceInfo) as Promise<string>,
     keyboard: {
       closeWindow: revision => ipcRenderer.invoke(DESKTOP_IPC.shortcutsCloseWindow, revision) as Promise<void>,
