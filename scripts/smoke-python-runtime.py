@@ -224,6 +224,11 @@ for line in sys.stdin:
 """
 
 
+def environment_without_fi_names() -> dict[str, str]:
+    """Copy the caller's environment without ``FI_*`` names, which the CLI maps over the ``DSH_*`` values a smoke sets."""
+    return {name: value for name, value in os.environ.items() if not name.startswith("FI_")}
+
+
 def write_profile_patch(
     root: Path,
     name: str,
@@ -1468,7 +1473,7 @@ def smoke_sdk_profile_plugin(base_url: str) -> None:
         }], indent=2))
 
         dsh = Path(sysconfig.get_path("scripts")) / ("dsh.exe" if IS_WINDOWS else "dsh")
-        environment = {**os.environ, "DSH_HOME": str(dsh_home)}
+        environment = {**environment_without_fi_names(), "DSH_HOME": str(dsh_home)}
         installed = subprocess.run(
             [str(dsh), "plugin", "--profile", "sdk", "add", f"file:{plugin}"],
             cwd=root,
@@ -1777,7 +1782,7 @@ def smoke_direct(base_url: str, executable: Path) -> None:
         sessions = dsh_home / "sessions"
         patch = write_profile_patch(root, "direct.patch.yml", sessions, [])
         environment = {
-            **os.environ,
+            **environment_without_fi_names(),
             "DSH_HOME": str(dsh_home),
             "DSH_PERMISSION_MODE": "danger-full-access",
             "DSH_TELEMETRY_DISABLED": "1",

@@ -9,6 +9,7 @@
  */
 
 import { Context, Service } from '@deepseek-ai/cordis'
+import { alignFiAliases } from '@deepseek-ai/dsh-home-paths'
 import { proxyEnvironmentForChild } from '@deepseek-ai/dsh-http-proxy'
 import { DSH_ENV_PREFIX } from './types.ts'
 import type { SubprocessHandle, SubprocessSpawnSpec } from './types.ts'
@@ -61,9 +62,11 @@ export const SENSITIVE_ENV_PATTERN = /KEY|PASSWORD|SECRET|TOKEN/i
  *
  * When a proxy is active the result also carries the resolved proxy names and the flag a child Node
  * needs to honor them, so a child inherits the same routing as its parent.
- * @returns a fresh environment object safe to hand to a child spawn.
+ * @param explicit - the entries the caller merges over the result. An inherited `FI_<NAME>` takes the
+ * value of an explicit `DSH_<NAME>`, because a fi child would otherwise replace that value at startup.
+ * @returns a fresh environment object safe to hand to a child spawn, without the `explicit` entries.
  */
-export function scrubbedParentEnv(): Record<string, string> {
+export function scrubbedParentEnv(explicit: Readonly<NodeJS.ProcessEnv> = {}): Record<string, string> {
   const env: Record<string, string> = {}
   for (const [key, value] of Object.entries(process.env)) {
     if (value !== undefined && !SENSITIVE_ENV_PATTERN.test(key) && !key.toUpperCase().startsWith(DSH_ENV_PREFIX)) env[key] = value
@@ -76,7 +79,7 @@ export function scrubbedParentEnv(): Record<string, string> {
     if (value === undefined) Reflect.deleteProperty(env, name)
     else env[name] = value
   }
-  return env
+  return alignFiAliases(env, explicit)
 }
 
 declare module '@deepseek-ai/cordis' {

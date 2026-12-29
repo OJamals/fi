@@ -13,6 +13,7 @@ const child = spawn(process.execPath, [
   task,
 ], {
   stdio: 'inherit',
-  env: { ...process.env, DSH_TOOLS_MODE: 'ptc' },
+  // The CLI maps an inherited FI_TOOLS_MODE over DSH_TOOLS_MODE.
+  env: { ...process.env, DSH_TOOLS_MODE: 'ptc', FI_TOOLS_MODE: 'ptc' },
 })
 child.on('exit', (code, signal) => { process.exit(signal !== null ? 1 : code ?? 1) })

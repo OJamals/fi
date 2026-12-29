@@ -307,6 +307,21 @@ describe('dsh-subagent-dsh-sdk provider', () => {
     }
   })
 
+  it('keeps an inherited FI_MODEL from replacing the configured DSH_MODEL', async () => {
+    vi.stubEnv('FI_MODEL', 'inherited-model')
+    try {
+      const ctx = await setup({ FAKE_ECHO_ENV: 'DSH_MODEL,FI_MODEL', DSH_MODEL: 'configured-model', FAKE_TEXT: 'done' })
+      const run = await ctx.subagents.start('dsh-sdk', request())
+      const answer = text((await run.result).output)
+      expect(answer).toContain('DSH_MODEL=configured-model')
+      expect(answer).toContain('FI_MODEL=configured-model')
+      await run.dispose()
+      await ctx.fiber.dispose()
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('maps a max-tokens child turn end', async () => {
     const ctx = await setup({ FAKE_REASON_KIND: 'max-tokens', FAKE_STATUS: 'error' })
     const run = await ctx.subagents.start('dsh-sdk', request())

@@ -1,4 +1,5 @@
 import type { AccountView } from '@deepseek-ai/dsh-deepseek-account/types'
+import { fiEnvironmentAliases } from '@deepseek-ai/dsh-home-paths'
 import { WINDOWS_TITLEBAR_HEIGHT } from '../src/windows-layout.ts'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { IpcMainInvokeEvent } from 'electron'
@@ -483,7 +484,8 @@ describe('desktop main startup', () => {
     harness.packagedOAuth = { id: 'packaged-client', secret: 'packaged-secret' }
     harness.loginShell.mockImplementation(async base => ({
       environment: { ...base, DSH_TEST_LOGIN_SHELL: 'login', PATH: '/login-shell/bin', ANTIGRAVITY_OAUTH_CLIENT_SECRET: 'shell-secret',
-        DSH_HOME: '/login-shell/incorrect-home', DSH_CLIENT_VERSION: 'incorrect-version' },
+        DSH_HOME: '/login-shell/incorrect-home', FI_HOME: '/login-shell/incorrect-home', FI_MODEL: 'login-shell-model',
+        DSH_CLIENT_VERSION: 'incorrect-version' },
       failures: [],
     }))
     await import('../src/main.ts')
@@ -498,6 +500,8 @@ describe('desktop main startup', () => {
       DSH_HOME: join(userData, 'harness'),
       DSH_CLIENT_VERSION: '1.2.3',
     })
+    // The Host maps each inherited FI_<NAME> over DSH_<NAME> at startup.
+    expect(fiEnvironmentAliases(environment)).toEqual({ DSH_HOME: join(userData, 'harness'), DSH_MODEL: 'login-shell-model' })
     harness.hosts[0]!.ready.resolve()
     await harness.navigated.promise
     expect(harness.watchAccount).not.toHaveBeenCalled()

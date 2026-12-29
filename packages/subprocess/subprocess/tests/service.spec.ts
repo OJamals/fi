@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { PassThrough } from 'node:stream'
 import { Context } from '@deepseek-ai/cordis'
 import { scrubbedParentEnv, SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
@@ -98,6 +98,17 @@ describe('SubprocessRuntime seam', () => {
       delete process.env.SCRUB_PROBE_TOKEN
       delete process.env.SCRUB_PROBE_PASSWORD
       delete process.env.SCRUB_PROBE_PLAIN
+    }
+  })
+
+  it('scrubbedParentEnv aligns an inherited FI_ alias with the explicit DSH_ value', () => {
+    vi.stubEnv('FI_HOME', 'relative-home')
+    vi.stubEnv('FI_MODEL', 'inherited-model')
+    try {
+      expect(scrubbedParentEnv()).toMatchObject({ FI_HOME: 'relative-home', FI_MODEL: 'inherited-model' })
+      expect(scrubbedParentEnv({ DSH_HOME: '/explicit' })).toMatchObject({ FI_HOME: '/explicit', FI_MODEL: 'inherited-model' })
+    } finally {
+      vi.unstubAllEnvs()
     }
   })
 })

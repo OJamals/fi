@@ -1,3 +1,4 @@
+import '../test-fi-environment.ts'
 import { lowerDecorators } from '../../packages/typert/generator/src/decorators.ts'
 
 /**

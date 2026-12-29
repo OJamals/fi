@@ -19,7 +19,7 @@ import type { Config } from './index.ts'
  * spawn path.
  */
 function buildChildEnv(extra: Record<string, string>): Record<string, string> {
-  return { ...scrubbedParentEnv(), ...extra }
+  return { ...scrubbedParentEnv(extra), ...extra }
 }
 
 /**

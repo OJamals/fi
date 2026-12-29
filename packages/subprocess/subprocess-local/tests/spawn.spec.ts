@@ -1245,6 +1245,17 @@ describe('coverage seams', () => {
     }
   })
 
+  it.each(['linux', 'win32'] as const)('childEnv keeps an inherited FI_HOME from replacing the explicit DSH_HOME on %s', (name) => {
+    const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue(name)
+    vi.stubEnv('FI_HOME', 'relative-home')
+    try {
+      expect(childEnv({ DSH_HOME: '/explicit' })).toMatchObject({ DSH_HOME: '/explicit', FI_HOME: '/explicit' })
+    } finally {
+      vi.unstubAllEnvs()
+      platform.mockRestore()
+    }
+  })
+
   it('settles through the pipe-drain timer when a descendant holds a collected pipe', async () => {
     // The leader spawns a detached grandchild inheriting the collected stdout
     // pipe, then exits: `close` cannot settle while the grandchild holds the
