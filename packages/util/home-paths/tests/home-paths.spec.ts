@@ -3,6 +3,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  alignFiAliases,
   DEFAULT_DSH_HOME_DISPLAY,
   DSH_HOME_DIR_NAME,
   canonicalizeWatchPath,
@@ -135,6 +136,36 @@ describe('fiEnvironmentAliases', () => {
 
   it('ignores the bare prefix and names that only resemble it', () => {
     expect(fiEnvironmentAliases({ FI_: 'x', fi_home: 'x', FIX_HOME: 'x', XFI_HOME: 'x' })).toEqual({})
+  })
+})
+
+describe('alignFiAliases', () => {
+  /** The value a fi child resolves after it maps its inherited `FI_*` names. */
+  const childValue = (environment: Record<string, string | undefined>, name: string) =>
+    ({ ...environment, ...fiEnvironmentAliases(environment) })[name]
+
+  it('makes an explicit DSH_<NAME> win over the inherited FI_<NAME> in a fi child', () => {
+    const inherited = { FI_HOME: '/inherited', DSH_HOME: '/inherited', FI_MODEL: 'inherited', PATH: '/bin' }
+    const explicit = { DSH_HOME: '/explicit' }
+    const child = { ...alignFiAliases(inherited, explicit), ...explicit }
+    expect(child).toEqual({ FI_HOME: '/explicit', DSH_HOME: '/explicit', FI_MODEL: 'inherited', PATH: '/bin' })
+    expect(childValue(child, 'DSH_HOME')).toBe('/explicit')
+    expect(inherited.FI_HOME).toBe('/inherited')
+  })
+
+  it('adds no FI_<NAME> that was not inherited', () => {
+    expect(alignFiAliases({ PATH: '/bin' }, { DSH_HOME: '/explicit' })).toEqual({ PATH: '/bin' })
+  })
+
+  it('removes the inherited FI_<NAME> when the explicit DSH_<NAME> is undefined', () => {
+    expect(alignFiAliases({ FI_MODEL: 'inherited' }, { DSH_MODEL: undefined })).toEqual({})
+  })
+
+  it('keeps unlisted FI_ names and an explicit FI_<NAME>', () => {
+    const explicit = { DSH_FOO: 'x', DSH_HOME: '/dsh', FI_HOME: '/fi' }
+    const child: Record<string, string> = { ...alignFiAliases({ FI_FOO: 'inherited', FI_HOME: '/inherited' }, explicit), ...explicit }
+    expect(child.FI_FOO).toBe('inherited')
+    expect(childValue(child, 'DSH_HOME')).toBe('/fi')
   })
 })
 

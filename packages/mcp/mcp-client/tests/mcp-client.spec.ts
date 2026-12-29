@@ -1,3 +1,6 @@
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
 import { Context } from '@deepseek-ai/cordis'
@@ -1257,6 +1260,31 @@ describe('createTransport', () => {
     }
     const transport = createTransport(config)
     expect(transport).toBeDefined()
+  })
+
+  it('starts a server with its configured DSH_HOME instead of an inherited FI_HOME', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'dsh-mcp-env-'))
+    const report = join(directory, 'env.json')
+    vi.stubEnv('FI_HOME', '/inherited')
+    try {
+      const transport = createTransport({
+        transport: 'stdio',
+        serverName: 'srv',
+        command: process.execPath,
+        args: ['-e', 'require("node:fs").writeFileSync(process.argv[1], JSON.stringify([process.env.DSH_HOME, process.env.FI_HOME]))', report],
+        env: { DSH_HOME: '/configured' },
+        cwd: '',
+        toolCallTimeoutMs: 60_000,
+        failOnStartupError: false,
+      })
+      const closed = new Promise<void>((resolve) => { transport.onclose = resolve })
+      await transport.start()
+      await closed
+      expect(JSON.parse(readFileSync(report, 'utf8'))).toEqual(['/configured', '/configured'])
+    } finally {
+      vi.unstubAllEnvs()
+      rmSync(directory, { recursive: true, force: true })
+    }
   })
 })
 

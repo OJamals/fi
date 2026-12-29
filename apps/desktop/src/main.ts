@@ -1,5 +1,6 @@
 import './fi-environment.ts'
 import type { ProductEventMap, ProductEvent } from '@deepseek-ai/dsh-client-product-analytics/types'
+import { alignFiAliases } from '@deepseek-ai/dsh-home-paths'
 import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
 /** Electron shell: desktop project ownership, custom protocol, windows, and lifecycle. */
 
@@ -466,10 +467,14 @@ async function main(): Promise<void> {
     () => locale.id === 'zh-CN' ? 'zh_CN' : 'en_US', process.platform === 'win32' ? 'win32' : 'darwin')
   const backend = new DesktopBackendController((onFailure) => {
     const hostInspectPort = developmentHostInspectPort(development)
+    const explicitEnvironment = {
+      DSH_HOME: dshHome, DSH_CLIENT_VERSION: desktopClientVersion(), DSH_DESKTOP_CHROME_PROFILE: chromeProfile,
+      ...storePackage ? { DSH_DESKTOP_CHROME_CONNECTOR: 'off' } : {},
+    }
     const host = new DesktopHostProcess(resources.node, resources.dsh, activeProject,
-      hostInspectPort, { ...packagedAntigravityOAuthEnv, ...hostEnvironment, DSH_HOME: dshHome,
-        DSH_CLIENT_VERSION: desktopClientVersion(), DSH_DESKTOP_CHROME_PROFILE: chromeProfile,
-        ...storePackage ? { DSH_DESKTOP_CHROME_CONNECTOR: 'off' } : {} }, onFailure,
+      hostInspectPort,
+      { ...packagedAntigravityOAuthEnv, ...alignFiAliases(hostEnvironment, explicitEnvironment), ...explicitEnvironment },
+      onFailure,
       primaryRuntime,
       resources, (next) => { platformView.setSession(next) })
     return {

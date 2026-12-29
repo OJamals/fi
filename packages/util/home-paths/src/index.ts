@@ -107,6 +107,33 @@ export function fiEnvironmentAliases(values: Readonly<Record<string, string | un
 }
 
 /**
+ * Copy an inherited environment for a child process that also receives explicit `DSH_<NAME>` values.
+ * A fi child maps each inherited `FI_<NAME>` over `DSH_<NAME>` at startup, so an explicit `DSH_<NAME>`
+ * alone would lose to it. Each inherited `FI_<NAME>` alias of an explicit entry takes the explicit
+ * value here, so commands that read `$FI_<NAME>` in the child also see it, or is removed when that
+ * value is `undefined`; no alias is added. Callers merge
+ * `explicit` over the result, so an `FI_<NAME>` that `explicit` itself contains still applies.
+ * @param inherited - the parent environment, such as `process.env`; not modified.
+ * @param explicit - the entries the caller sets for the child.
+ * @returns a new environment without the `explicit` entries themselves.
+ */
+export function alignFiAliases<Value extends string | undefined>(
+  inherited: Readonly<Record<string, Value>>,
+  explicit: Readonly<Record<string, Value | undefined>>,
+): Record<string, Value> {
+  const environment = { ...inherited }
+  for (const [name, value] of Object.entries(explicit)) {
+    if (!name.startsWith(DSH_ENV_PREFIX)) continue
+    const base = name.slice(DSH_ENV_PREFIX.length)
+    const alias = FI_ENV_PREFIX + base
+    if (!FI_RUNTIME_ENVIRONMENT_NAME_SET.has(base) || !Object.hasOwn(environment, alias)) continue
+    if (value === undefined) Reflect.deleteProperty(environment, alias)
+    else environment[alias] = value
+  }
+  return environment
+}
+
+/**
  * Give a native filesystem watcher one canonical spelling of a path, even
  * when its final components do not exist yet. The deepest existing ancestor
  * is resolved through {@link realpath}; when a suffix is missing, that

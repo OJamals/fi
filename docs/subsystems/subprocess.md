@@ -124,7 +124,8 @@ interface SubprocessSpawnSpec {
    * parent base (see `scrubbedParentEnv`), with no namespace validation. A
    * string is a deliberate caller opt-in, so a forwarded credential-shaped
    * entry or current `DSH_*` fact survives the scrub; `undefined` is a
-   * tombstone that removes an ordinary ambient entry from the child.
+   * tombstone that removes an ordinary ambient entry from the child. An
+   * explicit `DSH_<NAME>` also applies to an inherited `FI_<NAME>` alias.
    */
   env?: NodeJS.ProcessEnv | undefined
 }

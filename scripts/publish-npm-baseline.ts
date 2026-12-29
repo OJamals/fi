@@ -17,6 +17,7 @@ import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep 
 import { createInterface } from 'node:readline/promises'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
+import { alignFiAliases } from '../packages/util/home-paths/src/index.ts'
 import { discoverNpmBaselineManifests } from './npm-baseline-packages.ts'
 import { validateTarballPayload } from './publication-payload.ts'
 
@@ -904,12 +905,14 @@ function npmClientEnvironment(): NodeJS.ProcessEnv {
 }
 
 function installedArtifactEnvironment(consumerRoot: string): NodeJS.ProcessEnv {
-  const environment = npmClientEnvironment()
+  const isolated = {
+    DSH_HOME: resolve(consumerRoot, '.dsh'),
+    DSH_AGENTS_HOME: resolve(consumerRoot, '.agents'),
+    DSH_TELEMETRY_DISABLED: '1',
+  }
+  const environment: NodeJS.ProcessEnv = { ...alignFiAliases(npmClientEnvironment(), isolated), ...isolated }
   delete environment.NODE_OPTIONS
   delete environment.NODE_PATH
-  environment.DSH_HOME = resolve(consumerRoot, '.dsh')
-  environment.DSH_AGENTS_HOME = resolve(consumerRoot, '.agents')
-  environment.DSH_TELEMETRY_DISABLED = '1'
   environment.DEEPSEEK_API_KEY = 'keyless-installed-web-no-call'
   environment.LANG = 'en_US.UTF-8'
   environment.LC_ALL = 'en_US.UTF-8'

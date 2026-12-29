@@ -52,11 +52,11 @@ Contributors must declare every key they return; returning an undeclared or non-
 
 ### Choosing the Harness home
 
-The single config field picks the home directory exposed as `FI_HOME`; the default resolution order is the `dshHome` config, then ambient `$FI_HOME`, then `~/.fi`.
+The single config field picks the home directory exposed as `DSH_HOME`; an inherited `FI_HOME` takes the same value, so a nested fi process uses this home; the default resolution order is the `dshHome` config, then ambient `$FI_HOME`, then `~/.fi`.
 
 | Field | Default | Meaning |
 |---|---|---|
-| `dshHome` | `$FI_HOME`, then `~/.fi` | Absolute Harness home exposed as `FI_HOME` |
+| `dshHome` | `$FI_HOME`, then `~/.fi` | Absolute Harness home exposed as `DSH_HOME` |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-shell-env) is the exhaustive source for every accepted field and its JSDoc.
 

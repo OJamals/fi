@@ -75,7 +75,7 @@ A terminal request can opt into `shellActivity`. `inspectActivity()` combines su
 
 ### Environment every child starts from
 
-Children never inherit the harness's ambient secrets: credential-shaped names and ambient `DSH_*` facts are scrubbed, and the caller's explicit `env` merges after that scrub. A deliberately forwarded credential or a current `DSH_*` deployment fact still reaches the child; an explicit `undefined` tombstone removes an ordinary ambient entry.
+Children never inherit the harness's ambient secrets: credential-shaped names and ambient `DSH_*` facts are scrubbed, and the caller's explicit `env` merges after that scrub. A deliberately forwarded credential or a current `DSH_*` deployment fact still reaches the child; an explicit `undefined` tombstone removes an ordinary ambient entry. When the explicit `env` sets `DSH_<NAME>`, an inherited runtime alias `FI_<NAME>` takes the same value, because a fi child maps `FI_<NAME>` over `DSH_<NAME>` at startup; pass the explicit entries to `scrubbedParentEnv(explicit)` when calling it directly. Other ambient `FI_*` names reach the child unchanged.
 
 ### What can go wrong
 

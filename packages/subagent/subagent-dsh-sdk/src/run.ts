@@ -242,7 +242,7 @@ export async function startSdkRun(request: SubagentStartRequest, spec: SdkRunSpe
     patches: spec.patches,
     dshHome: spec.dshHome,
     processCwd: spec.cwd,
-    env: { ...scrubbedParentEnv(), ...spec.env },
+    env: { ...scrubbedParentEnv(spec.env), ...spec.env },
     shutdownTimeoutMs: spec.shutdownTimeoutMs,
     disposeEofGraceMs: spec.disposeEofGraceMs,
     disposeGraceMs: spec.disposeGraceMs,

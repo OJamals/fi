@@ -11,7 +11,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
-import { DSH_HOME_ENV } from '@deepseek-ai/dsh-home-paths'
+import { alignFiAliases, DSH_HOME_ENV } from '@deepseek-ai/dsh-home-paths'
 import type { ConfigTree, ImageTree, PackResult } from './pack.ts'
 
 export { packPreviewFixture } from './preview.ts'
@@ -97,6 +97,7 @@ export function indexWorkspacePackages(repoRoot: string): Map<string, string> {
  */
 export function composeProfile(repoRoot: string, profile: string): string {
   const home = mkdtempSync(join(tmpdir(), 'dsh-pack-home-'))
+  const explicit = { [DSH_HOME_ENV]: home }
   try {
     return execFileSync(
       process.execPath,
@@ -108,7 +109,7 @@ export function composeProfile(repoRoot: string, profile: string): string {
         // shipped composition alone.
         '--dump-config',
       ],
-      { cwd: repoRoot, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, [DSH_HOME_ENV]: home } },
+      { cwd: repoRoot, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...alignFiAliases(process.env, explicit), ...explicit } },
     )
   } finally {
     rmSync(home, { recursive: true, force: true })

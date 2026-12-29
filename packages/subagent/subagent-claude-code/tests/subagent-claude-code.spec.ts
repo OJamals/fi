@@ -845,6 +845,7 @@ describe('query options and result mapping', () => {
     vi.stubEnv('HOST_VISIBLE', 'visible')
     vi.stubEnv('HOST_SECRET_TOKEN', 'must-not-leak')
     vi.stubEnv('DSH_INTERNAL', 'must-not-leak')
+    vi.stubEnv('FI_MODEL', 'inherited-model')
     const child = fakeChild()
     const spawn = vi.fn(() => child.handle)
     const captured: SubprocessHandle[] = []
@@ -856,6 +857,7 @@ describe('query options and result mapping', () => {
       env: {
         HOST_VISIBLE: 'overridden',
         ANTHROPIC_API_KEY: 'explicit-fake-key',
+        DSH_MODEL: 'configured-model',
       },
       disposeGraceMs: 17,
       spawn,
@@ -884,6 +886,8 @@ describe('query options and result mapping', () => {
     expect(options.env).toMatchObject({
       HOST_VISIBLE: 'overridden',
       ANTHROPIC_API_KEY: 'explicit-fake-key',
+      DSH_MODEL: 'configured-model',
+      FI_MODEL: 'configured-model',
     })
     expect(options.env).not.toHaveProperty('HOST_SECRET_TOKEN')
     expect(options.env).not.toHaveProperty('DSH_INTERNAL')
